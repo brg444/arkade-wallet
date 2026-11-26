@@ -190,7 +190,7 @@ export default function Predict() {
           setView({ name: 'positions' })
         }}
       />
-      <Content>
+      <Content className='predict-content'>
         <Padded>
           <div className='predict-wrap'>
             <div className='predict-layout'>
