@@ -62,18 +62,22 @@ const isScheduledSession = (value: unknown): boolean =>
   isRecord(value) &&
   ['nextStartTime', 'nextEndTime', 'duration', 'period'].every((field) => typeof value[field] === 'bigint')
 
+const isAspInfoSnapshot = (info: unknown, url: string): info is AspInfo => {
+  if (!isRecord(info)) return false
+  if (info.url !== url || info.unreachable !== false) return false
+  if (typeof info.network !== 'string' || !info.network) return false
+  if (typeof info.signerPubkey !== 'string' || !info.signerPubkey) return false
+  if (typeof info.dust !== 'bigint' || !isRecord(info.fees)) return false
+  if (info.scheduledSession !== undefined && !isScheduledSession(info.scheduledSession)) return false
+  return true
+}
+
 /** The server's last answer for `url`, if this build saved one. */
 export const readAspInfoSnapshot = (url: string, build: string): AspInfo | undefined =>
   getStorageItem<AspInfo | undefined>(ASP_INFO_KEY, undefined, (text) => {
     const stored = decode(text)
-    if (!isRecord(stored) || stored.build !== build || !isRecord(stored.info)) return undefined
-    const info = stored.info
-    if (info.url !== url || info.unreachable !== false) return undefined
-    if (typeof info.network !== 'string' || !info.network) return undefined
-    if (typeof info.signerPubkey !== 'string' || !info.signerPubkey) return undefined
-    if (typeof info.dust !== 'bigint' || !isRecord(info.fees)) return undefined
-    if (info.scheduledSession !== undefined && !isScheduledSession(info.scheduledSession)) return undefined
-    return info as unknown as AspInfo
+    if (!isRecord(stored) || stored.build !== build || !isAspInfoSnapshot(stored.info, url)) return undefined
+    return stored.info
   })
 
 /** Keep the last prices, so the next visit can show a fiat figure before the feed has answered. */
@@ -84,15 +88,19 @@ export const saveFiatPricesSnapshot = (prices: FiatPrices, now = Date.now()): vo
   setStorageItemSafely(FIAT_PRICES_KEY, JSON.stringify({ at: now, prices }), 'Failed to save fiat prices snapshot')
 }
 
+const isFiatPrices = (value: unknown): value is FiatPrices => {
+  if (!isRecord(value)) return false
+  const values = Object.values(value)
+  return values.length > 0 && values.every((entry) => typeof entry === 'number' && entry > 0)
+}
+
 /** The last prices, if they are recent enough to show. */
 export const readFiatPricesSnapshot = (now = Date.now()): FiatPrices | undefined =>
   getStorageItem<FiatPrices | undefined>(FIAT_PRICES_KEY, undefined, (text) => {
     const stored = JSON.parse(text)
-    if (!isRecord(stored) || typeof stored.at !== 'number' || !isRecord(stored.prices)) return undefined
+    if (!isRecord(stored) || typeof stored.at !== 'number' || !isFiatPrices(stored.prices)) return undefined
     if (now - stored.at > FIAT_PRICES_MAX_AGE_MS || stored.at > now) return undefined
-    const values = Object.values(stored.prices)
-    if (values.length === 0 || !values.every((value) => typeof value === 'number' && value > 0)) return undefined
-    return stored.prices as unknown as FiatPrices
+    return stored.prices
   })
 
 export type HomeSnapshot = {
@@ -133,22 +141,25 @@ const isTx = (value: unknown): boolean =>
   typeof value.settled === 'boolean' &&
   typeof value.preconfirmed === 'boolean'
 
+const isHomeSnapshot = (snapshot: unknown, pubkey: string | undefined, build: string): snapshot is HomeSnapshot => {
+  if (!pubkey || !isRecord(snapshot) || snapshot.pubkey !== pubkey || snapshot.build !== build) return false
+  if (typeof snapshot.aspUrl !== 'string' || !snapshot.aspUrl) return false
+  // No age limit, on purpose: a snapshot is only ever drawn with the syncing line beside it, and
+  // the first load replaces it. `savedAt` is kept for diagnosis, and checked only for its type.
+  if (typeof snapshot.savedAt !== 'number') return false
+  if (typeof snapshot.balance !== 'number' || typeof snapshot.availableBalance !== 'number') return false
+  if (!Array.isArray(snapshot.assetBalances) || !snapshot.assetBalances.every(isAssetBalance)) return false
+  if (!Array.isArray(snapshot.availableAssetBalances) || !snapshot.availableAssetBalances.every(isAssetBalance)) {
+    return false
+  }
+  return Array.isArray(snapshot.txs) && snapshot.txs.every(isTx)
+}
+
 /** What Home last showed for the wallet `pubkey`, if this build saved it. */
 export const readHomeSnapshot = (pubkey: string | undefined, build: string): HomeSnapshot | undefined =>
   getStorageItem<HomeSnapshot | undefined>(HOME_KEY, undefined, (text) => {
     const snapshot = decode(text)
-    if (!pubkey || !isRecord(snapshot) || snapshot.pubkey !== pubkey || snapshot.build !== build) return undefined
-    if (typeof snapshot.aspUrl !== 'string' || !snapshot.aspUrl) return undefined
-    // No age limit, on purpose: a snapshot is only ever drawn with the syncing line beside it, and
-    // the first load replaces it. `savedAt` is kept for diagnosis, and checked only for its type.
-    if (typeof snapshot.savedAt !== 'number') return undefined
-    if (typeof snapshot.balance !== 'number' || typeof snapshot.availableBalance !== 'number') return undefined
-    if (!Array.isArray(snapshot.assetBalances) || !snapshot.assetBalances.every(isAssetBalance)) return undefined
-    if (!Array.isArray(snapshot.availableAssetBalances) || !snapshot.availableAssetBalances.every(isAssetBalance)) {
-      return undefined
-    }
-    if (!Array.isArray(snapshot.txs) || !snapshot.txs.every(isTx)) return undefined
-    return snapshot as unknown as HomeSnapshot
+    return isHomeSnapshot(snapshot, pubkey, build) ? snapshot : undefined
   })
 
 /**

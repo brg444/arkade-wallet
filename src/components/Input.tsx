@@ -11,7 +11,7 @@ interface InputProps {
   maxLength?: number
   min?: string
   name?: string
-  onChange: (arg0: any) => void
+  onChange: (value: string) => void
   onEnter?: () => void
   placeholder?: string
   right?: JSX.Element

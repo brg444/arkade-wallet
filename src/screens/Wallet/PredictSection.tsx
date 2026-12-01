@@ -66,12 +66,12 @@ export default function PredictSection() {
 
   const next = upcomingWindows(nowSec, 1)[0] ?? 0
 
-  // What a sample stake comes back as on each side.
+  // Recomputes when the market snapshot or target close window moves; uses current clock for horizon.
   const payouts = useMemo(() => {
     if (!market || !next) return null
     const lineCents = market.priceCents
     if (!lineCents) return null
-    const years = Math.max(60, next - nowSec) / (365.25 * 86_400)
+    const years = Math.max(60, next - Math.floor(Date.now() / 1000)) / (365.25 * 86_400)
     const fiat = config.currency !== Currencies.BTC && toFiat(100_000_000) > 0
     const stakeSats = BigInt(Math.max(1, Math.round(fiat ? fromFiat(100) : SAMPLE_SATS)))
     const label = (sats: bigint) =>
@@ -84,8 +84,6 @@ export default function PredictSection() {
       return label(predictPayout(stakeSats, multiplier))
     }
     return { stake: label(stakeSats), 2: pays(2), 3: pays(3) }
-    // nowSec only matters per window, so recompute when the close or the market moves
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [market, next, config.currency, toFiat, fromFiat])
 
   const open = () => {

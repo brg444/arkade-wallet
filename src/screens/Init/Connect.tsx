@@ -52,7 +52,7 @@ export default function InitConnect() {
     navigate(error ? Pages.Init : Pages.Wallet)
   }
 
-  const abortConnectionWithError = (err: any) => {
+  const abortConnectionWithError = (err: unknown) => {
     consoleError(err, 'Error during connection:')
     setLoadingStatus(t('init.connectionFailed'))
     setError(t('init.connectionFailed'))

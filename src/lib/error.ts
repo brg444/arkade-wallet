@@ -32,14 +32,18 @@ export const mapKnownErrors = (message: string): string => {
   return message
 }
 
-export const extractError = (error: any): string => {
+export const extractError = (error: unknown): string => {
   if (typeof error === 'string') return mapKnownErrors(error)
-  if (typeof error?.response?.data?.error === 'string') return mapKnownErrors(error.response.data.error)
-  if (error.message) {
-    const match = error.message.match(/"message":"([^"]*)"/)
-    const extractedMessage = match?.[1]
-    if (typeof extractedMessage === 'string' && extractedMessage.length > 0) return mapKnownErrors(extractedMessage)
-    return mapKnownErrors(error.message)
+  if (error && typeof error === 'object') {
+    const responseError = (error as { response?: { data?: { error?: unknown } } }).response?.data?.error
+    if (typeof responseError === 'string') return mapKnownErrors(responseError)
+    const message = (error as { message?: unknown }).message
+    if (typeof message === 'string' && message) {
+      const match = message.match(/"message":"([^"]*)"/)
+      const extractedMessage = match?.[1]
+      if (typeof extractedMessage === 'string' && extractedMessage.length > 0) return mapKnownErrors(extractedMessage)
+      return mapKnownErrors(message)
+    }
   }
   return JSON.stringify(error)
 }

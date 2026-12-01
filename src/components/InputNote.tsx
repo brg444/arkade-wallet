@@ -4,7 +4,7 @@ import InputWithScanner from './InputWithScanner'
 interface InputNoteProps {
   error?: string
   label: string
-  onChange: (arg0: any) => void
+  onChange: (value: string) => void
   openScan: () => void
   value: string
 }

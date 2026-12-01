@@ -39,12 +39,12 @@ const addLog = (level: LogLevel, args: string[]) => {
   localStorage.setItem(itemName, JSON.stringify(logs))
 }
 
-export const consoleLog = (...args: any[]) => {
-  addLog(LogLevel.Log, args)
+export const consoleLog = (...args: unknown[]) => {
+  addLog(LogLevel.Log, args.map(String))
   console.log(...args)
 }
 
-export const consoleError = (err: any, msg = '') => {
+export const consoleError = (err: unknown, msg = '') => {
   const str = (msg ? `${msg}: ` : '') + extractError(err)
   addLog(LogLevel.Error, [str])
   console.error(str)

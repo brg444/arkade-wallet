@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState } from 'react'
+import { type ChangeEventHandler, useRef, useEffect, useState } from 'react'
 import InputContainer from './InputContainer'
 import { StrengthLabel } from './Strength'
 import PasswordIcon from '../icons/Password'
@@ -8,7 +8,7 @@ interface InputPasswordProps {
   error?: string
   focus?: boolean
   label?: string
-  onChange: (arg0: any) => void
+  onChange: ChangeEventHandler<HTMLInputElement>
   onEnter?: () => void
   placeholder?: string
   strength?: number

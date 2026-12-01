@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { type ChangeEvent, useEffect, useState } from 'react'
 import InputPassword from './InputPassword'
 import FlexCol from './FlexCol'
 import CheckList from './CheckList'
@@ -24,13 +24,13 @@ export default function NewPassword({ onNewPassword, setLabel }: NewPasswordProp
     setLabel(t('components.savePassword'))
   }, [password, confirm])
 
-  const handleChangePassword = (e: any) => {
+  const handleChangePassword = (e: ChangeEvent<HTMLInputElement>) => {
     const pass = e.target.value
     setStrength(calcStrength(pass))
     setPassword(pass)
   }
 
-  const handleChangeConfirm = (e: any) => setConfirm(e.target.value)
+  const handleChangeConfirm = (e: ChangeEvent<HTMLInputElement>) => setConfirm(e.target.value)
 
   const handleEnter = () => {
     if (!password) setFocus('password')

@@ -1,4 +1,4 @@
-import { ReactNode } from 'react'
+import { CSSProperties, ReactNode } from 'react'
 import { useCopyToClipboard } from '../hooks/useCopyToClipboard'
 import { hapticSubtle } from '../lib/haptics'
 
@@ -49,7 +49,7 @@ export default function Text({
 
   const className = (capitalize ? 'first-letter ' : '') + (copy ? 'tappable' : '')
 
-  const pStyle: any = {
+  const pStyle: CSSProperties = {
     color: color ? `var(--${color})` : undefined,
     cursor: copy ? 'pointer' : undefined,
     fontFamily: heading ? 'var(--heading-font)' : undefined,

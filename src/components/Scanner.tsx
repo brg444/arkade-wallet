@@ -48,7 +48,7 @@ function ScannerMills({ close, label, onData, onError, onSwitch }: ScannerProps)
   const [error, setError] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
 
-  let camera: any
+  let camera: Awaited<ReturnType<typeof frontalCamera>> | undefined
   let canvas: QRCanvas
   let cancel: () => void
 
@@ -58,11 +58,12 @@ function ScannerMills({ close, label, onData, onError, onSwitch }: ScannerProps)
       try {
         if (canvas) canvas.clear()
         canvas = new QRCanvas()
-        camera = await frontalCamera(videoRef.current)
-        const devices = await camera.listDevices()
-        await camera.setDevice(devices[devices.length - 1].deviceId)
+        const activeCamera = await frontalCamera(videoRef.current)
+        camera = activeCamera
+        const devices = await activeCamera.listDevices()
+        await activeCamera.setDevice(devices[devices.length - 1].deviceId)
         cancel = frameLoop(() => {
-          const res = camera.readFrame(canvas)
+          const res = activeCamera.readFrame(canvas)
           if (res) {
             stopScan()
             onData(res)

@@ -1,4 +1,4 @@
-import { ReactElement, ReactNode, useCallback } from 'react'
+import { type MouseEvent, ReactElement, ReactNode, useCallback } from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
 import FlexRow from './FlexRow'
 import ArrowIcon from '../icons/Arrow'
@@ -37,7 +37,7 @@ interface ButtonProps extends VariantProps<typeof buttonVariants> {
   label?: string
   loading?: boolean
   main?: boolean
-  onClick: (event: any) => void
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void
   outline?: boolean
   red?: boolean
   secondary?: boolean
@@ -69,7 +69,7 @@ export default function Button({
     (red ? 'destructive' : secondary ? 'secondary' : clear ? 'ghost' : outline ? 'outline' : copy ? 'copy' : 'default')
 
   const handleClick = useCallback(
-    (event: any) => {
+    (event: MouseEvent<HTMLButtonElement>) => {
       if (disabled || loading) return
       hapticTap()
       onClick(event)

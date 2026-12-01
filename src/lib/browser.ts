@@ -1,8 +1,10 @@
+type LegacyWindow = Window & { MSStream?: unknown; opera?: string }
+
 export const isMobileBrowser: boolean = 'ontouchstart' in window || Boolean(navigator.maxTouchPoints)
 
 export const isIOS = (): boolean => {
   const userAgent = window.navigator.userAgent
-  return /iPad|iPhone|iPod/.test(userAgent) && !(window as any).MSStream
+  return /iPad|iPhone|iPod/.test(userAgent) && !(window as LegacyWindow).MSStream
 }
 
 export const isAndroid = (): boolean => {
@@ -11,7 +13,7 @@ export const isAndroid = (): boolean => {
 }
 
 export const isInAppBrowser = (): boolean => {
-  const ua = navigator.userAgent || navigator.vendor || (window as any).opera || ''
+  const ua = navigator.userAgent || navigator.vendor || (window as LegacyWindow).opera || ''
 
   // Known in-app browser tokens (sorted by global user base)
   if (

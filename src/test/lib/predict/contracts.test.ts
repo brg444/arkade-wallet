@@ -16,15 +16,12 @@ import {
   backupKeyMatches,
   bindPredictContracts,
   buildPredictSettleTx,
-  decodeState,
   DIA_SCALE,
   exitSequence,
   oracleKeyMatches,
   predictFixDigest,
   predictSettlePriceCents,
   predictVaultProgram,
-  slotFixing,
-  STATE_SIZE,
 } from '../../../lib/predict/contracts'
 import { bytesToHex, hexToBytes } from '../../../lib/predict/hex'
 
@@ -143,27 +140,11 @@ describe('predict PredictVaultV3 contracts & standalone settlement', () => {
     ).toBe(true)
   })
 
-  it('decodes legacy 329-byte beacon state packet and extracts valid slot fixing', () => {
-    const bytes = new Uint8Array(STATE_SIZE)
-    bytes[0] = 1 // version
-    bytes[1] = 3 // round = 3
-    const writeU64 = (offset: number, val: bigint) => {
-      let rest = val
-      for (let i = 0; i < 8; i++) {
-        bytes[offset + i] = Number(rest & 0xffn)
-        rest >>= 8n
-      }
-    }
-    const expiry = 1_800_000_000n
-    writeU64(9, expiry) // slot 0 expiry
-    writeU64(17, 6_543_210n) // slot 0 price
-    writeU64(25, expiry + 12n) // slot 0 sample time
-
-    const state = decodeState(bytes)
-    expect(state.version).toBe(1)
-    expect(state.round).toBe(3n)
-    expect(slotFixing(bytes, expiry)).toEqual({ price: 6_543_210n, time: expiry + 12n })
-    expect(slotFixing(bytes, expiry + 300n)).toBeNull()
+  it('returns null from predictSettlePriceCents when a tx has no emulator witness', () => {
+    const plain = new Transaction({ version: 3, allowUnknownOutputs: true })
+    plain.addInput({ txid: new Uint8Array(32).fill(5), index: 0 })
+    plain.addOutput({ script: new Uint8Array(34).fill(1), amount: 1_000n })
+    expect(predictSettlePriceCents(plain)).toBeNull()
   })
 
   it('encodes BIP68 time-based exit sequence', () => {

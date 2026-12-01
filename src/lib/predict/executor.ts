@@ -1,6 +1,5 @@
 import type { arkade } from '@arkade-os/sdk'
-import intentArtifact from './artifacts/option_intent.artifact.json'
-import predictArtifact from './artifacts/predict_vault.artifact.json'
+import { OPTION_INTENT_ARTIFACT, PREDICT_VAULT_ARTIFACT } from './contracts'
 import { bytesToHex, xOnly } from './hex'
 
 export interface BoundContractArgs {
@@ -26,18 +25,15 @@ function compressedEvenKeyHex(xOnlyKey: Uint8Array): string {
 
 // executord rejects composite ScriptPubKey constructor inputs; flatten them to .program + .version.
 function flattenExecutorArtifact(artifact: arkade.ContractArtifact): Record<string, unknown> {
-  const raw = artifact as unknown as { constructorInputs?: { name: string; type: string }[] }
-  return {
-    ...raw,
-    constructorInputs: (raw.constructorInputs ?? []).flatMap((input) =>
-      input.type === 'ScriptPubKey'
-        ? [
-            { name: `${input.name}.program`, type: 'bytes32' },
-            { name: `${input.name}.version`, type: 'int' },
-          ]
-        : [input],
-    ),
-  }
+  const constructorInputs = (artifact.constructorInputs ?? []).flatMap((input) =>
+    input.type === 'ScriptPubKey'
+      ? [
+          { name: `${input.name}.program`, type: 'bytes32' },
+          { name: `${input.name}.version`, type: 'int' },
+        ]
+      : [input],
+  )
+  return { ...artifact, constructorInputs }
 }
 
 function cancelIntentTemplate(artifactId: string) {
@@ -257,11 +253,7 @@ export async function registerPredictExecutorDelegations(input: {
       executorCache.delete(cleanUrl)
       return { cancel: false, reboard: false }
     }
-    const cancelId = await executor.ensureTemplate(
-      'cancel_intent',
-      intentArtifact as unknown as arkade.ContractArtifact,
-      cancelIntentTemplate,
-    )
+    const cancelId = await executor.ensureTemplate('cancel_intent', OPTION_INTENT_ARTIFACT, cancelIntentTemplate)
     const cancel = cancelId
       ? await executor.delegate({
           templateId: cancelId,
@@ -279,11 +271,7 @@ export async function registerPredictExecutorDelegations(input: {
         })
       : false
 
-    const reboardId = await executor.ensureTemplate(
-      'reboard_vault',
-      predictArtifact as unknown as arkade.ContractArtifact,
-      reboardVaultTemplate,
-    )
+    const reboardId = await executor.ensureTemplate('reboard_vault', PREDICT_VAULT_ARTIFACT, reboardVaultTemplate)
     const reboard = reboardId
       ? await executor.delegate({
           templateId: reboardId,

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import Button from '../../../components/Button'
 import ErrorMessage from '../../../components/Error'
 import SheetModal from '../../../components/SheetModal'
@@ -51,28 +51,38 @@ export default function ReviewSheet({
   const [error, setError] = useState('')
   const [understood, setUnderstood] = useState(false)
 
-  const fetchQuote = async () => {
+  const requestQuoteRef = useRef(requestQuote)
+  requestQuoteRef.current = requestQuote
+  const tRef = useRef(t)
+  tRef.current = t
+  const quoteSeqRef = useRef(0)
+
+  const fetchQuote = useCallback(async () => {
+    const seq = ++quoteSeqRef.current
     setLoading(true)
     setError('')
     setQuote(null)
     try {
-      const res = await requestQuote(kind, stakeSats)
+      const res = await requestQuoteRef.current(kind, stakeSats)
+      if (quoteSeqRef.current !== seq) return
       if (res.quotes.length > 0) setQuote(res.quotes[0]!)
       else
         setError(
           res.note === 'no_answer'
-            ? t('predict.deskNoAnswer')
-            : t('predict.deskRefused', { reason: res.note || t('common.unknown') }),
+            ? tRef.current('predict.deskNoAnswer')
+            : tRef.current('predict.deskRefused', { reason: res.note || tRef.current('common.unknown') }),
         )
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('predict.quoteFailed'))
+      if (quoteSeqRef.current !== seq) return
+      setError(err instanceof Error ? err.message : tRef.current('predict.quoteFailed'))
     } finally {
-      setLoading(false)
+      if (quoteSeqRef.current === seq) setLoading(false)
     }
-  }
+  }, [kind, stakeSats])
 
   useEffect(() => {
     if (!isOpen) {
+      quoteSeqRef.current += 1
       setQuote(null)
       setError('')
       setFunding(false)
@@ -80,8 +90,7 @@ export default function ReviewSheet({
       return
     }
     void fetchQuote()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, kind, expiry, stakeSats])
+  }, [isOpen, expiry, fetchQuote])
 
   const ttlLeft = quote ? Math.max(0, quote.validUntil - nowSec) : 0
   const quoteExpired = Boolean(quote && ttlLeft <= 0)

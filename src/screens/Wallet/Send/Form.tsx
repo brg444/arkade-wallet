@@ -788,7 +788,7 @@ export default function SendForm() {
 
   if (!svcWallet) return <LoadingLogo text={t('common.loading')} />
 
-  const handleError = (err: any) => {
+  const handleError = (err: unknown) => {
     consoleError(err, 'error sending payment')
     setError(extractError(err))
     setProcessing(false)
@@ -1267,7 +1267,7 @@ export default function SendForm() {
                   </Text>
                   <DropdownMenu
                     open={showAssetSelector}
-                    onOpenChange={(open: any) => {
+                    onOpenChange={(open: boolean) => {
                       if (open) hapticLight()
                       setShowAssetSelector(open)
                     }}

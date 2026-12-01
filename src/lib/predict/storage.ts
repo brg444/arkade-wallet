@@ -24,8 +24,6 @@ export interface PredictPosition {
   deskPkHex: string
   backupPkHex: string
   oraclePkHex: string
-  beaconTxid?: string
-  beaconGidx?: number
   intentAddress: string
   vaultAddress: string
   phase: PredictPositionPhase
@@ -84,6 +82,10 @@ export function upsertPredictPosition(list: PredictPosition[], next: PredictPosi
   )
   if (idx < 0) return [next, ...list].sort((a, b) => b.createdAt - a.createdAt)
   const prev = list[idx]!
+  // Never let a conflicting vault overwrite a locally funded position that shares an id.
+  if (prev.intentAddress && prev.vaultAddress && next.vaultAddress && prev.vaultAddress !== next.vaultAddress) {
+    return list
+  }
   const keepPrevPhase = PHASE_RANK[prev.phase] > PHASE_RANK[next.phase] && next.phase !== 'refunded'
   const merged: PredictPosition = {
     ...prev,

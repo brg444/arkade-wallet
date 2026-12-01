@@ -125,6 +125,9 @@ export function usePredict(): UsePredictResult {
     const sub = watchNostrPredictPositions({
       relays: config.relays,
       holderPkScript: holderScript,
+      allowedWriters: config.desks.map((d) => d.pubkey),
+      holderPubkey: holderPubkey || undefined,
+      expectedOraclePubkey: config.oraclePubkey,
       onPosition: (raw) => {
         const stake = BigInt(raw.stake)
         const payout = BigInt(raw.collateral)
@@ -160,7 +163,16 @@ export function usePredict(): UsePredictResult {
       },
     })
     return () => sub.close()
-  }, [config.demoMode, config.desks, config.profile.id, config.relays, holderAddress, savePosition])
+  }, [
+    config.demoMode,
+    config.desks,
+    config.oraclePubkey,
+    config.profile.id,
+    config.relays,
+    holderAddress,
+    holderPubkey,
+    savePosition,
+  ])
 
   // 1-second clock for countdown & window rollover.
   useEffect(() => {

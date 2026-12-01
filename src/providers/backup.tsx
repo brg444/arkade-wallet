@@ -21,6 +21,7 @@ type BackupContextProps = {
   backupAndUpdateConfig: (config: Config) => void
   backupConfig: (config: Config, force?: boolean) => Promise<void>
   backupSolverCards: (solverCards: LocalCardInput[], configOverride?: Config) => Promise<void>
+  clearNostrBackup?: () => void
   fullBackup: (config: Config) => Promise<void>
   initialiseNostrBackup: (secKey: Uint8Array) => void
   restore: (secKey: Uint8Array) => Promise<void>
@@ -30,6 +31,7 @@ export const BackupContext = createContext<BackupContextProps>({
   backupConfig: async () => {},
   backupAndUpdateConfig: () => {},
   backupSolverCards: async () => {},
+  clearNostrBackup: () => {},
   initialiseNostrBackup: () => {},
   fullBackup: async () => {},
   restore: async () => {},
@@ -49,10 +51,16 @@ export const BackupProvider = ({ children }: { children: ReactNode }) => {
 
   const initialiseNostrBackup = (seckey: Uint8Array) => {
     try {
+      nostrStorage.current?.clear()
       nostrStorage.current = new NostrStorage(seckey)
     } catch (err) {
       consoleError(err, 'Failed to initialize NostrStorage:')
     }
+  }
+
+  const clearNostrBackup = () => {
+    nostrStorage.current?.clear()
+    nostrStorage.current = null
   }
 
   /**
@@ -169,6 +177,7 @@ export const BackupProvider = ({ children }: { children: ReactNode }) => {
         backupConfig,
         backupSolverCards,
         backupAndUpdateConfig,
+        clearNostrBackup,
         initialiseNostrBackup,
         fullBackup,
         restore,

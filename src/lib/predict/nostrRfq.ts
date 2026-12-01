@@ -250,7 +250,7 @@ function sealRequest(secretKey: Uint8Array, recipientPubkey: string, payload: Pr
       content: encrypt(JSON.stringify(payload), conversationKey),
     },
     secretKey,
-  ) as unknown as SealedEvent
+  )
 }
 
 function openReply(secretKey: Uint8Array, event: { pubkey: string; content: string }): WireReply | null {
@@ -391,14 +391,61 @@ export async function collectRfqReplies(opts: {
   }
 }
 
+export interface AcceptNostrPositionOptions {
+  holderPkScript: string
+  /** Configured desk pubkeys permitted to publish filled positions. */
+  allowedWriters: readonly string[]
+  /** Holder's own x-only pubkey, if self-published positions should also be accepted. */
+  holderPubkey?: string
+  /** Pinned oracle x-only pubkey; events citing any other oracle are rejected. */
+  expectedOraclePubkey?: string
+}
+
+/** Validate a kind-30078 event before importing it as a wallet position. */
+export function acceptNostrPredictPosition(
+  rawEvent: unknown,
+  opts: AcceptNostrPositionOptions,
+): NostrPredictPosition | null {
+  if (!isSealedEvent(rawEvent)) return null
+  if (rawEvent.kind !== POSITION_KIND) return null
+  if (!rawEvent.tags.some((t) => t[0] === 't' && t[1] === POSITION_TAG)) return null
+  try {
+    if (!verifyEvent(rawEvent)) return null
+  } catch {
+    return null
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(rawEvent.content)
+  } catch {
+    return null
+  }
+  const pos = parseNostrPredictPosition(parsed)
+  if (!pos) return null
+  if (pos.holder_pk_script !== opts.holderPkScript.toLowerCase()) return null
+  if (opts.expectedOraclePubkey && pos.oracle_pubkey !== opts.expectedOraclePubkey.trim().toLowerCase()) return null
+
+  const author = rawEvent.pubkey.toLowerCase()
+  const holder = opts.holderPubkey?.trim().toLowerCase()
+  const writers = new Set(opts.allowedWriters.map((pk) => pk.trim().toLowerCase()).filter(Boolean))
+  const isTrustedWriter = pos.writer_pubkey === author && writers.has(author)
+  const isHolderSelf = Boolean(
+    holder && author === holder && pos.holder_pubkey === holder && writers.has(pos.writer_pubkey),
+  )
+  if (!isTrustedWriter && !isHolderSelf) return null
+  return pos
+}
+
 export function watchNostrPredictPositions(opts: {
   relays: readonly string[]
   holderPkScript: string
+  allowedWriters: readonly string[]
+  holderPubkey?: string
+  expectedOraclePubkey?: string
   onPosition: (position: NostrPredictPosition) => void
 }): { close: () => void } {
   let closed = false
   let ws: WebSocket | null = null
-  const wantScript = opts.holderPkScript.toLowerCase()
   const subId = `pos${Math.random().toString(16).slice(2, 10)}`
 
   const open = () => {
@@ -425,26 +472,9 @@ export function watchNostrPredictPositions(opts: {
       } catch {
         return
       }
-      if (!Array.isArray(frame) || frame[0] !== 'EVENT' || frame[1] !== subId || !isSealedEvent(frame[2])) return
-      const event = frame[2]
-      if (event.kind !== POSITION_KIND) return
-      if (!event.tags.some((t) => t[0] === 't' && t[1] === POSITION_TAG)) return
-      try {
-        if (!verifyEvent(event as never)) return
-      } catch {
-        return
-      }
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(event.content)
-      } catch {
-        return
-      }
-      const pos = parseNostrPredictPosition(parsed)
-      if (!pos) return
-      if (pos.holder_pubkey !== event.pubkey.toLowerCase() && pos.writer_pubkey !== event.pubkey.toLowerCase()) return
-      if (pos.holder_pk_script !== wantScript) return
-      opts.onPosition(pos)
+      if (!Array.isArray(frame) || frame[0] !== 'EVENT' || frame[1] !== subId) return
+      const pos = acceptNostrPredictPosition(frame[2], opts)
+      if (pos) opts.onPosition(pos)
     })
   }
 

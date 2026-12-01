@@ -122,10 +122,9 @@ export default function App() {
     import.meta.env.VITE_DEV_AUTO_INIT !== 'false' &&
     !devAutoInitFailed
 
-  // lock screen orientation to portrait
-  // this is a workaround for the issue with the screen orientation API
-  // not being supported in some browsers
-  const orientation = window.screen.orientation as any
+  const orientation = window.screen.orientation as ScreenOrientation & {
+    lock?: (orientation: string) => Promise<void>
+  }
   if (orientation && typeof orientation.lock === 'function') {
     orientation.lock('portrait').catch(() => {})
   }

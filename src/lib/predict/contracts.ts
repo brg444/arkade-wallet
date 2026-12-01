@@ -33,13 +33,6 @@ import {
 import { bytesToHex, hexToBytes, xOnly } from './hex'
 import { holderPayoff, settlementOutputs } from './pricing'
 
-export const STATE_TYPE = 32
-export const STATE_SIZE = 329
-export const SLOT_COUNT = 8
-export const SLOT_SIZE = 40
-export const SLOTS_AT = 9
-const SLOT_OFFSETS = Array.from({ length: SLOT_COUNT }, (_, i) => SLOTS_AT + SLOT_SIZE * i)
-
 export const DIA_SCALE = 10n ** 16n
 const DIA_HALF = DIA_SCALE / 2n
 /** `0x10 ||` compressed secp256k1 key of the pinned DIA Lasernet signer. */
@@ -50,17 +43,6 @@ const DIA_INTENT_TYPE = hexToBytes('ef9b6324ed493183babb66ed98fcf36e9bcb0243ae4c
 const DIA_VERSION = hexToBytes('e6bbd6277e1bf288eed5e8d1780f9a50b239e86b153736bceebccf4ea79d90b3')
 const DIA_SYMBOL = hexToBytes('ee62665949c883f9e0f6f002eac32e00bd59dfe6c34e92a91c37d6a8322d6489')
 const DIA_SOURCE = hexToBytes('f5a695b63ab16fd8278cb1cf7d29f274a9574b64e0b894750e08c990fc8891bc')
-
-export interface BeaconSlot {
-  expiry: bigint
-  value: Uint8Array
-}
-
-export interface BeaconState {
-  version: number
-  round: bigint
-  slots: BeaconSlot[]
-}
 
 export interface OracleFixing {
   expiry: number
@@ -119,12 +101,15 @@ export function exitSequence(seconds: bigint): bigint {
   return (1n << 22n) | units
 }
 
+export const PREDICT_VAULT_ARTIFACT = predictArtifact as arkade.ContractArtifact
+export const OPTION_INTENT_ARTIFACT = intentArtifact as arkade.ContractArtifact
+
 export function predictVaultProgram() {
-  return arkade.programFromArtifact(predictArtifact as unknown as arkade.ContractArtifact)
+  return arkade.programFromArtifact(PREDICT_VAULT_ARTIFACT)
 }
 
 export function intentProgram() {
-  return arkade.programFromArtifact(intentArtifact as unknown as arkade.ContractArtifact)
+  return arkade.programFromArtifact(OPTION_INTENT_ARTIFACT)
 }
 
 export function payoutVtxo(pubKey: Uint8Array, serverKey: Uint8Array, exit: bigint) {
@@ -426,44 +411,6 @@ export async function fetchOracleFixing(
   return { status: 200, fixing }
 }
 
-export function decodeState(bytes: Uint8Array): BeaconState {
-  if (bytes.length !== STATE_SIZE) throw new Error(`state is ${bytes.length} bytes, want ${STATE_SIZE}`)
-  return {
-    version: bytes[0]!,
-    round: bin2num(bytes.subarray(1, 9)),
-    slots: SLOT_OFFSETS.map((at) => ({
-      expiry: bin2num(bytes.subarray(at, at + 8)),
-      value: bytes.slice(at + 8, at + SLOT_SIZE),
-    })),
-  }
-}
-
-export function statePacketOf(tx: Transaction): Uint8Array {
-  const packet = Extension.fromTx(tx).getPacketByType(STATE_TYPE)
-  if (!packet) throw new Error('state packet missing')
-  return packet.serialize()
-}
-
-export function slotFixing(state: Uint8Array, expiry: bigint): { price: bigint; time: bigint } | null {
-  let decoded: BeaconState
-  try {
-    decoded = decodeState(state)
-  } catch {
-    return null
-  }
-  if (decoded.version !== 1) return null
-  const slot = decoded.slots.find((item) => item.expiry === expiry)
-  if (!slot || slot.value.length < 16) return null
-  const price = bin2num(slot.value.subarray(0, 8))
-  const time = bin2num(slot.value.subarray(8, 16))
-  if (price <= 0n || price > PRICE_MAX || time < expiry || time > expiry + 60n) return null
-  return { price, time }
-}
-
-export function slotPrice(state: Uint8Array, expiry: bigint): bigint | null {
-  return slotFixing(state, expiry)?.price ?? null
-}
-
 function readCompactSize(bytes: Uint8Array, at: number): [number, number] | null {
   if (at >= bytes.length) return null
   const first = bytes[at]!
@@ -503,7 +450,7 @@ export function predictSettlePriceCents(tx: Transaction): bigint | null {
     const ext = Extension.fromTx(tx)
     const emu = ext.getEmulatorPacket()
     const entry = emu?.entries.find((item) => item.vin === 0)
-    if (!entry) return null
+    if (!entry?.witness) return null
     const stack = decodeWitness(entry.witness)
     if (!stack || stack.length !== 6) return null
     const rawPrice =

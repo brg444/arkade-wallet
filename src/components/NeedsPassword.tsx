@@ -1,4 +1,4 @@
-import { useContext, useState } from 'react'
+import { type ChangeEvent, useContext, useState } from 'react'
 import Text from './Text'
 import ErrorMessage from './Error'
 import Button from './Button'
@@ -25,7 +25,7 @@ export default function NeedsPassword({ error, onPassword }: NeedsPasswordProps)
   const [password, setPassword] = useState('')
 
   const handleBiometrics = () => authenticateUser(wallet.passkeyId).then(onPassword).catch(consoleError)
-  const handleChange = (ev: any) => setPassword(ev.target.value)
+  const handleChange = (ev: ChangeEvent<HTMLInputElement>) => setPassword(ev.target.value)
   const handleClick = () => onPassword(password)
 
   return (

@@ -65,6 +65,8 @@ export default function SendDetails() {
   const [pricing, setPricing] = useState(false)
   const [sending, setSending] = useState(false)
   const [sendDone, setSendDone] = useState(false)
+  // Synchronous guard against double-taps landing before React commits `sending = true`.
+  const sendingRef = useRef(false)
 
   const { address, arkAddress, invoice, lnUrl, pendingLnSend, satoshis, saveAsContact } = sendInfo
   const lnurlRoute = Boolean(lnUrl && pendingLnSend && isLnurlRail(pendingLnSend.railId))
@@ -265,11 +267,14 @@ export default function SendDetails() {
   }
 
   const handleExitComplete = () => {
-    if (error) return setSending(false)
-    else navigate(Pages.SendSuccess)
+    if (error) {
+      sendingRef.current = false
+      setSendDone(false)
+      return setSending(false)
+    } else navigate(Pages.SendSuccess)
   }
 
-  const handleError = (err: any) => {
+  const handleError = (err: unknown) => {
     consoleError(err, 'error sending payment')
     if (!onScreen.current) return void toast.error(extractError(err))
     setError(extractError(err))
@@ -365,6 +370,7 @@ export default function SendDetails() {
 
   /** A rail that now costs more is shown, never paid: the new total needs its own tap. */
   const askToSignAgain = ({ fee, total }: Pick<RouteQuote, 'fee' | 'total'>) => {
+    sendingRef.current = false
     setDetails((prev) => (prev ? { ...prev, fees: fee, total } : prev))
     setNotice(t('send.feeChanged'))
     offerToSign(total)
@@ -372,14 +378,16 @@ export default function SendDetails() {
   }
 
   const handleContinue = async () => {
-    if (!details || !svcWallet || pricing) return
+    if (sendingRef.current || !details || !svcWallet || pricing) return
     if (!isAssetSend && (!details.total || !details.satoshis)) return
     if (isAssetSend && !arkAddress) {
       setError(t('send.assetsOnlyToArkade'))
       return
     }
 
+    sendingRef.current = true
     setNotice('')
+    setSendDone(false)
     setSending(true)
 
     if (isAssetSend && arkAddress) {

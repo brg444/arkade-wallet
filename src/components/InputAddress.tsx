@@ -6,7 +6,7 @@ interface InputAddressProps {
   focus?: boolean
   label?: string
   name?: string
-  onChange: (arg0: any) => void
+  onChange: (value: string) => void
   onEnter?: () => void
   openScan: () => void
   placeholder?: string

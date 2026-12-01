@@ -30,8 +30,6 @@ import {
   predictVaultProgram,
   refundOutputs,
   settlePayouts,
-  slotPrice,
-  statePacketOf,
   submitCospend,
   verifiedSignerKey,
   type PredictTerms,
@@ -494,9 +492,9 @@ export async function refreshLivePosition(
               let cents: bigint | null = null
               try {
                 const tx = Transaction.fromPSBT(base64.decode(raw))
-                cents = predictSettlePriceCents(tx) ?? slotPrice(statePacketOf(tx), BigInt(pos.expiry))
+                cents = predictSettlePriceCents(tx)
               } catch {
-                // refund tx has no settlement witness or state packet
+                // refund tx has no settlement witness
               }
               if (split || cents != null) {
                 settleTxid = txid

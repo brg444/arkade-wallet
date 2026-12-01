@@ -4,7 +4,7 @@ interface InputUrlProps {
   error?: string
   focus?: boolean
   label?: string
-  onChange: (arg0: any) => void
+  onChange: (value: string) => void
   onEnter: () => void
   openScan: () => void
   placeholder?: string

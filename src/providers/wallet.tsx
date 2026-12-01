@@ -207,7 +207,7 @@ const readSwapRecordAssets = async (): Promise<string[]> => {
 export const WalletProvider = ({ children }: { children: ReactNode }) => {
   const { aspInfo } = useContext(AspContext)
   const { isRegistered } = useContext(AssetsContext)
-  const { initialiseNostrBackup } = useContext(BackupContext)
+  const { clearNostrBackup, initialiseNostrBackup } = useContext(BackupContext)
   const { config, configLoaded, updateConfig } = useContext(ConfigContext)
   const { navigate } = useContext(NavigationContext)
   const { setNoteInfo, noteInfo, setDeepLinkInfo, deepLinkInfo, txInfo, setTxInfo } = useContext(FlowContext)
@@ -1201,6 +1201,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     // Before anything awaits: a reload finishing while the worker is cleared must not draw this wallet.
     walletGeneration.current++
     clearUsdcSession()
+    clearNostrBackup?.()
     if (!svcWallet) throw new Error('Service worker not initialized')
     if (statusPingInterval.current) clearInterval(statusPingInterval.current)
     statusPingInterval.current = undefined
@@ -1209,6 +1210,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     lnurlResyncRef.current?.cancel()
     removeServiceWorkerMessageHandler()
     await svcWallet.clear()
+    setSvcWallet(undefined)
+    setVtxoManager(undefined)
     setAuthState('locked')
     setInitialized(false)
     setDataReady(false)
@@ -1246,6 +1249,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     // handles while it is still alive, then dropped. Never fatal, like the swap records below.
     await wipeSatoraData()
     clearUsdcSession()
+    clearNostrBackup?.()
     // clearStorage() wipes every key, so contacts and recents go with it.
     await clearStorage()
     // swap records outlive localStorage now: without this a reset leaves the
@@ -1257,6 +1261,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     await svcWallet.clear()
     await svcWallet.walletRepository.clear()
     await svcWallet.contractRepository.clear()
+    setSvcWallet(undefined)
+    setVtxoManager(undefined)
     setDataReady(false)
     hasLoadedOnce.current = false
     assetMetadataFailures.current = new Map()

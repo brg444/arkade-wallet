@@ -1,4 +1,4 @@
-import { ReactNode } from 'react'
+import { CSSProperties, ReactNode } from 'react'
 
 interface CenterScreenProps {
   children: ReactNode
@@ -7,7 +7,7 @@ interface CenterScreenProps {
 }
 
 export default function CenterScreen({ children, gap, onClick }: CenterScreenProps) {
-  const style: any = {
+  const style: CSSProperties = {
     alignItems: 'center',
     cursor: onClick ? 'pointer' : 'default',
     display: 'flex',

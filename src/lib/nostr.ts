@@ -36,8 +36,14 @@ export class NostrStorage {
     if (!seckey) throw new Error('Secret key must be provided')
     this.pubkey = getPublicKey(seckey)
     this.pool = pool ?? sharedNostrPool()
-    this.seckey = seckey
+    this.seckey = new Uint8Array(seckey)
     this.relays = relays
+  }
+
+  /** Wipes the in-memory secret key when the wallet locks or resets. */
+  clear(): void {
+    this.seckey?.fill(0)
+    this.seckey = null
   }
 
   /**
