@@ -17,6 +17,7 @@ const PUBKEY = hex.encode(secp256k1.getPublicKey(KEY))
 
 const mocks = vi.hoisted(() => ({
   setup: vi.fn(),
+  passkeyMnemonic: vi.fn(),
   service: {
     activity: { use: vi.fn() },
     getVtxoManager: vi.fn().mockResolvedValue({ renewVtxos: async () => {} }),
@@ -47,6 +48,10 @@ vi.mock('../../lib/lnurlPaymentRepository', async (importOriginal) => ({
   clearLnurlPaymentsForReset: async () => {},
 }))
 vi.mock('../../lib/swapRepository', () => ({ assetSwapRepository: { clear: async () => {} } }))
+vi.mock('../../lib/passkey', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/passkey')>()),
+  passkeyMnemonic: (...args: unknown[]) => mocks.passkeyMnemonic(...args),
+}))
 
 let wallet: React.ContextType<typeof WalletContext>
 function Capture() {
@@ -177,5 +182,85 @@ describe('unlocking', () => {
       clearUsdcSession()
       vi.unstubAllEnvs()
     }
+  })
+
+  it('remembers connection failure and clears USD session when passkey unlock fails to start', async () => {
+    const mnemonic = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+    clearUsdcSession()
+    vi.stubEnv('VITE_USDC_ENABLED', 'true')
+    mocks.passkeyMnemonic.mockResolvedValueOnce(mnemonic)
+    localStorage.setItem(
+      'wallet',
+      JSON.stringify({ nextRollover: 0, pubkey: PUBKEY, passkeyPrf: true, passkeyId: 'ab' }),
+    )
+
+    render(
+      <AspContext.Provider
+        value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+      >
+        <ConfigContext.Provider value={mockConfigContextValue}>
+          <WalletProvider>
+            <Capture />
+          </WalletProvider>
+        </ConfigContext.Provider>
+      </AspContext.Provider>,
+    )
+
+    try {
+      await act(async () => {
+        await expect(wallet.unlockWithPasskey()).rejects.toThrow()
+      })
+
+      expect(wallet.authState).toBe('locked')
+      expect(wallet.unlockFailure).toBe('connection')
+      expect(getUsdcSession()).toBeUndefined()
+    } finally {
+      clearUsdcSession()
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('ignores a stale passkey unlock whose prompt resolves after lockWallet', async () => {
+    const mnemonic = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+    let resolvePasskey!: (words: string) => void
+    mocks.setup.mockResolvedValueOnce(mocks.service)
+    mocks.service.getBalance.mockResolvedValue({ total: 0, available: 0, assets: [], availableAssets: [] })
+    mocks.passkeyMnemonic.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          resolvePasskey = resolve
+        }),
+    )
+    localStorage.setItem(
+      'wallet',
+      JSON.stringify({ nextRollover: 0, pubkey: PUBKEY, passkeyPrf: true, passkeyId: 'ab' }),
+    )
+
+    render(
+      <AspContext.Provider value={mockAspContextValue}>
+        <ConfigContext.Provider value={mockConfigContextValue}>
+          <WalletProvider>
+            <Capture />
+          </WalletProvider>
+        </ConfigContext.Provider>
+      </AspContext.Provider>,
+    )
+
+    await act(async () => {
+      await wallet.initWallet({ mnemonic })
+    })
+
+    mocks.setup.mockClear()
+    const unlockPromise = wallet.unlockWithPasskey()
+    await act(async () => {
+      await wallet.lockWallet()
+    })
+    await act(async () => {
+      resolvePasskey(mnemonic)
+      await unlockPromise
+    })
+
+    expect(wallet.authState).toBe('locked')
+    expect(mocks.setup).not.toHaveBeenCalled()
   })
 })

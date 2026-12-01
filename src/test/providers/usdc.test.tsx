@@ -17,6 +17,7 @@ import { mockAspContextValue, mockWalletContextValue } from '../screens/mocks'
 const testMnemonic = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
 
 const mocks = vi.hoisted(() => ({
+  hasMnemonic: vi.fn(() => true),
   readUsdcBalance: vi.fn(),
   fetchUsdcTransfers: vi.fn(),
   satoraClient: vi.fn(),
@@ -25,7 +26,7 @@ const mocks = vi.hoisted(() => ({
   getReceivingAddresses: vi.fn(async () => ({ offchainAddr: 'ark1me', boardingAddr: '' })),
 }))
 
-vi.mock('../../lib/mnemonic', () => ({ hasMnemonic: () => true }))
+vi.mock('../../lib/mnemonic', () => ({ hasMnemonic: () => mocks.hasMnemonic() }))
 vi.mock('../../lib/asp', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/asp')>()),
   getReceivingAddresses: () => mocks.getReceivingAddresses(),
@@ -46,7 +47,7 @@ function Capture() {
   return null
 }
 
-const renderProvider = () =>
+const renderProvider = (walletOverrides: Record<string, unknown> = {}) =>
   render(
     <AspContext.Provider
       value={{
@@ -54,7 +55,13 @@ const renderProvider = () =>
         aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin', url: 'https://ark.example' },
       }}
     >
-      <WalletContext.Provider value={{ ...mockWalletContextValue, svcWallet: {} as any }}>
+      <WalletContext.Provider
+        value={{
+          ...mockWalletContextValue,
+          wallet: { ...mockWalletContextValue.wallet, ...walletOverrides },
+          svcWallet: {} as any,
+        }}
+      >
         <UsdcProvider>
           <Capture />
         </UsdcProvider>
@@ -80,6 +87,7 @@ describe('UsdcProvider lifecycle and concurrency', () => {
     localStorage.clear()
     clearUsdcSession()
     vi.clearAllMocks()
+    mocks.hasMnemonic.mockReturnValue(true)
     vi.stubEnv('VITE_USDC_ENABLED', 'true')
     mocks.readUsdcBalance.mockResolvedValue(BigInt(0))
     mocks.fetchUsdcTransfers.mockResolvedValue([])
@@ -182,5 +190,14 @@ describe('UsdcProvider lifecycle and concurrency', () => {
     })
 
     expect(mocks.satoraClient).not.toHaveBeenCalled()
+  })
+
+  it('stays available for a PRF passkey wallet that stores no mnemonic in localStorage', async () => {
+    mocks.hasMnemonic.mockReturnValue(false)
+    setUsdcSessionFromMnemonic(testMnemonic)
+    renderProvider({ passkeyPrf: true, passkeyId: 'ab' })
+
+    expect(usdc.available).toBe(true)
+    expect(usdc.address).toMatch(/^0x[0-9a-fA-F]{40}$/)
   })
 })

@@ -4505,6 +4505,12 @@ html.palette-dark .table--receipt .table-row {
   transform: scale(1.75);
 }
 
+.onboard__choices-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
 .onboard__choices {
   overflow: hidden;
   border-radius: 1.25rem;

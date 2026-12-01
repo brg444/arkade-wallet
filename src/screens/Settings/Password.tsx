@@ -1,4 +1,5 @@
 import Header from './Header'
+import Text from '../../components/Text'
 import ErrorMessage from '../../components/Error'
 import { consoleLog } from '../../lib/logs'
 import Button from '../../components/Button'
@@ -32,10 +33,11 @@ export default function Password() {
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
+    if (wallet.passkeyPrf) return
     noUserDefinedPassword().then((noPassword) => {
       if (noPassword) setOldPassword(defaultPassword)
     })
-  }, [])
+  }, [wallet.passkeyPrf])
 
   useEffect(() => {
     if (!oldPassword) return
@@ -87,6 +89,18 @@ export default function Password() {
     const ok = await saveNewPassword(newPassword, false)
     if (ok) updateWallet({ ...wallet, lockedByBiometrics: false })
   }
+
+  if (wallet.passkeyPrf)
+    return (
+      <>
+        <Header text={t('settings.changePassword')} back />
+        <Content>
+          <Padded>
+            <Text wrap>{t('settings.protectedByPasskey')}</Text>
+          </Padded>
+        </Content>
+      </>
+    )
 
   if (!authenticated && !successText) return <NeedsPassword error={error} onPassword={setOldPassword} />
 

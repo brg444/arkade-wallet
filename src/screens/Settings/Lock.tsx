@@ -20,15 +20,20 @@ import { useTranslation } from '../../providers/language'
 export default function Lock() {
   const { setOption } = useContext(OptionsContext)
   const { navigate } = useContext(NavigationContext)
-  const { lockWallet } = useContext(WalletContext)
+  const { lockWallet, wallet } = useContext(WalletContext)
   const { t } = useTranslation()
 
   const [error, setError] = useState('')
-  const [noPassword, setNoPassword] = useState(true)
+  const unlocksWithPasskey = Boolean(wallet.passkeyPrf || wallet.lockedByBiometrics)
+  const [noPassword, setNoPassword] = useState(!unlocksWithPasskey)
 
   useEffect(() => {
+    if (wallet.passkeyPrf) {
+      setNoPassword(false)
+      return
+    }
     noUserDefinedPassword().then(setNoPassword)
-  }, [])
+  }, [wallet.passkeyPrf])
 
   const handleSetPassword = () => {
     setOption(SettingsOptions.Password)
@@ -53,7 +58,11 @@ export default function Lock() {
             <LockIcon big />
             <Text centered>{noPassword ? t('settings.noPasswordDefined') : t('settings.lockYourWallet')}</Text>
             <TextSecondary centered>
-              {noPassword ? t('settings.setPasswordToLock') : t('settings.lockExplanation')}
+              {noPassword
+                ? t('settings.setPasswordToLock')
+                : unlocksWithPasskey
+                  ? t('settings.lockExplanationPasskey')
+                  : t('settings.lockExplanation')}
             </TextSecondary>
           </CenterScreen>
         </Padded>

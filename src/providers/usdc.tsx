@@ -59,9 +59,9 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
   const [swaps, setSwaps] = useState<UsdcSwapRecord[]>(loadUsdcSwaps)
   const advancing = useRef(false)
   const reconciledFor = useRef<string>()
-  const { svcWallet } = useContext(WalletContext)
+  const { svcWallet, wallet } = useContext(WalletContext)
 
-  const available = usdcAvailable(aspInfo.network, hasMnemonic())
+  const available = usdcAvailable(aspInfo.network, hasMnemonic() || Boolean(wallet.passkeyPrf))
   const address = available ? session?.address : undefined
   const arkServerUrl = aspInfo.url
 
