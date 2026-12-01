@@ -54,6 +54,10 @@ export interface UsdcSwapRecord {
   /** Satora's EVM contracts for this swap (lowercase), so the USDC legs of a
    * swap are not listed a second time as plain transfers. */
   counterparties?: string[]
+  /** Arkade txid for this swap's Bitcoin leg: funding (`toUsdc`) or claim (`toArkade`). */
+  arkadeTxid?: string
+  /** Arkade txid returning funds on a refunded `toUsdc` swap. */
+  arkadeRefundTxid?: string
   /** Indexed before Satora's terms for it were read (a refund continued
    * right before a failure): its amounts are placeholders until then. */
   provisional?: boolean
@@ -164,6 +168,26 @@ export const mergeUsdcSwap = (existing: UsdcSwapRecord | undefined, incoming: Us
     continuationSince: existing.continuationSince ?? incoming.continuationSince,
     continuedTo: incoming.continuedTo ?? existing.continuedTo,
     counterparties: counterparties.length ? counterparties : undefined,
+    arkadeTxid: incoming.arkadeTxid || existing.arkadeTxid || undefined,
+    arkadeRefundTxid: incoming.arkadeRefundTxid || existing.arkadeRefundTxid || undefined,
+  }
+}
+
+const swapListeners = new Set<() => void>()
+
+const notifyUsdcSwaps = () => {
+  for (const listener of swapListeners) listener()
+}
+
+export const subscribeUsdcSwaps = (listener: () => void): (() => void) => {
+  swapListeners.add(listener)
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === USDC_SWAPS_STORAGE_KEY) listener()
+  }
+  if (typeof window !== 'undefined') window.addEventListener('storage', onStorage)
+  return () => {
+    swapListeners.delete(listener)
+    if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage)
   }
 }
 
@@ -177,6 +201,7 @@ export const saveUsdcSwap = (record: UsdcSwapRecord): UsdcSwapRecord[] => {
     (a, b) => b.createdAt - a.createdAt,
   )
   localStorage.setItem(USDC_SWAPS_STORAGE_KEY, JSON.stringify(next))
+  notifyUsdcSwaps()
   return next
 }
 

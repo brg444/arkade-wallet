@@ -219,8 +219,9 @@ export default function Transaction() {
   if (!tx) return <></>
 
   // Only a reusable destination that is not already a contact earns the action;
-  // an invoice or a Lightning-only send has nothing stable to name.
-  const destinationAddress = tx.type === 'sent' && !tx.boardingTxid ? savableActivityAddress(tx) : undefined
+  // an invoice, Lightning-only send, or single-use prediction covenant has nothing stable to name.
+  const destinationAddress =
+    tx.type === 'sent' && !tx.boardingTxid && !tx.predict ? savableActivityAddress(tx) : undefined
   const destinationContact = contactForAddress(destinationAddress)
   const canSaveContact = Boolean(destinationAddress && !destinationContact && !savedContact)
   const contactBadge = destinationContact ? destinationContact.name?.trim() || t('contacts.badge') : undefined
@@ -256,17 +257,23 @@ export default function Transaction() {
   // The asset-aware rows below replace the legacy Amount/Total rows.
   const assetTransfer = Boolean(tx.assets?.length)
   const summaryLabel =
-    tx.assetAction === 'reissued'
-      ? t('transaction.amountReissued')
-      : issuanceTx
-        ? t('transaction.amountIssued')
-        : burnTx
-          ? t('transaction.amountBurned')
-          : exitTx
-            ? t('transaction.amountExited')
-            : tx.type === 'sent'
-              ? t('transaction.amountSent')
-              : t('transaction.amountReceived')
+    tx.predict?.role === 'payout'
+      ? t('transaction.predictPayout')
+      : tx.predict?.role === 'refund'
+        ? t('transaction.predictRefund')
+        : tx.predict
+          ? t('transaction.predictStake')
+          : tx.assetAction === 'reissued'
+            ? t('transaction.amountReissued')
+            : issuanceTx
+              ? t('transaction.amountIssued')
+              : burnTx
+                ? t('transaction.amountBurned')
+                : exitTx
+                  ? t('transaction.amountExited')
+                  : tx.type === 'sent'
+                    ? t('transaction.amountSent')
+                    : t('transaction.amountReceived')
   const date = tx.createdAt
     ? prettyDate(tx.createdAt, language)
     : !unconfirmedBoardingTx
@@ -319,7 +326,12 @@ export default function Transaction() {
         fees: 0,
         fundedTxid: tx.assetSwap?.fundingTxid,
         priceRate: swapPriceRateLabel(tx),
-        spendLabel: tx.assetSwap?.status === 'cancelled' ? t('transaction.cancelled') : t('transaction.completed'),
+        spendLabel:
+          tx.assetSwap?.status === 'cancelled'
+            ? t('transaction.cancelled')
+            : tx.assetSwap?.status === 'refunded'
+              ? t('transaction.refunded')
+              : t('transaction.completed'),
         spendTxid: tx.assetSwap?.fillTxid,
         status: swapStatusLabel(tx, t),
         swapFees: swapFeeAmount(tx),

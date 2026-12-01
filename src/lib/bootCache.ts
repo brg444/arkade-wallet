@@ -28,7 +28,7 @@ export const FIAT_PRICES_MAX_AGE_MS = 24 * 60 * 60 * 1000
  * the build, so it outlives a deploy and the first visit after one still opens on Home. Bump it
  * whenever `HomeSnapshot` or a `Tx` row changes shape: an older snapshot is then left unread.
  */
-export const HOME_SNAPSHOT_SHAPE = 'home-1'
+export const HOME_SNAPSHOT_SHAPE = 'home-2'
 
 /** How many history rows the Home snapshot keeps. Home draws three; the rest is headroom for rows its list hides. */
 export const HOME_SNAPSHOT_TXS = 12

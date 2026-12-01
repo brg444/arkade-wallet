@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import Wallet from '../../../screens/Wallet/Index'
@@ -173,5 +173,58 @@ describe('Wallet screen', () => {
     expect(screen.queryByTestId(/^asset-row-TKN-/)).not.toBeInTheDocument()
     expect(screen.queryByTestId('asset-row-other-assets')).not.toBeInTheDocument()
     expect(navigate).not.toHaveBeenCalledWith(Pages.AppAssetDetail)
+  })
+
+  it('shows swaps and predict activity as such in Home recent activity', () => {
+    const swapTx = {
+      ...mockTxInfo,
+      historyKey: 'usdc-swap:home-1',
+      type: 'swap',
+      assetSwap: {
+        fromAssetId: 'btc',
+        fromTicker: 'sats',
+        fromDecimals: 0,
+        fromAmount: 50_000n,
+        toTicker: 'USD',
+        toDecimals: 6,
+        toAmount: 45_000_000n,
+        fiatAmount: 45,
+        fiatCurrency: 'USD',
+        status: 'completed' as const,
+      },
+    }
+    const predictTx = {
+      ...mockTxInfo,
+      historyKey: 'tx:predict-1',
+      type: 'sent',
+      amount: 25_000,
+      predict: {
+        positionId: 'pos-home-1',
+        role: 'stake' as const,
+        kind: 2 as const,
+        strikeCents: '9500000',
+        expiry: 1_700_000_300,
+        phase: 'filled' as const,
+      },
+    }
+
+    render(
+      <NavigationContext.Provider value={mockNavigationContextValue}>
+        <WalletContext.Provider value={{ ...mockWalletContextValue, txs: [swapTx, predictTx] } as any}>
+          <SwapsContext.Provider value={{ swapAvailable: true, swaps: [] } as any}>
+            <Wallet />
+          </SwapsContext.Provider>
+        </WalletContext.Provider>
+      </NavigationContext.Provider>,
+    )
+
+    const recentHeading = screen.getByText('Recent activity')
+    const recentSection = recentHeading.closest('section')!
+    expect(within(recentSection).getByText('Swap')).toBeInTheDocument()
+    expect(within(recentSection).getByText(/BTC to USD/)).toBeInTheDocument()
+    expect(within(recentSection).getByText('Prediction')).toBeInTheDocument()
+    expect(within(recentSection).getByText(/Higher than \$95,000\.00/)).toBeInTheDocument()
+    expect(within(recentSection).queryByText('Sent')).not.toBeInTheDocument()
+    expect(within(recentSection).queryByText('Received')).not.toBeInTheDocument()
   })
 })

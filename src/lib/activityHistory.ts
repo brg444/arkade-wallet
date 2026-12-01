@@ -8,11 +8,18 @@ import { buildAssetSwapActivityTx } from './swapDisplay'
 import type { ExitRecord } from './exitHistory'
 import type { WalletAssetSwap } from './swapRepository'
 import { arkTransactionToTx, sortLocalTxs, txidOfArkTransaction } from './transactionHistory'
-import type { Tx } from './types'
+import { Currencies, type PredictTxActivity, type Tx } from './types'
+import { USDC_DECIMALS } from './usdc/config'
+import { swapPhase, type UsdcSwapRecord } from './usdc/swaps'
+import type { PredictPosition } from './predict/storage'
 
 export interface ActivityHistoryOptions {
   /** Live records — the resolver only correlated txids to swap ids. */
   swaps: WalletAssetSwap[]
+  /** Satora BTC <-> USDC swap records, so their Arkade legs render as swaps rather than plain sends/receives. */
+  usdcSwaps?: UsdcSwapRecord[]
+  /** Persisted live Predict positions for this wallet and network, so stakes/payouts/refunds render as predictions. */
+  predictPositions?: PredictPosition[]
   /** The Lightning sends, as stored. `RfqSwapManager` owns their state; this
    * is the read side of it, and the only source of a row's outcome detail and
    * of the receipt's second txid — and, for a send Arkade's history does not
@@ -249,13 +256,333 @@ const exitTx = (exit: ExitRecord): Tx => ({
   type: 'exit',
 })
 
+const safeBigInt = (value: string | undefined): bigint => {
+  if (!value) return 0n
+  try {
+    return BigInt(value.split('.')[0] || '0')
+  } catch {
+    return 0n
+  }
+}
+
+const txIdsOf = (tx: Tx): string[] =>
+  [tx.redeemTxid, tx.roundTxid, tx.boardingTxid].filter(Boolean).map((id) => id.toLowerCase())
+
+const isPlainBtcRow = (tx: Tx): boolean =>
+  !tx.assets?.length &&
+  !tx.assetSwap &&
+  !tx.lnSwap &&
+  !tx.lnurl &&
+  !tx.predict &&
+  (tx.type === 'sent' || tx.type === 'received')
+
+const buildUsdcSwapActivityTx = (swap: UsdcSwapRecord, primary?: Tx, refund?: Tx): Tx => {
+  const phase = swapPhase(swap)
+  const toUsdc = swap.direction === 'toUsdc'
+  const status: NonNullable<Tx['assetSwap']>['status'] =
+    phase === 'complete' ? 'completed' : phase === 'failed' ? 'failed' : phase === 'refunded' ? 'refunded' : 'pending'
+  const btcSats = safeBigInt(toUsdc ? swap.sourceAmount : swap.targetAmount)
+  const usdcUnits = safeBigInt(toUsdc ? swap.targetAmount : swap.sourceAmount)
+  const receivedBtcSats = !toUsdc && primary && primary.amount > 0 ? BigInt(primary.amount) : btcSats
+  const primaryTxid = primary?.redeemTxid || primary?.roundTxid || undefined
+  const refundTxid = refund?.redeemTxid || refund?.roundTxid || undefined
+  const fundingTxid = toUsdc ? swap.arkadeTxid || primaryTxid : undefined
+  const fillTxid = toUsdc ? swap.arkadeRefundTxid || refundTxid : swap.arkadeTxid || primaryTxid
+  return {
+    amount: primary?.amount ?? Number(receivedBtcSats),
+    boardingTxid: '',
+    createdAt: primary?.createdAt || Math.floor(swap.createdAt / 1000),
+    explorable: undefined,
+    historyKey: `usdc-swap:${swap.id}`,
+    preconfirmed: status === 'pending',
+    redeemTxid: fillTxid ?? fundingTxid ?? '',
+    roundTxid: '',
+    settled: status !== 'pending',
+    type: 'swap',
+    assetSwap: {
+      fromAssetId: toUsdc ? 'btc' : undefined,
+      fromTicker: toUsdc ? 'sats' : 'USD',
+      fromDecimals: toUsdc ? 0 : USDC_DECIMALS,
+      fromAmount: toUsdc ? btcSats : usdcUnits,
+      toAssetId: toUsdc ? undefined : 'btc',
+      toTicker: toUsdc ? 'USD' : 'sats',
+      toDecimals: toUsdc ? USDC_DECIMALS : 0,
+      toAmount: toUsdc ? usdcUnits : receivedBtcSats,
+      fiatAmount: usdcUnits > 0n ? Number(usdcUnits) / 10 ** USDC_DECIMALS : undefined,
+      fiatCurrency: Currencies.USD,
+      status,
+      fundingTxid,
+      fillTxid,
+    },
+  }
+}
+
+const findClosestIndex = (
+  rows: Tx[],
+  claimed: Set<number>,
+  predicate: (tx: Tx) => boolean,
+  targetTime: number,
+  preferExactAmount?: number,
+): number | undefined => {
+  let bestIdx: number | undefined
+  let bestExact = false
+  let bestDiff = Number.POSITIVE_INFINITY
+  for (let i = 0; i < rows.length; i++) {
+    if (claimed.has(i)) continue
+    const tx = rows[i]
+    if (!predicate(tx)) continue
+    const exact = preferExactAmount !== undefined && tx.amount === preferExactAmount
+    const diff = Math.abs(tx.createdAt - targetTime)
+    if (bestIdx === undefined || (exact && !bestExact) || (exact === bestExact && diff < bestDiff)) {
+      bestIdx = i
+      bestExact = exact
+      bestDiff = diff
+    }
+  }
+  return bestIdx
+}
+
+/** Collapse Satora BTC <-> USDC swap legs into proper `type: 'swap'` rows. */
+const applyUsdcSwaps = (rows: Tx[], usdcSwaps: UsdcSwapRecord[]): Tx[] => {
+  if (usdcSwaps.length === 0) return rows
+  const claimed = new Set<number>()
+  const primaryBySwap = new Map<string, number>()
+  const refundBySwap = new Map<string, number>()
+
+  // Pass 1: exact Arkade txid matches.
+  for (const swap of usdcSwaps) {
+    const primaryId = swap.arkadeTxid?.toLowerCase()
+    if (primaryId) {
+      const idx = rows.findIndex((tx, i) => !claimed.has(i) && isPlainBtcRow(tx) && txIdsOf(tx).includes(primaryId))
+      if (idx >= 0) {
+        claimed.add(idx)
+        primaryBySwap.set(swap.id, idx)
+      }
+    }
+    const refundId = swap.arkadeRefundTxid?.toLowerCase()
+    if (refundId) {
+      const idx = rows.findIndex((tx, i) => !claimed.has(i) && isPlainBtcRow(tx) && txIdsOf(tx).includes(refundId))
+      if (idx >= 0) {
+        claimed.add(idx)
+        refundBySwap.set(swap.id, idx)
+      }
+    }
+  }
+
+  // Pass 2: conservative fallback for legacy swap records saved before arkadeTxid tracking.
+  for (const swap of usdcSwaps) {
+    const phase = swapPhase(swap)
+    const createdSec = Math.floor(swap.createdAt / 1000)
+    const updatedSec = Math.floor(Math.max(swap.createdAt, swap.updatedAt) / 1000)
+    if (swap.direction === 'toUsdc') {
+      const sourceSats = Number(safeBigInt(swap.sourceAmount))
+      if (!primaryBySwap.has(swap.id) && !swap.arkadeTxid && sourceSats > 0) {
+        const idx = findClosestIndex(
+          rows,
+          claimed,
+          (tx) =>
+            isPlainBtcRow(tx) &&
+            tx.type === 'sent' &&
+            tx.amount === sourceSats &&
+            tx.createdAt >= createdSec - 120 &&
+            tx.createdAt <= updatedSec + 600,
+          createdSec,
+        )
+        if (idx !== undefined) {
+          claimed.add(idx)
+          primaryBySwap.set(swap.id, idx)
+        }
+      }
+      if (phase === 'refunded' && !refundBySwap.has(swap.id) && !swap.arkadeRefundTxid && sourceSats > 0) {
+        const idx = findClosestIndex(
+          rows,
+          claimed,
+          (tx) =>
+            isPlainBtcRow(tx) &&
+            tx.type === 'received' &&
+            tx.amount === sourceSats &&
+            tx.createdAt >= createdSec - 60 &&
+            tx.createdAt <= updatedSec + 600,
+          updatedSec,
+        )
+        if (idx !== undefined) {
+          claimed.add(idx)
+          refundBySwap.set(swap.id, idx)
+        }
+      }
+    } else {
+      const targetSats = Number(safeBigInt(swap.targetAmount))
+      if (
+        !primaryBySwap.has(swap.id) &&
+        !swap.arkadeTxid &&
+        targetSats > 0 &&
+        (phase === 'complete' || swap.status === 'serverfunded')
+      ) {
+        const maxSats = Math.ceil(targetSats * 1.01)
+        const idx = findClosestIndex(
+          rows,
+          claimed,
+          (tx) =>
+            isPlainBtcRow(tx) &&
+            tx.type === 'received' &&
+            tx.amount >= targetSats &&
+            tx.amount <= maxSats &&
+            tx.createdAt >= createdSec - 60 &&
+            tx.createdAt <= updatedSec + 600,
+          updatedSec,
+          targetSats,
+        )
+        if (idx !== undefined) {
+          claimed.add(idx)
+          primaryBySwap.set(swap.id, idx)
+        }
+      }
+    }
+  }
+
+  const next = rows.filter((_, idx) => !claimed.has(idx))
+  for (const swap of usdcSwaps) {
+    const primaryIdx = primaryBySwap.get(swap.id)
+    const refundIdx = refundBySwap.get(swap.id)
+    next.push(
+      buildUsdcSwapActivityTx(
+        swap,
+        primaryIdx !== undefined ? rows[primaryIdx] : undefined,
+        refundIdx !== undefined ? rows[refundIdx] : undefined,
+      ),
+    )
+  }
+  return next
+}
+
+const predictPayload = (pos: PredictPosition, role: PredictTxActivity['role']): PredictTxActivity => ({
+  positionId: pos.id,
+  role,
+  kind: pos.kind,
+  strikeCents: pos.strikeCents,
+  expiry: pos.expiry,
+  phase: pos.phase,
+})
+
+/** Tag Arkade rows that belong to live Predict stakes, payouts, or refunds. */
+const applyPredictPositions = (rows: Tx[], positions: PredictPosition[]): Tx[] => {
+  const live = positions.filter((pos) => pos.mode === 'live')
+  if (live.length === 0 || rows.length === 0) return rows
+
+  const out = [...rows]
+  const claimed = new Set<number>()
+  const matchedStake = new Set<string>()
+  const matchedPayout = new Set<string>()
+  const matchedRefund = new Set<string>()
+
+  const tag = (idx: number, pos: PredictPosition, role: PredictTxActivity['role']) => {
+    claimed.add(idx)
+    if (role === 'stake') matchedStake.add(pos.id)
+    else if (role === 'payout') matchedPayout.add(pos.id)
+    else matchedRefund.add(pos.id)
+    out[idx] = { ...out[idx], predict: predictPayload(pos, role) }
+  }
+
+  // Pass 1: exact txid matches.
+  for (const pos of live) {
+    const fundingId = pos.fundingTxid?.toLowerCase()
+    if (fundingId) {
+      const idx = out.findIndex(
+        (tx, i) => !claimed.has(i) && isPlainBtcRow(tx) && tx.type === 'sent' && txIdsOf(tx).includes(fundingId),
+      )
+      if (idx >= 0) tag(idx, pos, 'stake')
+    }
+    const settleId = pos.settleTxid?.toLowerCase()
+    if (settleId) {
+      const idx = out.findIndex(
+        (tx, i) => !claimed.has(i) && isPlainBtcRow(tx) && tx.type === 'received' && txIdsOf(tx).includes(settleId),
+      )
+      if (idx >= 0) tag(idx, pos, 'payout')
+    }
+    const closeId = pos.phase === 'refunded' ? pos.closeTxid?.toLowerCase() : undefined
+    if (closeId) {
+      const idx = out.findIndex(
+        (tx, i) => !claimed.has(i) && isPlainBtcRow(tx) && tx.type === 'received' && txIdsOf(tx).includes(closeId),
+      )
+      if (idx >= 0) tag(idx, pos, 'refund')
+    }
+  }
+
+  // Pass 2: conservative fallback for Nostr-replayed stakes (missing fundingTxid) and
+  // settled payouts that arrived before the Positions screen refreshed settleTxid.
+  for (const pos of live) {
+    const stakeSats = Number(safeBigInt(pos.stakeSats))
+    if (!matchedStake.has(pos.id) && !pos.fundingTxid && stakeSats > 0) {
+      const idx = findClosestIndex(
+        out,
+        claimed,
+        (tx) =>
+          isPlainBtcRow(tx) &&
+          tx.type === 'sent' &&
+          tx.amount === stakeSats &&
+          tx.createdAt >= pos.expiry - 4200 &&
+          tx.createdAt <= pos.expiry + 60,
+        pos.createdAt || pos.expiry - 300,
+      )
+      if (idx !== undefined) tag(idx, pos, 'stake')
+    }
+
+    const wonAmount = safeBigInt(
+      pos.userPayoutSats && safeBigInt(pos.userPayoutSats) > 0n ? pos.userPayoutSats : pos.payoutSats,
+    )
+    const canExpectPayout =
+      pos.phase === 'filled' || (pos.phase === 'settled' && safeBigInt(pos.userPayoutSats ?? pos.payoutSats) > 0n)
+    if (!matchedPayout.has(pos.id) && canExpectPayout && wonAmount > 0n) {
+      const expectedSats = Number(wonAmount)
+      const idx = findClosestIndex(
+        out,
+        claimed,
+        (tx) =>
+          isPlainBtcRow(tx) &&
+          tx.type === 'received' &&
+          tx.amount === expectedSats &&
+          tx.createdAt >= pos.expiry - 60 &&
+          tx.createdAt <= pos.expiry + 86_400,
+        pos.expiry + 60,
+      )
+      if (idx !== undefined) tag(idx, pos, 'payout')
+    }
+
+    if (!matchedRefund.has(pos.id) && pos.phase === 'refunded' && !pos.closeTxid && stakeSats > 0) {
+      const idx = findClosestIndex(
+        out,
+        claimed,
+        (tx) =>
+          isPlainBtcRow(tx) &&
+          tx.type === 'received' &&
+          tx.amount === stakeSats &&
+          tx.createdAt >= pos.createdAt - 60 &&
+          tx.createdAt <= pos.expiry + 90_000,
+        pos.expiry,
+      )
+      if (idx !== undefined) tag(idx, pos, 'refund')
+    }
+  }
+
+  return out
+}
+
 /** `Activity[]` -> the `Tx[]` the UI already reads. Pure and synchronous.
  *
  * Only groups we know how to collapse become a single row; everything else
  * emits one row per member, so a built-in grouping deposits or exits cannot
  * change the row count. */
 export const activitiesToTxs = (activities: Activity[], options: ActivityHistoryOptions): Tx[] => {
-  const { swaps, metadata, network, assetDisplay, lnSends = [], exits = [] } = options
+  const {
+    swaps,
+    usdcSwaps = [],
+    predictPositions = [],
+    metadata,
+    network,
+    assetDisplay,
+    lnSends = [],
+    exits = [],
+  } = options
   const rows: Tx[] = []
   const groupsOf = new Map<string, number>()
   for (const tx of activities.flatMap((activity) => activity.txs)) {
@@ -331,7 +658,9 @@ export const activitiesToTxs = (activities: Activity[], options: ActivityHistory
   }
   // Exits last, for the same reason: history reports none of them either.
   for (const exit of exits) rows.push(exitTx(exit))
-  return sortLocalTxs(rows)
+  const withUsdcSwaps = applyUsdcSwaps(rows, usdcSwaps)
+  const enriched = applyPredictPositions(withUsdcSwaps, predictPositions)
+  return sortLocalTxs(enriched)
 }
 
 interface ActivityHistorySource {
