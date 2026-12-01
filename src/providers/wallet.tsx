@@ -92,6 +92,22 @@ const defaultWallet: Wallet = {
 
 export type WalletAuthState = 'unknown' | 'passwordless' | 'locked' | 'authenticated'
 
+export interface BalanceBreakdown {
+  pendingSettlement: number
+  contractLocked: number
+  reserved: number
+  recoverable: number
+  boarding: number
+}
+
+const emptyBalanceBreakdown: BalanceBreakdown = {
+  pendingSettlement: 0,
+  contractLocked: 0,
+  reserved: 0,
+  recoverable: 0,
+  boarding: 0,
+}
+
 interface WalletContextProps {
   initWallet: (credentials: {
     mnemonic?: string
@@ -128,6 +144,7 @@ interface WalletContextProps {
   vtxos: { spendable: Vtxo[]; spent: Vtxo[] }
   balance: WalletBalance['total']
   availableBalance: WalletBalance['available']
+  balanceBreakdown?: BalanceBreakdown
   /** Everything the wallet owns, including assets escrowed in a swap covenant,
    * intent-locked or awaiting recovery. Reporting only. */
   assetBalances: WalletBalance['assets']
@@ -168,6 +185,7 @@ export const WalletContext = createContext<WalletContextProps>({
   isLocked: () => Promise.resolve(true),
   balance: 0,
   availableBalance: 0,
+  balanceBreakdown: emptyBalanceBreakdown,
   assetBalances: [],
   availableAssetBalances: [],
   assetMetadataCache: new Map(),
@@ -239,6 +257,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   const walletWiped = useRef(false)
   const [balance, setBalance] = useState(0)
   const [availableBalance, setAvailableBalance] = useState(0)
+  const [balanceBreakdown, setBalanceBreakdown] = useState<BalanceBreakdown>(emptyBalanceBreakdown)
   const [wallet, setWallet] = useState(() => storedWallet ?? defaultWallet)
   const walletLoaded = true
   const [initialized, setInitialized] = useState<boolean>(false)
@@ -736,7 +755,18 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       // up what the store says.
       const lnSends = await lnSendViews()
       if (isFirstLoad) setLoadingStatus(t('loading.updatingBalance'))
-      const { total, available, assets, availableAssets, unrolled } = await getBalance(swWallet)
+      const {
+        total,
+        available,
+        assets,
+        availableAssets,
+        unrolled,
+        pendingSettlement = 0,
+        contractLocked = 0,
+        reserved = 0,
+        recoverable = 0,
+        boarding,
+      } = await getBalance(swWallet)
       // An exited coin is no longer Arkade money: it cannot be spent offchain,
       // no batch can lift it back, and this wallet has no path that moves it —
       // the sweep belongs to the exit tool. The SDK's `total` is right for what
@@ -765,6 +795,13 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       if (generation !== walletGeneration.current || walletWiped.current) return
       setBalance(total - unrolled)
       setAvailableBalance(available)
+      setBalanceBreakdown({
+        pendingSettlement,
+        contractLocked,
+        reserved,
+        recoverable,
+        boarding: boarding?.total ?? 0,
+      })
       setAssetBalances(ownedAssets)
       setAvailableAssetBalances(availableAssets)
       if (ownedAssets.length > 0 && !configRef.current.apps.assets.enabled) {
@@ -854,6 +891,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         // Contract sync finishes in the background; the coin-event reload below repaints. Not lazyBoarding: its
         // refresh is never retried, and its UTXO_UPDATE carries every stored coin, which the receive screen reads as a payment.
         lazyInitialization: true,
+        // Allow spends and settlements on disjoint VTXOs to run without serializing the entire wallet.
+        concurrentSpending: true,
         storage: { walletRepository, contractRepository },
         serviceWorkerActivationTimeoutMs: SERVICE_WORKER_ACTIVATION_TIMEOUT_MS,
         messageBusTimeoutMs: MESSAGE_BUS_INIT_TIMEOUT_MS,
@@ -1311,6 +1350,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         setAssetSwaps,
         balance: shownHome ? shownHome.balance : balance,
         availableBalance: shownHome ? shownHome.availableBalance : availableBalance,
+        balanceBreakdown: shownHome ? emptyBalanceBreakdown : balanceBreakdown,
         assetBalances: shownHome ? shownHome.assetBalances : assetBalances,
         availableAssetBalances: shownHome ? shownHome.availableAssetBalances : availableAssetBalances,
         assetMetadataCache: assetMetadataCache.current,

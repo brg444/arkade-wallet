@@ -70,7 +70,9 @@ afterEach(() => vi.unstubAllGlobals())
 it('starts the worker without holding the boot on contract sync', async () => {
   await startWallet()
 
-  expect(mocks.setup).toHaveBeenCalledWith(expect.objectContaining({ lazyInitialization: true }))
+  expect(mocks.setup).toHaveBeenCalledWith(
+    expect.objectContaining({ lazyInitialization: true, concurrentSpending: true }),
+  )
 })
 
 it('reports syncing until the worker finishes its first sync, then reloads', async () => {
@@ -134,4 +136,38 @@ it('prefetches newly referenced assets after overlapping wallet reloads', async 
   await waitFor(() => expect(wallet.assetMetadataCache.get(second)?.metadata?.name).toBe('Asset b'))
   await waitFor(() => expect(wallet.assetMetadataCache.get(third)?.metadata?.name).toBe('Asset c'))
   expect(getAssetDetails).toHaveBeenCalledTimes(3)
+})
+
+it('exposes the unavailable balance breakdown from getBalance', async () => {
+  localStorage.clear()
+  await startWallet()
+
+  const service = {
+    ...mocks.current.service,
+    getActivityHistory: vi.fn().mockResolvedValue([]),
+    getBalance: vi.fn(async () => ({
+      total: 100_000,
+      available: 20_000,
+      unrolled: 0,
+      pendingSettlement: 50_000,
+      contractLocked: 15_000,
+      reserved: 5_000,
+      recoverable: 4_000,
+      boarding: { confirmed: 6_000, unconfirmed: 0, total: 6_000 },
+      assets: [],
+      availableAssets: [],
+    })),
+  }
+
+  await act(() => wallet.reloadWallet(service as never))
+
+  expect(wallet.balance).toBe(100_000)
+  expect(wallet.availableBalance).toBe(20_000)
+  expect(wallet.balanceBreakdown).toEqual({
+    pendingSettlement: 50_000,
+    contractLocked: 15_000,
+    reserved: 5_000,
+    recoverable: 4_000,
+    boarding: 6_000,
+  })
 })

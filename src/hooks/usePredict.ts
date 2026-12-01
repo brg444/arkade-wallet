@@ -51,7 +51,7 @@ export interface UsePredictResult {
 
 export function usePredict(): UsePredictResult {
   const { aspInfo } = useContext(AspContext)
-  const { balance, svcWallet, txs, wallet } = useContext(WalletContext)
+  const { balance, reloadWallet, svcWallet, txs, wallet } = useContext(WalletContext)
 
   const config = useMemo(
     () => getPredictConfig(aspInfo.network, aspInfo.url || undefined),
@@ -354,9 +354,10 @@ export function usePredict(): UsePredictResult {
     async (quote: PredictQuote) => {
       const pos = await engine.fundQuote(quote, holderAddress, holderPubkey)
       savePosition(pos)
+      if (!config.demoMode) reloadWallet().catch(consoleError)
       return pos
     },
-    [engine, holderAddress, holderPubkey, savePosition],
+    [config.demoMode, engine, holderAddress, holderPubkey, reloadWallet, savePosition],
   )
 
   const cancelPosition = useCallback(
@@ -364,9 +365,10 @@ export function usePredict(): UsePredictResult {
       const { txid } = await engine.cancelPosition(pos)
       const next: PredictPosition = { ...pos, phase: 'refunded', refundable: false, closeTxid: txid }
       savePosition(next)
+      if (!config.demoMode) reloadWallet().catch(consoleError)
       return next
     },
-    [engine, savePosition],
+    [config.demoMode, engine, reloadWallet, savePosition],
   )
 
   const settlePosition = useCallback(
@@ -381,11 +383,12 @@ export function usePredict(): UsePredictResult {
           userPayoutSats: out.payoutSats != null ? out.payoutSats.toString() : pos.userPayoutSats,
         }
         savePosition(next)
+        if (!config.demoMode) reloadWallet().catch(consoleError)
         return { position: next, result: out.result }
       }
       return { position: pos, result: out.result }
     },
-    [engine, savePosition],
+    [config.demoMode, engine, reloadWallet, savePosition],
   )
 
   const refundVoidPosition = useCallback(
@@ -400,11 +403,12 @@ export function usePredict(): UsePredictResult {
           userPayoutSats: pos.stakeSats,
         }
         savePosition(next)
+        if (!config.demoMode) reloadWallet().catch(consoleError)
         return { position: next, result: out.result }
       }
       return { position: pos, result: out.result }
     },
-    [engine, savePosition],
+    [config.demoMode, engine, reloadWallet, savePosition],
   )
 
   const reboardPosition = useCallback((pos: PredictPosition) => engine.reboardPosition(pos), [engine])
