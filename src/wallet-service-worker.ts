@@ -7,12 +7,15 @@ import {
 } from '@arkade-os/sdk'
 import { electrumProvider } from './lib/electrum'
 
+declare const __SW_BUILD_ID__: string | undefined
+const SW_BUILD_ID = typeof __SW_BUILD_ID__ === 'string' ? __SW_BUILD_ID__ : 'dev'
+
 // Health-check ping: responds via MessageChannel so the main thread can
 // detect if this worker is alive before attempting full initialization.
 // Must be registered before any other code that could fail.
 self.addEventListener('message', (event: ExtendableMessageEvent) => {
   if (event.data?.type === 'PING' && event.ports?.[0]) {
-    event.ports[0].postMessage({ type: 'PONG' })
+    event.ports[0].postMessage({ type: 'PONG', build: SW_BUILD_ID })
   }
 })
 

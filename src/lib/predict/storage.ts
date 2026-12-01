@@ -53,7 +53,7 @@ export function readPredictPositions(network: PredictNetworkId, pubkey: string):
     if (!raw) return []
     const parsed = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
-    return (parsed as PredictPosition[]).sort((a, b) => b.createdAt - a.createdAt)
+    return (parsed as PredictPosition[]).reduce<PredictPosition[]>((acc, item) => upsertPredictPosition(acc, item), [])
   } catch {
     return []
   }

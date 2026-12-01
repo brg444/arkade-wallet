@@ -198,6 +198,17 @@ export function getPredictNetworkProfile(name?: NetworkName | string | null): Pr
 
 const HEX64 = /^[0-9a-f]{64}$/
 
+function normalizePredictUrl(url: string | undefined, fallback: string): string {
+  const trimmed = url?.trim() ?? ''
+  if (!trimmed) return fallback
+  const withScheme = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : /^(localhost|127\.0\.0\.1)(:|\/|$)/i.test(trimmed)
+      ? `http://${trimmed}`
+      : `https://${trimmed}`
+  return withScheme.replace(/\/+$/, '')
+}
+
 export function getPredictConfig(network?: NetworkName | string | null, arkServerUrl?: string): PredictConfig {
   const baseProfile = getPredictNetworkProfile(network)
   const demoMode = fromRuntimeEnv(import.meta.env.VITE_PREDICT_DEMO) === 'true'
@@ -245,9 +256,9 @@ export function getPredictConfig(network?: NetworkName | string | null, arkServe
 
   const profile: PredictNetworkProfile = {
     ...baseProfile,
-    arkUrl: arkServerUrl || baseProfile.arkUrl,
-    emulatorUrl: envEmulatorUrl || baseProfile.emulatorUrl,
-    executorUrl: envExecutorUrl ?? baseProfile.executorUrl,
+    arkUrl: normalizePredictUrl(arkServerUrl, baseProfile.arkUrl),
+    emulatorUrl: normalizePredictUrl(envEmulatorUrl, baseProfile.emulatorUrl),
+    executorUrl: envExecutorUrl !== undefined ? normalizePredictUrl(envExecutorUrl, '') : baseProfile.executorUrl,
   }
 
   return {
