@@ -29,11 +29,11 @@ export const formatTime = (time: number, format = 'yyyymmddThhmmss'): string => 
   return date.toISOString().replace(/[.-]/g, '').replace(/:/g, '').slice(0, format.length)
 }
 
-export const stringify = (input: Record<string, any>): string => {
+export const stringify = (input: Record<string, string | number | boolean | null | undefined>): string => {
   const params = new URLSearchParams()
   Object.keys(input).forEach((key) => {
     const value = input[key]
-    if (value != null) params.append(key, value)
+    if (value != null) params.append(key, String(value))
   })
   return params.toString().replace(/\+/g, '%20')
 }

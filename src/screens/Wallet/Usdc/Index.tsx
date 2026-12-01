@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import Content from '../../../components/Content'
 import Figure from '../../../components/Figure'
 import Header from '../../../components/Header'
@@ -43,11 +43,11 @@ export default function Usdc() {
     if (usdcEntry) setUsdcEntry(undefined)
   }, [usdcEntry, setUsdcEntry])
 
-  const back = () => (entry && view === entry ? goBack() : setView('overview'))
+  const back = useCallback(() => (entry && view === entry ? goBack() : setView('overview')), [entry, goBack, view])
 
   // the hardware back button closes a sub-view before it leaves the account
   // (opened straight on a sub-view, the page's own back already returns Home)
-  useEffect(() => (view === 'overview' || view === entry ? undefined : holdBackLayer(back)), [view])
+  useEffect(() => (view === 'overview' || view === entry ? undefined : holdBackLayer(back)), [back, entry, view])
 
   useEffect(() => {
     refresh()

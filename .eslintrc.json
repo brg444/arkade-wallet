@@ -24,8 +24,9 @@
     "spaced-comment": "error",
     "no-duplicate-imports": "error",
     "array-callback-return": ["error", { "allowImplicit": true }],
-    "@typescript-eslint/no-explicit-any": ["off", { "ignoreRestArgs": false }],
+    "@typescript-eslint/no-explicit-any": ["error", { "ignoreRestArgs": false }],
     "@typescript-eslint/no-unused-vars": ["warn", {}],
+    "react-hooks/rules-of-hooks": "error",
     "react/hook-use-state": ["error"],
     "react/no-array-index-key": ["error"],
     "react/jsx-boolean-value": ["error"],
@@ -61,5 +62,36 @@
         "allowTemplateLiterals": true
       }
     ]
-  }
+  },
+  "overrides": [
+    {
+      "files": [
+        "src/lib/predict/**/*.{ts,tsx}",
+        "src/lib/usdc/**/*.{ts,tsx}",
+        "src/hooks/usePredict.ts",
+        "src/hooks/useSatoraQuote.ts",
+        "src/providers/usdc.tsx",
+        "src/screens/Wallet/Predict/**/*.{ts,tsx}",
+        "src/screens/Wallet/PredictSection.tsx",
+        "src/screens/Wallet/Usdc/**/*.{ts,tsx}",
+        "src/screens/Wallet/AccountPickerSheet.tsx",
+        "src/screens/Wallet/accountSend.ts"
+      ],
+      "rules": {
+        "react-hooks/exhaustive-deps": "error"
+      }
+    },
+    {
+      "files": ["src/test/**/*.{ts,tsx}"],
+      "rules": {
+        "@typescript-eslint/no-explicit-any": "off"
+      }
+    },
+    {
+      "files": ["src/test/e2e/**/*.{ts,tsx}"],
+      "rules": {
+        "react-hooks/rules-of-hooks": "off"
+      }
+    }
+  ]
 }

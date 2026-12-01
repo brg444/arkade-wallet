@@ -57,9 +57,7 @@ declare global {
       run: (vars: ChatwootVars) => void
       setLocale?: (locale: string) => void
     }
-    chatwootSettings: {
-      [key: string]: any
-    }
+    chatwootSettings: ChatwootSettings
   }
 }
 

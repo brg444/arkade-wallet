@@ -49,11 +49,16 @@ jobs:
     - name: Run linter
       run: pnpm lint
 
-    # src/_gitCommit.ts is gitignored and generated; the unit tests import it
-    # transitively, so it must exist before vitest runs (pnpm build does this
-    # itself, but the tests run first).
+    # src/_gitCommit.ts is gitignored and generated; typecheck and unit tests import it
+    # transitively, so it must exist before they run (pnpm build does this itself).
     - name: Generate git commit info
       run: pnpm git-info
+
+    - name: Run typecheck
+      run: pnpm typecheck
+
+    - name: Check architecture boundaries
+      run: pnpm check:arch
 
     - name: Run unit tests
       run: pnpm test:unit

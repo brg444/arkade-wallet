@@ -12,7 +12,7 @@ type ArkMethodResponse = {
   hint: string
 }
 
-const checkResponse = async <T = any>(response: Response): Promise<T> => {
+const checkResponse = async <T = unknown>(response: Response): Promise<T> => {
   if (!response.ok) return Promise.reject(response)
   const data = await response.json()
   if (data.status === 'ERROR') return Promise.reject(data.reason || 'LNURL error')
