@@ -5,6 +5,7 @@ import { hex } from '@scure/base'
 import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { WalletContext, WalletProvider } from '../../providers/wallet'
 import { AspContext } from '../../providers/asp'
+import { BackupContext } from '../../providers/backup'
 import { ConfigContext } from '../../providers/config'
 import { setPrivateKey } from '../../lib/privateKey'
 import { setMnemonic } from '../../lib/mnemonic'
@@ -118,6 +119,60 @@ describe('unlocking', () => {
 
       expect(wallet.authState).toBe('locked')
       expect(getUsdcSession()).toBeUndefined()
+    } finally {
+      clearUsdcSession()
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('clears svcWallet, Nostr backup key, and USDC session on lockWallet', async () => {
+    const mnemonic = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+    const clearNostrBackup = vi.fn()
+    mocks.setup.mockResolvedValueOnce(mocks.service)
+    mocks.service.getBalance.mockResolvedValue({ total: 0, available: 0, assets: [], availableAssets: [] })
+    clearUsdcSession()
+    vi.stubEnv('VITE_USDC_ENABLED', 'true')
+    await setMnemonic(mnemonic, 'right')
+
+    render(
+      <AspContext.Provider
+        value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+      >
+        <ConfigContext.Provider value={mockConfigContextValue}>
+          <BackupContext.Provider
+            value={{
+              backupConfig: async () => {},
+              backupAndUpdateConfig: () => {},
+              backupSolverCards: async () => {},
+              clearNostrBackup,
+              initialiseNostrBackup: vi.fn(),
+              fullBackup: async () => {},
+              restore: async () => {},
+            }}
+          >
+            <WalletProvider>
+              <Capture />
+            </WalletProvider>
+          </BackupContext.Provider>
+        </ConfigContext.Provider>
+      </AspContext.Provider>,
+    )
+
+    try {
+      await act(async () => {
+        await wallet.unlockWallet('right')
+      })
+      expect(wallet.svcWallet).toBeDefined()
+      expect(getUsdcSession()).toBeDefined()
+
+      await act(async () => {
+        await wallet.lockWallet()
+      })
+      expect(wallet.authState).toBe('locked')
+      expect(wallet.svcWallet).toBeUndefined()
+      expect(wallet.vtxoManager).toBeUndefined()
+      expect(getUsdcSession()).toBeUndefined()
+      expect(clearNostrBackup).toHaveBeenCalledTimes(1)
     } finally {
       clearUsdcSession()
       vi.unstubAllEnvs()

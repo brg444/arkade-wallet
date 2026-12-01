@@ -53,8 +53,6 @@ export default function ReviewSheet({
 
   const requestQuoteRef = useRef(requestQuote)
   requestQuoteRef.current = requestQuote
-  const tRef = useRef(t)
-  tRef.current = t
   const quoteSeqRef = useRef(0)
 
   const fetchQuote = useCallback(async () => {
@@ -69,16 +67,16 @@ export default function ReviewSheet({
       else
         setError(
           res.note === 'no_answer'
-            ? tRef.current('predict.deskNoAnswer')
-            : tRef.current('predict.deskRefused', { reason: res.note || tRef.current('common.unknown') }),
+            ? t('predict.deskNoAnswer')
+            : t('predict.deskRefused', { reason: res.note || t('common.unknown') }),
         )
     } catch (err) {
       if (quoteSeqRef.current !== seq) return
-      setError(err instanceof Error ? err.message : tRef.current('predict.quoteFailed'))
+      setError(err instanceof Error ? err.message : t('predict.quoteFailed'))
     } finally {
       if (quoteSeqRef.current === seq) setLoading(false)
     }
-  }, [kind, stakeSats])
+  }, [kind, stakeSats, t])
 
   useEffect(() => {
     if (!isOpen) {

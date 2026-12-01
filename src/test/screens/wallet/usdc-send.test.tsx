@@ -1,10 +1,10 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import UsdcSend from '../../screens/Wallet/Usdc/Send'
-import { UsdcContext } from '../../providers/usdc'
-import { LanguageProvider } from '../../providers/language'
-import { UsdcSendUncertain } from '../../lib/usdc/send'
-import type { UsdcSession } from '../../lib/usdc/keys'
+import UsdcSend from '../../../screens/Wallet/Usdc/Send'
+import { UsdcContext } from '../../../providers/usdc'
+import { LanguageProvider } from '../../../providers/language'
+import { UsdcSendUncertain } from '../../../lib/usdc/send'
+import type { UsdcSession } from '../../../lib/usdc/keys'
 
 const mocks = vi.hoisted(() => ({
   estimateUsdcSendFee: vi.fn(),
@@ -13,8 +13,8 @@ const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
 }))
 
-vi.mock('../../lib/usdc/send', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../lib/usdc/send')>()
+vi.mock('../../../lib/usdc/send', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../lib/usdc/send')>()
   return {
     ...actual,
     estimateUsdcSendFee: (...args: unknown[]) => mocks.estimateUsdcSendFee(...args),
@@ -22,12 +22,12 @@ vi.mock('../../lib/usdc/send', async (importOriginal) => {
   }
 })
 
-vi.mock('../../components/SheetModal', () => ({
+vi.mock('../../../components/SheetModal', () => ({
   default: ({ isOpen, children }: { isOpen: boolean; children: React.ReactNode }) => (isOpen ? children : null),
 }))
 
-vi.mock('../../components/Toast', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../components/Toast')>()),
+vi.mock('../../../components/Toast', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../components/Toast')>()),
   toast: Object.assign((...args: unknown[]) => mocks.toastSuccess(...args), {
     error: (...args: unknown[]) => mocks.toastError(...args),
   }),
@@ -109,8 +109,8 @@ describe('UsdcSend', () => {
 
   it('routes cross-chain Ethereum sends through CCTP V2 without tripping the Arbitrum paymaster allowance cap', async () => {
     mocks.estimateUsdcSendFee.mockResolvedValue({
-      gasFee: BigInt(40_000), // $0.04 Arbitrum paymaster gas (under $1 allowance)
-      bridgeFee: BigInt(1_500_000), // $1.50 Ethereum forwarding fee (paid from burn, NOT paymaster)
+      gasFee: BigInt(40_000),
+      bridgeFee: BigInt(1_500_000),
       totalFee: BigInt(1_540_000),
       bridgeFeeSource: 'iris',
     })
@@ -156,7 +156,6 @@ describe('UsdcSend', () => {
     fireEvent.click(screen.getByTestId('usdc-network'))
     fireEvent.click(screen.getByText('Ethereum'))
     fireEvent.click(screen.getByText('Max'))
-    // 10.00 - 0.05 gas buffer - 1.50 Ethereum forwarding baseline = 8.45
     expect((screen.getByTestId('usdc-amount') as HTMLInputElement).value).toBe('8.45')
   })
 })

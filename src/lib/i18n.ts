@@ -145,9 +145,7 @@ export const translations = {
       value: 'Value',
     },
     components: {
-      arkadeAddress: 'Arkade address',
       availableBalance: 'Available',
-      btcAddress: 'BTC address',
       cameraBlocked: 'Camera access is blocked. Allow it for this site in your browser settings, then try again.',
       cameraNotAvailable: 'Camera not available',
       clear: 'Clear',
@@ -158,8 +156,6 @@ export const translations = {
       filterActivity: 'Filter activity',
       focusableElement: 'Focusable element',
       hideBalances: 'Hide balances',
-      lightningInvoice: 'Lightning invoice',
-      lnurlAddress: 'LNURL',
       max: 'Max',
       moreThanBalance: 'More than your balance',
       noPasswordYolo: 'No password, YOLO',
@@ -1188,9 +1184,7 @@ export const translations = {
       value: 'Valor',
     },
     components: {
-      arkadeAddress: 'Dirección Arkade',
       availableBalance: 'Disponible',
-      btcAddress: 'Dirección BTC',
       cameraBlocked:
         'El acceso a la cámara está bloqueado. Permítelo para este sitio en la configuración de tu navegador y vuelve a intentarlo.',
       cameraNotAvailable: 'Cámara no disponible',
@@ -1202,8 +1196,6 @@ export const translations = {
       filterActivity: 'Filtrar actividad',
       focusableElement: 'Elemento enfocable',
       hideBalances: 'Ocultar saldos',
-      lightningInvoice: 'Factura Lightning',
-      lnurlAddress: 'LNURL',
       max: 'Máx',
       moreThanBalance: 'Más que tu saldo',
       noPasswordYolo: 'Sin contraseña, a la de perder',
@@ -2242,9 +2234,7 @@ export const translations = {
       value: 'Valor',
     },
     components: {
-      arkadeAddress: 'Endereço Arkade',
       availableBalance: 'Disponível',
-      btcAddress: 'Endereço BTC',
       cameraBlocked:
         'O acesso à câmera está bloqueado. Permita o acesso a este site nas configurações do navegador e tente novamente.',
       cameraNotAvailable: 'Câmera indisponível',
@@ -2256,8 +2246,6 @@ export const translations = {
       filterActivity: 'Filtrar atividade',
       focusableElement: 'Elemento focável',
       hideBalances: 'Ocultar saldos',
-      lightningInvoice: 'Fatura Lightning',
-      lnurlAddress: 'LNURL',
       max: 'Máx',
       moreThanBalance: 'Mais do que o seu saldo',
       noPasswordYolo: 'Sem senha, por sua conta e risco',

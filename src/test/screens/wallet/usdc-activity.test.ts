@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { UsdcTransfer } from '../../lib/usdc/chain'
-import { CCTP_TOKEN_MESSENGER_V2 } from '../../lib/usdc/cctp'
-import { CIRCLE_PAYMASTER_V07 } from '../../lib/usdc/config'
-import { usdcActivityEntries } from '../../screens/Wallet/Usdc/Activity'
+import type { UsdcTransfer } from '../../../lib/usdc/chain'
+import { CCTP_TOKEN_MESSENGER_V2 } from '../../../lib/usdc/cctp'
+import { CIRCLE_PAYMASTER_V07 } from '../../../lib/usdc/config'
+import { usdcActivityEntries } from '../../../screens/Wallet/Usdc/Activity'
 
 const transfer = (overrides: Partial<UsdcTransfer>): UsdcTransfer => ({
   hash: '0xaa',
@@ -33,7 +33,6 @@ describe('USD activity', () => {
     const pm = CIRCLE_PAYMASTER_V07.toLowerCase()
     const entries = usdcActivityEntries(
       [
-        // refund can arrive before or after outgoing legs in log order
         transfer({ hash: '0xcc', direction: 'in', from: pm, to: '0xself', amount: BigInt(15_000) }),
         transfer({ hash: '0xcc', direction: 'out', to: pm, amount: BigInt(35_000) }),
         transfer({ hash: '0xcc', direction: 'out', to: '0xpayee', amount: BigInt(10_000_000) }),

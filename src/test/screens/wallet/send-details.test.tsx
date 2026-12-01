@@ -156,6 +156,19 @@ describe('Send details refresh', () => {
     await waitFor(() => expect(send).toHaveBeenCalled())
     expect(reloadWallet).not.toHaveBeenCalled()
   })
+
+  it('ignores a synchronous double-tap on Tap to Sign before React re-renders', async () => {
+    const reloadWallet = vi.fn(() => Promise.resolve())
+    const send = vi.fn(() => new Promise<string>(() => {}))
+
+    renderArkSend(reloadWallet, send)
+
+    const signButton = await screen.findByText('Tap to Sign')
+    fireEvent.click(signButton)
+    fireEvent.click(signButton)
+
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+  })
 })
 
 describe('Send details, a payment that outlives the screen', () => {
