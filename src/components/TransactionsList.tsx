@@ -120,9 +120,11 @@ const TransactionLine = memo(function TransactionLine({
   const predictKind = predict
     ? predict.role === 'payout'
       ? t('transaction.predictWon')
-      : predict.role === 'refund'
-        ? t('transaction.predictRefund')
-        : t('transaction.predict')
+      : predict.role === 'lost'
+        ? t('transaction.predictLost')
+        : predict.role === 'refund'
+          ? t('transaction.predictRefund')
+          : t('transaction.predict')
     : undefined
   const kind =
     predictKind ??
@@ -381,7 +383,13 @@ export default function TransactionsList({
   const ariaLabel = (tx?: Tx) => {
     if (!tx) return t('transaction.keyboardNavHint')
     const typeLabel = tx.predict
-      ? t('transaction.predict')
+      ? tx.predict.role === 'payout'
+        ? t('transaction.predictWon')
+        : tx.predict.role === 'lost'
+          ? t('transaction.predictLost')
+          : tx.predict.role === 'refund'
+            ? t('transaction.predictRefund')
+            : t('transaction.predict')
       : tx.type === 'swap'
         ? t('transaction.swap')
         : tx.type === 'sent'

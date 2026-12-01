@@ -660,13 +660,29 @@ describe('TransactionsList', () => {
         phase: 'refunded',
       },
     }
+    const lostTx: Tx = {
+      ...base,
+      amount: 20_000,
+      redeemTxid: 'predict-lost',
+      type: 'sent',
+      predict: {
+        positionId: 'pos-3',
+        role: 'lost',
+        kind: 3,
+        strikeCents: '9300000',
+        expiry: 1_700_000_900,
+        phase: 'settled',
+      },
+    }
 
     render(
       <NavigationContext.Provider value={mockNavigationContextValue}>
         <ConfigContext.Provider value={mockConfigContextValue}>
           <FiatContext.Provider value={mockFiatContextValue}>
             <FlowContext.Provider value={mockFlowContextValue}>
-              <WalletContext.Provider value={{ ...mockWalletContextValue, txs: [wonTx, stakeTx, refundTx] } as any}>
+              <WalletContext.Provider
+                value={{ ...mockWalletContextValue, txs: [wonTx, stakeTx, refundTx, lostTx] } as any}
+              >
                 <TransactionsList mode='static' />
               </WalletContext.Provider>
             </FlowContext.Provider>
@@ -677,9 +693,11 @@ describe('TransactionsList', () => {
 
     expect(screen.getByText('Prediction')).toBeInTheDocument()
     expect(screen.getByText('Prediction won')).toBeInTheDocument()
+    expect(screen.getByText('Prediction lost')).toBeInTheDocument()
     expect(screen.getByText('Prediction refund')).toBeInTheDocument()
     expect(screen.getAllByText(/Higher than \$95,000\.00/)).toHaveLength(2)
     expect(screen.getByText(/Lower than \$94,000\.00/)).toBeInTheDocument()
+    expect(screen.getByText(/Lower than \$93,000\.00/)).toBeInTheDocument()
     expect(screen.queryByText('Sent')).not.toBeInTheDocument()
     expect(screen.queryByText('Received')).not.toBeInTheDocument()
   })

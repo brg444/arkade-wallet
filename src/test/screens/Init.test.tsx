@@ -165,21 +165,52 @@ describe('Init screen — passkey wallets', () => {
     fireEvent.click(screen.getByRole('button', { name: tr.init.createPasskey }))
   }
 
-  it('hides passkey choices when WebAuthn credentials are unavailable', () => {
+  it('shows passkey choices by default and nests standard create/restore inside Other options', async () => {
+    const { navigate } = renderWithSpies()
+    expect(screen.getByTestId('onboarding-passkey-create')).toBeInTheDocument()
+    expect(screen.getByTestId('onboarding-passkey-login')).toBeInTheDocument()
+    expect(screen.getByTestId('onboarding-other-options')).toBeInTheDocument()
+    expect(screen.queryByTestId('onboarding-create')).toBeNull()
+    expect(screen.queryByTestId('onboarding-restore')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('onboarding-other-options'))
+    expect(await screen.findByTestId('onboarding-create')).toBeInTheDocument()
+    expect(screen.getByTestId('onboarding-restore')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('onboarding-create'))
+    expect(navigate).toHaveBeenCalledWith(Pages.InitConnect)
+  })
+
+  it('opens the devMode rotation sheet after picking Create a new wallet from Other options', async () => {
+    renderWithSpies()
+    const heading = screen.getByTestId('onboarding-devmode-tap')
+    fireEvent.click(heading)
+    fireEvent.click(heading)
+    fireEvent.click(heading)
+
+    fireEvent.click(screen.getByTestId('onboarding-other-options'))
+    fireEvent.click(await screen.findByTestId('onboarding-create'))
+    expect(await screen.findByTestId('toggle-hd-rotation')).toBeInTheDocument()
+  })
+
+  it('hides passkey choices and shows create/restore directly when WebAuthn credentials are unavailable', () => {
     Object.defineProperty(navigator, 'credentials', { value: undefined, configurable: true })
     renderWithSpies()
     expect(screen.queryByTestId('onboarding-passkey-create')).toBeNull()
     expect(screen.queryByTestId('onboarding-passkey-login')).toBeNull()
+    expect(screen.queryByTestId('onboarding-other-options')).toBeNull()
     expect(screen.getByTestId('onboarding-create')).toBeInTheDocument()
+    expect(screen.getByTestId('onboarding-restore')).toBeInTheDocument()
   })
 
-  it('disables passkey choices while the Arkade server is unreachable', () => {
+  it('disables passkey choices and Other options while the Arkade server is unreachable', () => {
     renderWithSpies({
       ...mockAspContextValue,
       aspInfo: { ...mockAspContextValue.aspInfo, unreachable: true },
     })
     expect(screen.getByTestId('onboarding-passkey-create')).toBeDisabled()
     expect(screen.getByTestId('onboarding-passkey-login')).toBeDisabled()
+    expect(screen.getByTestId('onboarding-other-options')).toBeDisabled()
   })
 
   it('explains the prompts first, then creates a wallet whose words come from the new passkey', async () => {
@@ -282,7 +313,8 @@ describe('Init screen — passkey wallets', () => {
     const { navigate, setInitInfo } = renderWithSpies()
     fireEvent.click(screen.getByTestId('onboarding-passkey-login'))
 
-    fireEvent.click(screen.getByTestId('onboarding-restore'))
+    fireEvent.click(screen.getByTestId('onboarding-other-options'))
+    fireEvent.click(await screen.findByTestId('onboarding-restore'))
     await act(async () => settle({ mnemonic: words, passkeyId: 'cd', passkeyRpId: 'localhost' }))
 
     expect(navigate).toHaveBeenCalledWith(Pages.InitRestore)

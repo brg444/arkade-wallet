@@ -138,7 +138,7 @@ export type TxKind = 'received' | 'sent' | 'exit' | 'swap' | (string & {})
 
 export type PredictTxActivity = {
   positionId: string
-  role: 'stake' | 'payout' | 'refund'
+  role: 'stake' | 'payout' | 'refund' | 'lost'
   kind: 2 | 3
   strikeCents: string
   expiry: number

@@ -4505,17 +4505,53 @@ html.palette-dark .table--receipt .table-row {
   transform: scale(1.75);
 }
 
-.onboard__choices-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
 .onboard__choices {
   overflow: hidden;
   border-radius: 1.25rem;
   background: var(--surface);
   padding: 0 0.875rem;
+}
+
+.onboard__choices--sheet {
+  margin-top: 0.875rem;
+  background: var(--well, var(--surface));
+}
+
+.onboard__more {
+  display: flex;
+  width: 100%;
+  min-height: 2.75rem;
+  margin-top: 0.5rem;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  border: 0;
+  border-radius: 0.75rem;
+  background: none;
+  padding: 0.5rem 0.75rem;
+  color: var(--ink-3);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  transition:
+    color 160ms var(--ease-out),
+    opacity 160ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .onboard__more:not(:disabled):hover {
+    color: var(--fg);
+  }
+}
+
+.onboard__more:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.onboard__more:focus-visible {
+  outline: 2px solid var(--brand-text);
+  outline-offset: 2px;
 }
 
 .onboard__choice {

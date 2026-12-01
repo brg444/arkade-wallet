@@ -1011,8 +1011,8 @@ describe('activitiesToTxs — Satora USDC swaps and Predict positions', () => {
     })
   })
 
-  it('tags live Predict stake, win payout, and refund rows while ignoring demo positions', () => {
-    const stakeTx = arkTx('a'.repeat(64), {
+  it('tags active/lost Predict positions and hides intermediate stakes once payout or refund is shown', () => {
+    const wonStakeTx = arkTx('a'.repeat(64), {
       type: 'SENT' as ArkTransaction['type'],
       amount: 25_000,
       createdAt: 1_700_000_000_000,
@@ -1022,10 +1022,25 @@ describe('activitiesToTxs — Satora USDC swaps and Predict positions', () => {
       amount: 47_500,
       createdAt: 1_700_000_360_000,
     })
+    const refundStakeTx = arkTx('e'.repeat(64), {
+      type: 'SENT' as ArkTransaction['type'],
+      amount: 30_000,
+      createdAt: 1_700_000_400_000,
+    })
     const refundTx = arkTx('c'.repeat(64), {
       type: 'RECEIVED' as ArkTransaction['type'],
       amount: 30_000,
       createdAt: 1_700_000_500_000,
+    })
+    const activeStakeTx = arkTx('f'.repeat(64), {
+      type: 'SENT' as ArkTransaction['type'],
+      amount: 15_000,
+      createdAt: 1_700_000_550_000,
+    })
+    const lostStakeTx = arkTx('9'.repeat(64), {
+      type: 'SENT' as ArkTransaction['type'],
+      amount: 20_000,
+      createdAt: 1_700_000_580_000,
     })
     const demoTx = arkTx('d'.repeat(64), {
       type: 'SENT' as ArkTransaction['type'],
@@ -1035,9 +1050,12 @@ describe('activitiesToTxs — Satora USDC swaps and Predict positions', () => {
 
     const rows = activitiesToTxs(
       [
-        activity('tx:stake', [stakeTx]),
+        activity('tx:won-stake', [wonStakeTx]),
         activity('tx:payout', [payoutTx]),
+        activity('tx:refund-stake', [refundStakeTx]),
         activity('tx:refund', [refundTx]),
+        activity('tx:active-stake', [activeStakeTx]),
+        activity('tx:lost-stake', [lostStakeTx]),
         activity('tx:demo', [demoTx]),
       ],
       {
@@ -1058,6 +1076,20 @@ describe('activitiesToTxs — Satora USDC swaps and Predict positions', () => {
             closeTxid: 'c'.repeat(64),
           }),
           predictPos({
+            id: 'active-pos',
+            phase: 'filled',
+            stakeSats: '15000',
+            fundingTxid: 'f'.repeat(64),
+          }),
+          predictPos({
+            id: 'lost-pos',
+            phase: 'settled',
+            stakeSats: '20000',
+            fundingTxid: '9'.repeat(64),
+            userPayoutSats: '0',
+            deskPayoutSats: '38000',
+          }),
+          predictPos({
             id: 'demo-pos',
             mode: 'demo',
             fundingTxid: 'd'.repeat(64),
@@ -1067,13 +1099,18 @@ describe('activitiesToTxs — Satora USDC swaps and Predict positions', () => {
     )
 
     const byId = new Map(rows.map((r) => [r.redeemTxid, r]))
-    expect(byId.get('a'.repeat(64))?.predict).toMatchObject({ positionId: 'won-pos', role: 'stake', kind: 2 })
+    // Intermediate stakes for won & refunded positions are hidden once outcome rows exist
+    expect(byId.has('a'.repeat(64))).toBe(false)
+    expect(byId.has('e'.repeat(64))).toBe(false)
     expect(byId.get('b'.repeat(64))?.predict).toMatchObject({ positionId: 'won-pos', role: 'payout', kind: 2 })
     expect(byId.get('c'.repeat(64))?.predict).toMatchObject({ positionId: 'refunded-pos', role: 'refund' })
+    // Active stake stays visible; confirmed loss shows as lost
+    expect(byId.get('f'.repeat(64))?.predict).toMatchObject({ positionId: 'active-pos', role: 'stake', kind: 2 })
+    expect(byId.get('9'.repeat(64))?.predict).toMatchObject({ positionId: 'lost-pos', role: 'lost', kind: 2 })
     expect(byId.get('d'.repeat(64))?.predict).toBeUndefined()
   })
 
-  it('matches a filled Predict payout before settleTxid is refreshed and a Nostr-replayed stake', () => {
+  it('keeps a Nostr-replayed stake while in flight, then hides it once the payout arrives', () => {
     const stakeTx = arkTx('replayed-stake-tx', {
       type: 'SENT' as ArkTransaction['type'],
       amount: 25_000,
@@ -1084,21 +1121,83 @@ describe('activitiesToTxs — Satora USDC swaps and Predict positions', () => {
       amount: 47_500,
       createdAt: 1_700_000_370_000,
     })
-
-    const rows = activitiesToTxs([activity('tx:s', [stakeTx]), activity('tx:p', [payoutTx])], {
-      ...empty,
-      predictPositions: [
-        predictPos({
-          id: 'nostr-pos',
-          phase: 'filled',
-          fundingTxid: undefined,
-          settleTxid: undefined,
-        }),
-      ],
+    const pos = predictPos({
+      id: 'nostr-pos',
+      phase: 'filled',
+      fundingTxid: undefined,
+      settleTxid: undefined,
     })
 
+    const inFlight = activitiesToTxs([activity('tx:s', [stakeTx])], {
+      ...empty,
+      predictPositions: [pos],
+    })
+    expect(inFlight).toHaveLength(1)
+    expect(inFlight[0]?.predict).toMatchObject({ positionId: 'nostr-pos', role: 'stake' })
+
+    const settled = activitiesToTxs([activity('tx:s', [stakeTx]), activity('tx:p', [payoutTx])], {
+      ...empty,
+      predictPositions: [pos],
+    })
+    expect(settled).toHaveLength(1)
+    expect(settled[0]?.redeemTxid).toBe('fresh-payout-tx')
+    expect(settled[0]?.predict).toMatchObject({ positionId: 'nostr-pos', role: 'payout' })
+  })
+
+  it('hides intermediate stakes when payout or refund lands before Predict refreshes phase', () => {
+    const fundedStake = arkTx('funded-stake-tx', {
+      type: 'SENT' as ArkTransaction['type'],
+      amount: 25_000,
+      createdAt: 1_700_000_005_000,
+    })
+    const fundedPayout = arkTx('funded-payout-tx', {
+      type: 'RECEIVED' as ArkTransaction['type'],
+      amount: 47_500,
+      createdAt: 1_700_000_360_000,
+    })
+    const expiredStake = arkTx('expired-stake-tx', {
+      type: 'SENT' as ArkTransaction['type'],
+      amount: 30_000,
+      createdAt: 1_700_000_010_000,
+    })
+    const expiredRefund = arkTx('expired-refund-tx', {
+      type: 'RECEIVED' as ArkTransaction['type'],
+      amount: 30_000,
+      createdAt: 1_700_000_060_000,
+    })
+
+    const rows = activitiesToTxs(
+      [
+        activity('tx:fs', [fundedStake]),
+        activity('tx:fp', [fundedPayout]),
+        activity('tx:es', [expiredStake]),
+        activity('tx:er', [expiredRefund]),
+      ],
+      {
+        ...empty,
+        predictPositions: [
+          predictPos({
+            id: 'funded-win',
+            phase: 'funded',
+            fundingTxid: 'funded-stake-tx',
+            settleTxid: undefined,
+          }),
+          predictPos({
+            id: 'expired-refund',
+            phase: 'expired',
+            stakeSats: '30000',
+            fundingTxid: 'expired-stake-tx',
+            closeTxid: undefined,
+          }),
+        ],
+      },
+    )
+
     const byId = new Map(rows.map((r) => [r.redeemTxid, r]))
-    expect(byId.get('replayed-stake-tx')?.predict).toMatchObject({ positionId: 'nostr-pos', role: 'stake' })
-    expect(byId.get('fresh-payout-tx')?.predict).toMatchObject({ positionId: 'nostr-pos', role: 'payout' })
+    expect(rows).toHaveLength(2)
+    expect(byId.has('funded-stake-tx')).toBe(false)
+    expect(byId.has('expired-stake-tx')).toBe(false)
+    expect(byId.get('funded-payout-tx')?.predict).toMatchObject({ positionId: 'funded-win', role: 'payout' })
+    expect(byId.get('expired-refund-tx')?.predict).toMatchObject({ positionId: 'expired-refund', role: 'refund' })
   })
 })
