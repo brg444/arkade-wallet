@@ -63,7 +63,7 @@ RUN pnpm install --frozen-lockfile
 
 COPY . .
 RUN echo "export const gitCommit = '${GIT_COMMIT}'" > src/_gitCommit.ts && \
-    pnpm build:worker && npx vite build
+    pnpm csp:check && pnpm build:worker && npx vite build
 
 FROM nginx:alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
