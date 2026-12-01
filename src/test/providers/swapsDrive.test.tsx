@@ -10,6 +10,8 @@ import { mockAspContextValue, mockWalletContextValue } from '../screens/mocks'
 import { MUTINYNET_USDT_ASSET_ID } from '../../lib/accountAssets'
 import { createSendRouter } from '../../lib/sendRouter'
 import { makeSwapClient } from '../../lib/swapClient'
+import { btcUsdt, USDT_ID } from '../lib/swapFixtures'
+import type { OfferPlan } from '@arkade-os/solver-discovery'
 
 const success = vi.hoisted(() => vi.fn())
 vi.mock('../../components/Toast', async (importOriginal) => ({
@@ -116,15 +118,49 @@ const minted = () =>
   }) as unknown as Swap
 
 function Harness({ tab = 'a' }: { tab?: string }) {
-  const { acceptPay, receiveLightning, recoverSwap, outcomeOf, errorOf, sendRouter } = useContext(SwapsContext)
+  const {
+    acceptPay,
+    acceptSwapQuote,
+    exchange,
+    quoteExchange,
+    receiveLightning,
+    recoverSwap,
+    outcomeOf,
+    errorOf,
+    sendRouter,
+  } = useContext(SwapsContext)
   const [rejected, setRejected] = useState('')
   const [invoice, setInvoice] = useState('')
   const [routed, setRouted] = useState('')
   const [recovered, setRecovered] = useState('')
   const [router, setRouter] = useState('')
+  const [exchanged, setExchanged] = useState('')
+  const offerPlan = {
+    market: btcUsdt,
+    give: 'base',
+    deposit: { asset: btcUsdt.base_asset, atomic: BigInt(10_000), display: '0.0001' },
+    receive: { asset: btcUsdt.quote_asset, atomic: BigInt(997), display: '9.97' },
+    limits: {},
+  } as unknown as OfferPlan
   return (
     <div data-testid={`tab-${tab}`}>
       <button onClick={() => acceptPay(quote).catch((err: Error) => setRejected(err.name))}>{`Pay ${tab}`}</button>
+      <button
+        onClick={() =>
+          quoteExchange!(offerPlan)
+            .then((firm) => acceptSwapQuote!(firm))
+            .then((swap) => setExchanged(swap.id))
+            .catch((err: Error) => setRejected(err.name))
+        }
+      >{`Swap ${tab}`}</button>
+      <button
+        onClick={() =>
+          exchange(btcUsdt, offerPlan)
+            .then((swap) => setExchanged(swap.id))
+            .catch((err: Error) => setRejected(err.name))
+        }
+      >{`Exchange ${tab}`}</button>
+      <span data-testid='exchanged'>{exchanged || 'none'}</span>
       <button
         onClick={() =>
           sendRouter({ swapsOptional: true })
@@ -716,5 +752,103 @@ describe('SwapsProvider outcomes', () => {
 
     listeners[0](update(monitored('paid')))
     await waitFor(() => expect(screen.getByTestId('error')).toHaveTextContent('none'))
+  })
+})
+
+describe('SwapsProvider asset-swap funding idempotency (#12)', () => {
+  const firmOfferQuote = (): Quote =>
+    ({
+      id: 'offer-quote-1',
+      expiresAt: Math.floor(Date.now() / 1000) + 120,
+      give: { asset: 'arkade:mutinynet/slip44:0', amount: BigInt(10_000) },
+      take: { asset: `arkade:mutinynet/asset:${USDT_ID}`, amount: BigInt(997) },
+    }) as unknown as Quote
+
+  it('passes validUntil: quote.expiresAt to client.accept and wraps timeout in SwapFundingUncertain', async () => {
+    const firm = firmOfferQuote()
+    clientQuote.mockResolvedValue(firm)
+    accept.mockResolvedValueOnce(monitored('funded'))
+
+    renderProvider()
+    await waitFor(() => expect(ready).toHaveBeenCalledTimes(1))
+
+    await userEvent.click(screen.getByText('Swap a'))
+    await waitFor(() => expect(screen.getByTestId('exchanged')).toHaveTextContent(SWAP_ID))
+    expect(accept).toHaveBeenCalledWith(firm, { validUntil: firm.expiresAt })
+
+    const swTimeout = Object.assign(new Error('Service worker request timed out'), {
+      name: 'ServiceWorkerTimeoutError',
+    })
+    accept.mockRejectedValueOnce(swTimeout)
+    await userEvent.click(screen.getByText('Swap a'))
+    await waitFor(() => expect(screen.getByTestId('rejected')).toHaveTextContent('SwapFundingUncertain'))
+  })
+
+  it('never re-quotes or re-funds an offer swap when the driver tab closes mid-accept', async () => {
+    const firm = firmOfferQuote()
+    clientQuote.mockResolvedValue(firm)
+
+    const tabA = render(
+      wrap(
+        <SwapsProvider>
+          <Harness tab='a' />
+        </SwapsProvider>,
+      ),
+    )
+    render(
+      wrap(
+        <SwapsProvider>
+          <Harness tab='b' />
+        </SwapsProvider>,
+      ),
+    )
+    await waitFor(() => expect(ready).toHaveBeenCalledTimes(1))
+
+    // Tab A accepts the quote and hangs mid-funding, then closes so tab B gets promoted.
+    accept.mockImplementationOnce(() => new Promise(() => {}))
+    const b = within(screen.getByTestId('tab-b'))
+    await userEvent.click(b.getByText('Swap b'))
+    await waitFor(() => expect(accept).toHaveBeenCalledTimes(1), { timeout: 3000 })
+
+    tabA.unmount()
+    await waitFor(() => expect(b.getByTestId('rejected')).toHaveTextContent('SwapFundingUncertain'), {
+      timeout: 3000,
+    })
+    // Crucially: tab B must NOT call client.quote or client.accept a second time after promotion.
+    expect(clientQuote).toHaveBeenCalledTimes(1)
+    expect(accept).toHaveBeenCalledTimes(1)
+  })
+
+  it('never re-runs exchange on driver promotion', async () => {
+    const firm = firmOfferQuote()
+    clientQuote.mockResolvedValue(firm)
+
+    const tabA = render(
+      wrap(
+        <SwapsProvider>
+          <Harness tab='a' />
+        </SwapsProvider>,
+      ),
+    )
+    render(
+      wrap(
+        <SwapsProvider>
+          <Harness tab='b' />
+        </SwapsProvider>,
+      ),
+    )
+    await waitFor(() => expect(ready).toHaveBeenCalledTimes(1))
+
+    accept.mockImplementationOnce(() => new Promise(() => {}))
+    const b = within(screen.getByTestId('tab-b'))
+    await userEvent.click(b.getByText('Exchange b'))
+    await waitFor(() => expect(accept).toHaveBeenCalledTimes(1))
+
+    tabA.unmount()
+    await waitFor(() => expect(b.getByTestId('rejected')).toHaveTextContent('SwapFundingUncertain'), {
+      timeout: 3000,
+    })
+    expect(clientQuote).toHaveBeenCalledTimes(1)
+    expect(accept).toHaveBeenCalledTimes(1)
   })
 })

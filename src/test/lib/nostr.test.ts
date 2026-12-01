@@ -127,3 +127,37 @@ describe('NostrStorage.load', () => {
     expect(found[0].content).toBe('{"injected":true}')
   })
 })
+
+describe('NostrStorage.save', () => {
+  it('awaits ensureRelay + relay.publish and succeeds once at least one relay accepts', async () => {
+    const published: Event[] = []
+    const injected = {
+      ensureRelay: vi.fn(async (url: string) => {
+        if (url.includes('damus')) throw new Error('relay unreachable')
+        return {
+          publish: vi.fn(async (event: Event) => {
+            published.push(event)
+            return 'ok'
+          }),
+        }
+      }),
+    } as unknown as SimplePool
+
+    await new NostrStorage(seckey, injected).save('{"backup":1}')
+
+    expect(published.length).toBeGreaterThanOrEqual(1)
+    expect(published[0].pubkey).toBe(pubkey)
+  })
+
+  it('rejects when every relay rejects or fails to connect instead of succeeding silently', async () => {
+    const injected = {
+      ensureRelay: vi.fn(async () => ({
+        publish: vi.fn(async () => {
+          throw new Error('blocked: rate limit')
+        }),
+      })),
+    } as unknown as SimplePool
+
+    await expect(new NostrStorage(seckey, injected).save('{"backup":2}')).rejects.toThrow()
+  })
+})

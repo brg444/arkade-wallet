@@ -255,6 +255,56 @@ describe('Fiat-account BIP21 send consistency', () => {
       }),
     )
   })
+
+  it('overwrites a prior BIP21 recipient when switching to a plain Ark address (#33)', async () => {
+    let latest: SendInfo = {}
+
+    function Harness() {
+      const [sendInfo, setSendInfo] = useState<SendInfo>(latest)
+      latest = sendInfo
+      return (
+        <NavigationContext.Provider value={mockNavigationContextValue}>
+          <AspContext.Provider
+            value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'mutinynet' } }}
+          >
+            <ConfigContext.Provider value={mockConfigContextValue as any}>
+              <FiatContext.Provider value={mockFiatContextValue as any}>
+                <OptionsContext.Provider value={mockOptionsContextValue as any}>
+                  <FlowContext.Provider value={{ ...mockFlowContextValue, sendInfo, setSendInfo } as any}>
+                    <WalletContext.Provider
+                      value={
+                        {
+                          ...mockWalletContextValue,
+                          availableBalance: 100_000,
+                          balance: 100_000,
+                          svcWallet,
+                        } as any
+                      }
+                    >
+                      <SwapsContext.Provider value={{} as any}>
+                        <LimitsContext.Provider value={mockLimitsContextValue}>
+                          <SendForm />
+                        </LimitsContext.Provider>
+                      </SwapsContext.Provider>
+                    </WalletContext.Provider>
+                  </FlowContext.Provider>
+                </OptionsContext.Provider>
+              </FiatContext.Provider>
+            </ConfigContext.Provider>
+          </AspContext.Provider>
+        </NavigationContext.Provider>
+      )
+    }
+
+    const { container } = render(<Harness />)
+    const input = container.querySelector('input[name="send-address"]')!
+    const bip21 = `bitcoin:?ark=${ARK}&amount=0.0001`
+    fireEvent.change(input, { target: { value: bip21 } })
+    await waitFor(() => expect(latest.recipient).toBe(bip21), { timeout: 2_500 })
+
+    fireEvent.change(input, { target: { value: ARK } })
+    await waitFor(() => expect(latest.recipient).toBe(ARK), { timeout: 2_500 })
+  })
 })
 
 describe('resolveAccountSendAssets', () => {

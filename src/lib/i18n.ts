@@ -730,7 +730,10 @@ export const translations = {
       max: 'Max',
       maximum: 'Maximum',
       minimum: 'Minimum',
+      hideUnverifiedAssets: 'Hide unverified assets',
       noAssetsMatch: 'No assets match this search',
+      showUnverifiedAssets: 'Show unverified assets',
+      swapUncertain: 'Swap status is uncertain — check Activity before trying again.',
       pairUnavailable: 'Swap unavailable for this pair',
       partialSwapNeedsBtc:
         "You don't have enough Bitcoin to do a partial swap. Please swap all or acquire some Bitcoin.",
@@ -1806,7 +1809,10 @@ export const translations = {
       max: 'Máx',
       maximum: 'Máximo',
       minimum: 'Mínimo',
+      hideUnverifiedAssets: 'Ocultar activos sin verificar',
       noAssetsMatch: 'Ningún activo coincide con esta búsqueda',
+      showUnverifiedAssets: 'Mostrar activos sin verificar',
+      swapUncertain: 'El estado del swap es incierto — revisa Actividad antes de intentarlo de nuevo.',
       pairUnavailable: 'Swap no disponible para este par',
       partialSwapNeedsBtc:
         'No tienes suficiente Bitcoin para hacer un intercambio parcial. Intercambia todo o consigue algo de Bitcoin.',
@@ -2885,7 +2891,10 @@ export const translations = {
       max: 'Máx.',
       maximum: 'Máximo',
       minimum: 'Mínimo',
+      hideUnverifiedAssets: 'Ocultar ativos não verificados',
       noAssetsMatch: 'Nenhum ativo corresponde a esta busca',
+      showUnverifiedAssets: 'Mostrar ativos não verificados',
+      swapUncertain: 'O status do swap é incerto — verifique Atividade antes de tentar novamente.',
       pairUnavailable: 'Swap indisponível para este par',
       partialSwapNeedsBtc:
         'Você não tem Bitcoin suficiente para fazer uma troca parcial. Troque o valor total ou obtenha Bitcoin.',

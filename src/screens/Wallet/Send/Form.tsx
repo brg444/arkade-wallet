@@ -494,7 +494,7 @@ export default function SendForm() {
         return
       }
       if (isValidArkAddress(lowerCaseData)) {
-        return setSendInfo((prev) => ({ ...prev, ...noTarget, arkAddress: lowerCaseData }))
+        return setSendInfo((prev) => ({ ...prev, ...noTarget, recipient, arkAddress: lowerCaseData }))
       }
       if (isLightningInvoice(lowerCaseData)) {
         if (isAssetSend) {
@@ -512,6 +512,7 @@ export default function SendForm() {
         setSendInfo((prev) => ({
           ...prev,
           ...noTarget,
+          recipient,
           invoice: lowerCaseData,
           satoshis,
           pendingLnSend: lowerCaseData === prev.invoice ? prev.pendingLnSend : undefined,
@@ -527,7 +528,7 @@ export default function SendForm() {
         if (isAssetSend) {
           return setRecipientError(t('send.assetsOnlyToArkade'))
         }
-        return setSendInfo((prev) => ({ ...prev, ...noTarget, address: recipient }))
+        return setSendInfo((prev) => ({ ...prev, ...noTarget, recipient, address: recipient }))
       }
       if (isArkNote(lowerCaseData)) {
         try {
@@ -539,7 +540,7 @@ export default function SendForm() {
         }
       }
       if (isValidLnUrl(lowerCaseData)) {
-        return setSendInfo((prev) => ({ ...prev, ...noTarget, lnUrl: lowerCaseData }))
+        return setSendInfo((prev) => ({ ...prev, ...noTarget, recipient, lnUrl: lowerCaseData }))
       }
       setRecipientError(t('send.invalidRecipient'))
       setReadyToParse(false)

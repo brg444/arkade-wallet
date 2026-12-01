@@ -109,8 +109,14 @@ export function lnurlLabel(tx: Tx, t: Translate): string | undefined {
   return undefined
 }
 
-export function swapRouteTicker(assetId: string | undefined, ticker: string | undefined): string | undefined {
-  return assetId === 'btc' ? 'BTC' : (walletAccountTicker(ticker) ?? ticker)
+export function swapRouteTicker(
+  assetId: string | undefined,
+  ticker: string | undefined,
+  verified = true,
+): string | undefined {
+  if (assetId === 'btc') return 'BTC'
+  if (!verified) return ticker
+  return walletAccountTicker(ticker) ?? ticker
 }
 
 export function swapRouteLabel(tx: Tx): string {

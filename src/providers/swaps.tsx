@@ -69,6 +69,7 @@ import { toInvoiceFacts } from '../lib/lnSwap'
 import { makeSwapClient, SwapsHeldElsewhere } from '../lib/swapClient'
 import {
   DriverPromoted,
+  DriverTimedOut,
   DriverUnavailable,
   openDriverChannel,
   type DriverChannel,
@@ -83,6 +84,33 @@ import { consoleError } from '../lib/logs'
 import { extractError } from '../lib/error'
 import { prettyNumber } from '../lib/format'
 import { toast } from '../components/Toast'
+
+/** A firm quote expired or belonged to a tab that no longer holds the driver lock. */
+export class QuoteUnavailable extends Error {
+  constructor() {
+    super('This quote is no longer available — go back and try again')
+    this.name = 'QuoteUnavailable'
+  }
+}
+
+/**
+ * An asset-swap accept timed out or lost its driver tab after funding may have
+ * been posted to the service worker. The caller must NOT re-quote and retry.
+ */
+export class SwapFundingUncertain extends Error {
+  readonly cause: unknown
+  constructor(cause: unknown) {
+    super('Swap funding status is uncertain — check Activity before trying again')
+    this.name = 'SwapFundingUncertain'
+    this.cause = cause
+  }
+}
+
+export const isSwapFundingTimeout = (err: unknown): boolean =>
+  err instanceof SwapFundingUncertain ||
+  err instanceof DriverTimedOut ||
+  (err instanceof Error &&
+    (err.name === 'ServiceWorkerTimeoutError' || /service worker message timed out/i.test(err.message)))
 
 /** What the receive screen needs from a negotiated and driven receive. */
 export interface AcceptedLnReceive {
@@ -105,6 +133,10 @@ interface SwapsContextProps {
   runDiscovery: (useCache?: boolean) => void
   /** Fund an arkade↔arkade asset swap for the plan the composer quoted. */
   exchange: (market: DiscoveredMarket, plan: OfferPlan, quote?: AssetSwapQuoteSnapshot) => Promise<Swap>
+  /** Request a firm quote for an offer plan without funding it yet. */
+  quoteExchange?: (plan: OfferPlan) => Promise<Quote>
+  /** Fund a previously issued firm quote (idempotent per quote id, fenced by validUntil). */
+  acceptSwapQuote?: (quote: Quote, snapshot?: AssetSwapQuoteSnapshot) => Promise<Swap>
   cancelSwap: (id: string) => Promise<void>
   /** Run a recovery round for a swept offer deposit. Resolves with whether THIS
    * deposit went home; throws `SwapDriveRefusedError` (by `name` across tabs) or
@@ -583,7 +615,12 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
    * accept passes the quote object when it runs here and only its id when it
    * does not. Everything else runs from `args` either way.
    */
-  const runOnDriver = async <T,>(op: DriverOp, args: unknown[], here?: () => Promise<T>): Promise<T> => {
+  const runOnDriver = async <T,>(
+    op: DriverOp,
+    args: unknown[],
+    here?: () => Promise<T>,
+    options?: { rerunOnPromote?: boolean },
+  ): Promise<T> => {
     const locally = () => (here ? here() : (runHere(op, args) as Promise<T>))
     if (!navigator.locks) return locally()
     if (!held.current && granted.current) {
@@ -594,7 +631,15 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     try {
       return await channel.ask<T>(op, args, granted.current)
     } catch (err) {
-      if (err instanceof DriverPromoted) return locally()
+      if (err instanceof DriverPromoted) {
+        if (options?.rerunOnPromote === false) {
+          throw op === 'acceptSwapQuote' || op === 'exchange' ? new SwapFundingUncertain(err) : new QuoteUnavailable()
+        }
+        return locally()
+      }
+      if (err instanceof DriverTimedOut && (op === 'acceptSwapQuote' || op === 'exchange')) {
+        throw new SwapFundingUncertain(err)
+      }
       // The one case left: no tab answered at all. Nothing is driving these
       // swaps, which is the only thing `SwapsHeldElsewhere` still means.
       if (err instanceof DriverUnavailable) throw new SwapsHeldElsewhere()
@@ -608,6 +653,10 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     switch (op) {
       case 'exchange':
         return exchangeHere(args[0] as OfferPlan, args[1] as AssetSwapQuoteSnapshot | undefined)
+      case 'quoteExchange':
+        return quoteExchangeHere(args[0] as OfferPlan)
+      case 'acceptSwapQuote':
+        return acceptSwapQuoteHere(args[0] as string, args[1] as AssetSwapQuoteSnapshot | undefined)
       case 'cancelSwap':
         return cancelSwapHere(args[0] as string)
       case 'recoverSwap':
@@ -640,38 +689,43 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       ? btcOn('arkade', network)
       : arkadeAsset(network, asset.AssetId.fromString(discoveryId))
 
-  /** The market is the client's to select, so only the plan and the snapshot
-   * need to reach the tab that will fund this. */
-  const exchange = (_market: DiscoveredMarket, plan: OfferPlan, quote?: AssetSwapQuoteSnapshot): Promise<Swap> =>
-    runOnDriver('exchange', [plan, quote])
+  const quoteExchange = (plan: OfferPlan): Promise<Quote> => runOnDriver('quoteExchange', [plan])
 
-  const exchangeHere = async (plan: OfferPlan, quote?: AssetSwapQuoteSnapshot): Promise<Swap> => {
+  const quoteExchangeHere = async (plan: OfferPlan): Promise<Quote> => {
     if (!emulatorPubkey) throw new Error('swap service unavailable')
     const network = aspInfo.network as NetworkName
+    const issuer = held.current
     const client = await driving()
     const give = assetIdFor(network, plan.deposit.asset.id)
     const take = assetIdFor(network, plan.receive.asset.id)
-    // Quote and accept rather than `client.exchange`, for one reason: the
-    // composer has been pricing this plan live and the user confirmed a number.
-    // `exchange` re-quotes internally and would fund whatever came back.
-    // Quoting here lets the confirmed amount be a floor — the swap is refused
-    // rather than funded at a worse rate than the one on screen. The market is
-    // the client's to select; it is taken here only so the caller's own
-    // pair lookup and the client's cannot silently disagree about the pair.
     const quoted = await client.quote({ give, take, amount: plan.deposit.atomic, amountOn: 'give' })
-    if (quoted.take.amount < plan.receive.atomic) {
-      throw new Error('The rate moved while you were confirming — go back and try again')
+    if (held.current !== issuer) throw new QuoteUnavailable()
+    remember(quoted)
+    return quoted
+  }
+
+  const acceptSwapQuote = (quote: Quote, snapshot?: AssetSwapQuoteSnapshot): Promise<Swap> =>
+    runOnDriver('acceptSwapQuote', [quote.id, snapshot], () => acceptSwapQuoteHere(quote, snapshot), {
+      rerunOnPromote: false,
+    })
+
+  const acceptSwapQuoteHere = async (ref: Quote | string, snapshot?: AssetSwapQuoteSnapshot): Promise<Swap> => {
+    const client = await driving()
+    const quote = issued.current.get(typeof ref === 'string' ? ref : ref.id)
+    if (!quote) throw new QuoteUnavailable()
+    let swap: Swap
+    try {
+      swap = await client.accept(quote, { validUntil: quote.expiresAt })
+    } catch (err) {
+      if (isSwapFundingTimeout(err)) throw new SwapFundingUncertain(err)
+      throw err
     }
-    const swap = await client.accept(quoted)
-    // The one fact the client does not persist, because it does not own it:
-    // tickers, decimals, the fee rate and the fiat amount frozen at quote time,
-    // which is all the activity row has to render a swap whose market card may
-    // have changed since.
+    issued.current.delete(quote.id)
     // Best effort: the swap is funded either way, and a lost snapshot costs
     // the row its tickers, never its money.
-    if (quote) {
+    if (snapshot) {
       try {
-        saveQuoteSnapshot(swap.id, quote)
+        saveQuoteSnapshot(swap.id, snapshot)
       } catch (err) {
         consoleError(err, 'failed to store the swap quote snapshot')
       }
@@ -680,6 +734,19 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     await refreshSwaps()
     reloadRef.current().catch(consoleError)
     return swap
+  }
+
+  /** The market is the client's to select, so only the plan and the snapshot
+   * need to reach the tab that will fund this. Never re-runs on lock handoff. */
+  const exchange = (_market: DiscoveredMarket, plan: OfferPlan, quote?: AssetSwapQuoteSnapshot): Promise<Swap> =>
+    runOnDriver('exchange', [plan, quote], undefined, { rerunOnPromote: false })
+
+  const exchangeHere = async (plan: OfferPlan, quote?: AssetSwapQuoteSnapshot): Promise<Swap> => {
+    const quoted = await quoteExchangeHere(plan)
+    if (quoted.take.amount < plan.receive.atomic) {
+      throw new Error('The rate moved while you were confirming — go back and try again')
+    }
+    return acceptSwapQuoteHere(quoted, quote)
   }
 
   /**
@@ -878,6 +945,8 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       swaps,
       runDiscovery,
       exchange,
+      quoteExchange,
+      acceptSwapQuote,
       cancelSwap,
       recoverSwap,
       quotePay,

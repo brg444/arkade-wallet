@@ -2,6 +2,7 @@ import Decimal from 'decimal.js'
 import { AnimatePresence, LayoutGroup, motion } from 'framer-motion'
 import { fromAtomic, type OfferPlan } from '@arkade-os/solver-discovery'
 import { useOfferQuote } from '@arkade-os/solver-discovery/react'
+import type { Quote } from '@arkade-os/swap'
 import { type ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import AssetAvatar from '../../../components/AssetAvatar'
 import Button from '../../../components/Button'
@@ -12,6 +13,7 @@ import Header from '../../../components/Header'
 import Padded from '../../../components/Padded'
 import TokenLogo, { tokenLogoTickerForAsset } from '../../../components/TokenLogo'
 import { toast } from '../../../components/Toast'
+import UnverifiedBadge from '../../../components/UnverifiedBadge'
 import WalletSuccessSplash from '../../../components/WalletSuccessSplash'
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from '../../../components/ui/drawer'
 import AmountIcon from '../../../icons/Amount'
@@ -23,7 +25,13 @@ import SwapIcon from '../../../icons/Swap'
 import { EASE_IN_OUT_QUINT_TUPLE, EASE_OUT_QUINT_TUPLE } from '../../../lib/animations'
 import { atomicToUnits, unitsToAtomic } from '../../../lib/assets'
 import { extractError } from '../../../lib/error'
-import { formatFiatAmountParts, normalizeBitcoinUnit, prettyFiatAmount, prettyNumber } from '../../../lib/format'
+import {
+  formatFiatAmountParts,
+  normalizeBitcoinUnit,
+  prettyFiatAmount,
+  prettyLongText,
+  prettyNumber,
+} from '../../../lib/format'
 import { hapticLight, hapticSubtle, hapticTap } from '../../../lib/haptics'
 import { swapRouteTicker } from '../../../lib/swapDisplay'
 import { BTC_ASSET_ID, findMarket, makeCachedFeedFetch, QUOTE_OPTIONS, validatePlan } from '@arkade-os/swap/protocol'
@@ -31,7 +39,7 @@ import { preFeeDisplayRate } from '../../../lib/swapMarkets'
 import { type AssetSwapQuoteSnapshot } from '../../../lib/swapRepository'
 import { Currencies, Unit } from '../../../lib/types'
 import { AspContext } from '../../../providers/asp'
-import { SwapsContext } from '../../../providers/swaps'
+import { isSwapFundingTimeout, QuoteUnavailable, SwapsContext } from '../../../providers/swaps'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
 import { FlowContext } from '../../../providers/flow'
@@ -73,6 +81,7 @@ interface SwapAsset {
   fiatText?: string
   icon?: string
   usdPrice?: number
+  verified: boolean
 }
 
 interface SwapQuote {
@@ -101,11 +110,12 @@ const emptySwapAsset: SwapAsset = {
   decimals: 0,
   balance: BigInt(0),
   usdPrice: 0,
+  verified: false,
 }
 
 export default function WalletSwap() {
   const { aspInfo } = useContext(AspContext)
-  const { exchange, markets, swapAvailable } = useContext(SwapsContext)
+  const { acceptSwapQuote, exchange, markets, quoteExchange, swapAvailable } = useContext(SwapsContext)
   const { config } = useContext(ConfigContext)
   const { fiatDecimals, fromFiatAmount, toFiat, toFiatAmount } = useContext(FiatContext)
   const { swapFromAssetId, setSwapFromAssetId } = useContext(FlowContext)
@@ -147,14 +157,16 @@ export default function WalletSwap() {
             ? prettyFiatAmount(bitcoinRow.fiatAmount, config.currency, { bitcoinUnit: config.unit })
             : undefined,
           usdPrice: bitcoinRow
-            ? estimateRowUsdPrice(bitcoinRow, config.currency, fromFiatAmount, toFiat, toFiatAmount)
+            ? estimateRowUsdPrice(bitcoinRow, true, config.currency, fromFiatAmount, toFiat, toFiatAmount)
             : 0,
+          verified: true,
         }
       }
 
       const row = rows.find((candidate) => candidate.assetId === asset.id)
       // spendable, not owned: the composer offers this as a max
       const spendable = availableAssetBalances.find((balance) => balance.assetId === asset.id)
+      const verified = isVerifiedAsset(asset.id)
       const designatedCurrency = verifiedDesignatedCurrency(aspInfo.network, asset.id, isVerifiedAsset)
       return {
         assetId: asset.id,
@@ -163,11 +175,13 @@ export default function WalletSwap() {
         currency: designatedCurrency,
         decimals: asset.decimals,
         balance: BigInt(spendable?.amount ?? 0),
-        fiatText: row?.hasFiatPrice
-          ? prettyFiatAmount(row.fiatAmount, config.currency, { bitcoinUnit: config.unit })
-          : undefined,
-        icon: assetMetadataCache.get(asset.id)?.metadata?.icon,
-        usdPrice: row ? estimateRowUsdPrice(row, config.currency, fromFiatAmount, toFiat, toFiatAmount) : 0,
+        fiatText:
+          verified && row?.hasFiatPrice
+            ? prettyFiatAmount(row.fiatAmount, config.currency, { bitcoinUnit: config.unit })
+            : undefined,
+        icon: verified ? assetMetadataCache.get(asset.id)?.metadata?.icon : undefined,
+        usdPrice: row ? estimateRowUsdPrice(row, verified, config.currency, fromFiatAmount, toFiat, toFiatAmount) : 0,
+        verified,
       }
     })
   }, [
@@ -220,6 +234,7 @@ export default function WalletSwap() {
             ? prettyFiatAmount(usdSwappableFiat, config.currency, { bitcoinUnit: config.unit })
             : undefined,
         usdPrice: 1,
+        verified: true,
       }
     : undefined
   // the USD account's own USDC alone: what the Satora rail can spend
@@ -430,7 +445,23 @@ export default function WalletSwap() {
 
   const stageTransition = prefersReduced ? { duration: 0 } : { duration: 0.28, ease: EASE_IN_OUT_QUINT_TUPLE }
 
-  const filteredAssets = filterAssets(allAssets, search)
+  // Holds the firm quote negotiated during Review so retrying Confirm reuses
+  // the same quote.id (letting the SDK reconcile instead of funding twice).
+  const firmQuoteRef = useRef<{ key: string; quote: Quote } | null>(null)
+  const firmQuoteKey =
+    rail === 'arkade' && plan && quoteToAsset
+      ? `${quoteFromAsset.assetId}:${quoteToAsset.assetId}:${plan.deposit.atomic.toString()}`
+      : ''
+
+  useEffect(() => {
+    if (drawer !== 'review' || !firmQuoteKey) {
+      firmQuoteRef.current = null
+      return
+    }
+    if (firmQuoteRef.current && firmQuoteRef.current.key !== firmQuoteKey) {
+      firmQuoteRef.current = null
+    }
+  }, [drawer, firmQuoteKey])
 
   useEffect(() => {
     if (allAssets.length === 0) return
@@ -644,7 +675,24 @@ export default function WalletSwap() {
         // the receipt stores atomic amounts, so it carries the decimals of the
         // assets the market actually traded, not the USD account's display
         const snapshotQuote = { ...quote, fromAsset: quoteFromAsset, toAsset: quoteToAsset }
-        await exchange(pair.market, plan, buildQuoteSnapshot(plan, snapshotQuote, config.currency))
+        const snapshot = buildQuoteSnapshot(plan, snapshotQuote, config.currency)
+        if (quoteExchange && acceptSwapQuote) {
+          const nowSec = Math.floor(Date.now() / 1000)
+          const cached = firmQuoteRef.current
+          const firm =
+            cached && cached.key === firmQuoteKey && cached.quote.expiresAt > nowSec
+              ? cached.quote
+              : await quoteExchange(plan)
+          if (firm.take.amount < plan.receive.atomic) {
+            firmQuoteRef.current = null
+            throw new Error('The rate moved while you were confirming — go back and try again')
+          }
+          firmQuoteRef.current = { key: firmQuoteKey, quote: firm }
+          await acceptSwapQuote(firm, snapshot)
+          firmQuoteRef.current = null
+        } else {
+          await exchange(pair.market, plan, snapshot)
+        }
       }
       setDrawer(null)
       setSuccessQuote(quote)
@@ -662,6 +710,18 @@ export default function WalletSwap() {
         // nothing was sent: price it again and let the person review that
         satora.refresh()
         setConfirmError(t('usdc.quoteMoved'))
+      } else if (isSwapFundingTimeout(error)) {
+        // The funding call timed out or the driver tab closed mid-accept, so
+        // this wallet cannot tell whether the covenant was funded. Close the
+        // drawer instead of re-arming Confirm: a second tap could fund twice.
+        firmQuoteRef.current = null
+        consoleError(error, 'Arkade swap funding did not confirm')
+        setDrawer(null)
+        toast.error(t('swap.swapUncertain'), { duration: 8000 })
+        navigate(Pages.Wallet)
+      } else if (error instanceof QuoteUnavailable) {
+        firmQuoteRef.current = null
+        setConfirmError(extractError(error))
       } else {
         setConfirmError(extractError(error))
       }
@@ -692,8 +752,7 @@ export default function WalletSwap() {
                     <SwapAssetList
                       title={t('swap.chooseAssetToSwap')}
                       search={search}
-                      assets={filteredAssets}
-                      empty={filteredAssets.length === 0}
+                      assets={allAssets}
                       onSearch={setSearch}
                       onSelect={selectFromAsset}
                     />
@@ -793,7 +852,6 @@ function SwapAssetList({
   title,
   search,
   assets,
-  empty,
   selectedId,
   onSearch,
   onSelect,
@@ -801,13 +859,16 @@ function SwapAssetList({
   title: string
   search: string
   assets: SwapAsset[]
-  empty: boolean
   selectedId?: string
   onSearch: (value: string) => void
   onSelect: (asset: SwapAsset) => void
 }) {
   const prefersReduced = useReducedMotion()
   const { t } = useTranslation()
+  const [showUnverified, setShowUnverified] = useState(false)
+  const listId = useId()
+  const verified = assets.filter((asset) => asset.verified)
+  const filteredAssets = filterAssets(showUnverified ? assets : verified, search)
 
   return (
     <div className='swap-asset-list-panel'>
@@ -826,11 +887,14 @@ function SwapAssetList({
           onChange={(event) => onSearch(event.target.value)}
         />
       </label>
-      <div className='swap-token-list swap-token-list--page'>
-        {empty ? (
+      {verified.length < assets.length ? (
+        <UnverifiedAssetsToggle expanded={showUnverified} controls={listId} onToggle={setShowUnverified} />
+      ) : null}
+      <div id={listId} className='swap-token-list swap-token-list--page'>
+        {filteredAssets.length === 0 ? (
           <div className='swap-empty-state'>{t('swap.noAssetsMatch')}</div>
         ) : (
-          assets.map((asset, index) => (
+          filteredAssets.map((asset, index) => (
             <motion.div
               key={asset.assetId}
               initial={prefersReduced ? false : { opacity: 0, y: 8 }}
@@ -996,7 +1060,10 @@ function SwapComposer({
         <div className='swap-pair__row swap-pair__row--from'>
           <TokenAvatar asset={fromAsset} size={40} />
           <div className='swap-pair__copy'>
-            <span>{fromAsset.name}</span>
+            <span className='inline-flex items-center'>
+              {fromAsset.name}
+              {!fromAsset.verified ? <UnverifiedBadge /> : null}
+            </span>
             <small>{formatAssetBalance(fromAsset)}</small>
           </div>
           <button
@@ -1026,8 +1093,9 @@ function SwapComposer({
             <>
               <TokenAvatar asset={toAsset} size={40} />
               <div className='swap-pair__copy'>
-                <span>
+                <span className='inline-flex items-center'>
                   {t('swap.receive')} {toAsset.ticker}
+                  {!toAsset.verified ? <UnverifiedBadge /> : null}
                 </span>
                 <small>
                   {quoteLoading ? <SwapSkeletonText width='5.75rem' /> : `${quote.toAmount} ${toAsset.ticker}`}
@@ -1194,16 +1262,23 @@ function SwapAssetRow({ asset, active, onClick }: { asset: SwapAsset; active?: b
     >
       <TokenAvatar asset={asset} size={40} />
       <span className='swap-token-row__copy'>
-        <span>{asset.name}</span>
-        <small>{formatAssetBalance(asset)}</small>
+        <span className='inline-flex items-center'>
+          {asset.name}
+          {!asset.verified ? <UnverifiedBadge /> : null}
+        </span>
+        <small>
+          {!asset.verified
+            ? `${formatAssetBalance(asset)} · ${prettyLongText(asset.assetId, 8)}`
+            : formatAssetBalance(asset)}
+        </small>
       </span>
-      {asset.fiatText ? <strong className='swap-token-row__value'>{asset.fiatText}</strong> : null}
+      {asset.verified && asset.fiatText ? <strong className='swap-token-row__value'>{asset.fiatText}</strong> : null}
     </button>
   )
 }
 
 function TokenAvatar({ asset, size }: { asset: SwapAsset; size: number }) {
-  const tokenLogoTicker = tokenLogoTickerForAsset(asset.assetId, asset.ticker)
+  const tokenLogoTicker = asset.verified ? tokenLogoTickerForAsset(asset.assetId, asset.ticker) : undefined
   if (tokenLogoTicker) {
     return (
       <span className='swap-token-avatar' style={{ width: size, height: size }}>
@@ -1211,7 +1286,9 @@ function TokenAvatar({ asset, size }: { asset: SwapAsset; size: number }) {
       </span>
     )
   }
-  return <AssetAvatar icon={asset.icon} name={asset.name} ticker={asset.ticker} size={size} />
+  return (
+    <AssetAvatar icon={asset.verified ? asset.icon : undefined} name={asset.name} ticker={asset.ticker} size={size} />
+  )
 }
 
 function Keypad({
@@ -1269,7 +1346,13 @@ function AssetPickerDrawer({
   onSelect: (target: AssetTarget, asset: SwapAsset) => void
 }) {
   const [query, setQuery] = useState('')
-  const filteredAssets = useMemo(() => filterAssets(assets, query), [assets, query])
+  const [showUnverified, setShowUnverified] = useState(false)
+  const listId = useId()
+  const verified = useMemo(() => assets.filter((asset) => asset.verified), [assets])
+  const filteredAssets = useMemo(
+    () => filterAssets(showUnverified ? assets : verified, query),
+    [assets, query, showUnverified, verified],
+  )
   const { t } = useTranslation()
 
   return (
@@ -1295,7 +1378,10 @@ function AssetPickerDrawer({
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
-          <div className='swap-token-list'>
+          {verified.length < assets.length ? (
+            <UnverifiedAssetsToggle expanded={showUnverified} controls={listId} onToggle={setShowUnverified} />
+          ) : null}
+          <div id={listId} className='swap-token-list'>
             {filteredAssets.map((asset) => (
               <SwapAssetRow
                 key={asset.assetId}
@@ -1308,6 +1394,30 @@ function AssetPickerDrawer({
         </div>
       </DrawerContent>
     </Drawer>
+  )
+}
+
+function UnverifiedAssetsToggle({
+  expanded,
+  controls,
+  onToggle,
+}: {
+  expanded: boolean
+  controls: string
+  onToggle: (expanded: boolean) => void
+}) {
+  const { t } = useTranslation()
+
+  return (
+    <button
+      type='button'
+      className='min-h-6 self-start rounded-sm px-1 text-xs text-muted-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring'
+      aria-expanded={expanded}
+      aria-controls={controls}
+      onClick={() => onToggle(!expanded)}
+    >
+      {t(expanded ? 'swap.hideUnverifiedAssets' : 'swap.showUnverifiedAssets')}
+    </button>
   )
 }
 
@@ -1371,7 +1481,7 @@ function SwapSuccessOverlay({ quote, onDone }: { quote?: SwapQuote; onDone: () =
       headline={t('swap.swapCreated')}
       text={
         quote
-          ? `${swapRouteTicker(quote.fromAsset.assetId, quote.fromAsset.ticker)} ${t('swap.routeConnector')} ${swapRouteTicker(quote.toAsset?.assetId, quote.toAsset?.ticker)} · ${t('swap.waitingForFill')}`
+          ? `${swapRouteTicker(quote.fromAsset.assetId, quote.fromAsset.ticker, quote.fromAsset.verified)} ${t('swap.routeConnector')} ${swapRouteTicker(quote.toAsset?.assetId, quote.toAsset?.ticker, quote.toAsset?.verified)} · ${t('swap.waitingForFill')}`
           : undefined
       }
       backdrop={given ? <PrivateFigure value={given} /> : undefined}
@@ -1383,6 +1493,9 @@ function SwapSuccessOverlay({ quote, onDone }: { quote?: SwapQuote; onDone: () =
 function ReviewSummary({ quote, loading }: { quote: SwapQuote; loading: boolean }) {
   const { t } = useTranslation()
   const received = quote.toAsset ? `${quote.toAmount} ${quote.toAsset.ticker}` : t('swap.chooseAsset')
+  const unverifiedAssets = [quote.fromAsset, ...(quote.toAsset ? [quote.toAsset] : [])].filter(
+    (asset) => !asset.verified,
+  )
   return (
     <div className='swap-review'>
       <section className='swap-review__route' aria-label={t('swap.swapRoute')}>
@@ -1391,9 +1504,20 @@ function ReviewSummary({ quote, loading }: { quote: SwapQuote; loading: boolean 
           {quote.toAsset ? <TokenAvatar asset={quote.toAsset} size={48} /> : null}
         </div>
         <h3 className='swap-review__pair'>
-          {swapRouteTicker(quote.fromAsset.assetId, quote.fromAsset.ticker)} {t('swap.routeConnector')}{' '}
-          {swapRouteTicker(quote.toAsset?.assetId, quote.toAsset?.ticker) ?? t('swap.asset')}
+          {swapRouteTicker(quote.fromAsset.assetId, quote.fromAsset.ticker, quote.fromAsset.verified)}{' '}
+          {t('swap.routeConnector')}{' '}
+          {swapRouteTicker(quote.toAsset?.assetId, quote.toAsset?.ticker, quote.toAsset?.verified) ?? t('swap.asset')}
         </h3>
+        {unverifiedAssets.length > 0 ? (
+          <div className='mt-1 flex flex-wrap items-center justify-center gap-1.5 text-xs text-muted-foreground'>
+            <UnverifiedBadge />
+            {unverifiedAssets.map((asset) => (
+              <span key={asset.assetId} className='font-mono'>
+                {prettyLongText(asset.assetId, 8)}
+              </span>
+            ))}
+          </div>
+        ) : null}
       </section>
       <section
         className='transaction-amount-summary'
@@ -1581,8 +1705,8 @@ function buildQuoteFromRoute(
     feeLabel: toAsset ? `${formatAssetQuantity(feeReceived, toAsset.decimals)} ${toAsset.ticker}` : '',
     // the rate is always quoted per whole BTC even though amounts display in
     // sats — "1 sats = 0.0000006 USD" is technically correct but unreadable
-    rateFromTicker: swapRouteTicker(fromAsset.assetId, fromAsset.ticker) ?? '',
-    rateToTicker: toAsset ? (swapRouteTicker(toAsset.assetId, toAsset.ticker) ?? '') : '',
+    rateFromTicker: swapRouteTicker(fromAsset.assetId, fromAsset.ticker, fromAsset.verified) ?? '',
+    rateToTicker: toAsset ? (swapRouteTicker(toAsset.assetId, toAsset.ticker, toAsset.verified) ?? '') : '',
     rateLabel: prettyNumber(rate, swapAmountDecimals(rate)),
     fromCurrencyValue: fromCurrencyAvailable ? selectedCurrencyAmount : 0,
     toCurrencyValue: receivedCurrencyAmount,
@@ -1861,6 +1985,7 @@ function hasDistinctCurrencyConversion(asset: SwapAsset, currency: Currencies, u
 
 function estimateRowUsdPrice(
   row: PortfolioRow,
+  verified: boolean,
   fiat: Currencies,
   fromFiatAmount: (amount: number, currency: Currencies) => number,
   toFiat: (satoshis?: number) => number,
@@ -1869,7 +1994,8 @@ function estimateRowUsdPrice(
   const ticker = row.ticker.trim().toUpperCase()
   const convertFiat = (amount: number, from: Currencies, to: Currencies) =>
     toFiatAmount(fromFiatAmount(amount, from), to)
-  if (row.assetId === 'btc' || ticker === 'BTC') return convertFiat(toFiat(100_000_000), fiat, Currencies.USD)
+  if (row.assetId === 'btc') return convertFiat(toFiat(100_000_000), fiat, Currencies.USD)
+  if (!verified) return 0
   // verified fiat accounts price from their designation, not their ticker —
   // and the row's full-precision fiatAmount never has to divide a truncated balance
   if (row.fiatCurrency) return convertFiat(1, row.fiatCurrency, Currencies.USD)
@@ -1895,7 +2021,13 @@ function filterAssets(assets: SwapAsset[], query: string): SwapAsset[] {
 
 function resolveInitialFromAssetId(assets: SwapAsset[], requestedAssetId?: string): string | undefined {
   if (requestedAssetId) return assets.find((asset) => asset.assetId === requestedAssetId)?.assetId
-  return firstPositiveBalanceAsset(assets)?.assetId ?? assets[0]?.assetId
+  const verified = assets.filter((asset) => asset.verified)
+  return (
+    firstPositiveBalanceAsset(verified)?.assetId ??
+    verified[0]?.assetId ??
+    firstPositiveBalanceAsset(assets)?.assetId ??
+    assets[0]?.assetId
+  )
 }
 
 /** The asset's atomic balance as a bigint, whichever way SwapAsset.balance holds it. */
