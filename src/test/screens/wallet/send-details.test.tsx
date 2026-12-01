@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
 import SendDetails from '../../../screens/Wallet/Send/Details'
@@ -164,8 +164,10 @@ describe('Send details refresh', () => {
     renderArkSend(reloadWallet, send)
 
     const signButton = await screen.findByText('Tap to Sign')
-    fireEvent.click(signButton)
-    fireEvent.click(signButton)
+    act(() => {
+      signButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      signButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
 
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
   })
