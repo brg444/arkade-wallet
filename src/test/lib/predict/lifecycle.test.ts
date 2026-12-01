@@ -3,6 +3,7 @@ import { schnorr, secp256k1 } from '@noble/curves/secp256k1.js'
 import { base64 } from '@scure/base'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  getPredictConfig,
   getPredictNetworkProfile,
   MAINNET_BACKUP_PUBKEY,
   MAINNET_DESK,
@@ -21,7 +22,7 @@ import {
 } from '../../../lib/predict/contracts'
 import { bytesToHex, hexToBytes } from '../../../lib/predict/hex'
 import { classifyPredictIntent, refreshLivePosition, splitPayouts } from '../../../lib/predict/lifecycle'
-import { upsertPredictPosition, type PredictPosition } from '../../../lib/predict/storage'
+import { readPredictPositions, upsertPredictPosition, type PredictPosition } from '../../../lib/predict/storage'
 
 const HOLDER = `5120${'aa'.repeat(32)}`
 const VAULT = `5120${'bb'.repeat(32)}`
@@ -309,6 +310,33 @@ describe('predict position storage merge', () => {
     expect(merged!.settleCents).toBe('6543210')
     expect(merged!.userPayoutSats).toBe('19000')
     expect(merged!.deskPayoutSats).toBe('0')
+  })
+
+  it('deduplicates legacy duplicate vaultAddress entries when reading from localStorage', () => {
+    localStorage.clear()
+    const { position } = makeFixture({ phase: 'filled', id: 'dup-stale' })
+    const settledCopy: PredictPosition = {
+      ...position,
+      id: 'dup-settled',
+      phase: 'settled',
+      settleTxid: COMMIT_TX,
+      settleCents: '6543210',
+      userPayoutSats: '19000',
+      deskPayoutSats: '0',
+    }
+    localStorage.setItem('arkade-predict-positions-v1:bitcoin:abcd', JSON.stringify([position, settledCopy]))
+
+    const loaded = readPredictPositions('bitcoin', 'abcd')
+    expect(loaded).toHaveLength(1)
+    expect(loaded[0]!.phase).toBe('settled')
+    expect(loaded[0]!.settleTxid).toBe(COMMIT_TX)
+    expect(loaded[0]!.userPayoutSats).toBe('19000')
+  })
+
+  it('normalizes arkServerUrl in getPredictConfig to avoid trailing-slash 307 redirects or missing schemes', () => {
+    expect(getPredictConfig('bitcoin', 'https://arkade.computer/').profile.arkUrl).toBe('https://arkade.computer')
+    expect(getPredictConfig('bitcoin', 'arkade.computer/').profile.arkUrl).toBe('https://arkade.computer')
+    expect(getPredictConfig('regtest', 'localhost:7070/').profile.arkUrl).toBe('http://localhost:7070')
   })
 })
 

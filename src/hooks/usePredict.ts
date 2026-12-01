@@ -3,6 +3,7 @@ import type { LivelinePoint } from 'liveline'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { AspContext } from '../providers/asp'
 import { WalletContext } from '../providers/wallet'
+import { consoleError } from '../lib/logs'
 import { getPredictConfig, type PredictConfig, type PredictKind } from '../lib/predict/constants'
 import { bytesToHex } from '../lib/predict/hex'
 import {
@@ -50,7 +51,7 @@ export interface UsePredictResult {
 
 export function usePredict(): UsePredictResult {
   const { aspInfo } = useContext(AspContext)
-  const { svcWallet, wallet } = useContext(WalletContext)
+  const { balance, svcWallet, txs, wallet } = useContext(WalletContext)
 
   const config = useMemo(
     () => getPredictConfig(aspInfo.network, aspInfo.url || undefined),
@@ -245,16 +246,16 @@ export function usePredict(): UsePredictResult {
       return
     }
     refreshingRef.current = true
-    const processedIds = new Set<string>()
     try {
+      let passes = 0
       let runAgain = true
-      while (runAgain) {
+      while (runAgain && passes < 2) {
+        passes += 1
         runAgain = false
         refreshQueuedRef.current = false
         const scopeKey = storageKeyRef.current
         const current = positionsRef.current
         const pending = current.filter((p) => {
-          if (processedIds.has(p.id)) return false
           if (p.phase !== 'settled' && p.phase !== 'refunded') return true
           if (p.phase === 'settled' && (p.userPayoutSats === undefined || !p.settleCents)) {
             return !settledBackfillTriedRef.current.has(p.id)
@@ -263,11 +264,15 @@ export function usePredict(): UsePredictResult {
         })
         if (pending.length > 0) {
           for (const p of pending) {
-            processedIds.add(p.id)
             if (p.phase === 'settled') settledBackfillTriedRef.current.add(p.id)
           }
           const updatedList = await Promise.all(
-            pending.map((p) => engine.refreshPosition(p, marketRef.current?.priceCents).catch(() => p)),
+            pending.map((p) =>
+              engine.refreshPosition(p, marketRef.current?.priceCents).catch((err) => {
+                consoleError(err, 'predict refresh failed')
+                return p
+              }),
+            ),
           )
           if (storageKeyRef.current !== scopeKey) break
           setPositions((prev) => {
@@ -304,10 +309,26 @@ export function usePredict(): UsePredictResult {
     void refreshPositions()
   }, [refreshKey, refreshPositions])
 
-  // Refresh open/active positions every 6 seconds while on the Predict screen.
+  // Re-check positions as soon as the wallet balance or transaction history updates (e.g. payout landed).
+  useEffect(() => {
+    if (!refreshKey) return
+    void refreshPositions()
+  }, [balance, txs.length, refreshKey, refreshPositions])
+
+  // Refresh open/active positions every 6 seconds and when the tab/PWA returns to the foreground.
   useEffect(() => {
     const id = setInterval(() => void refreshPositions(), 6_000)
-    return () => clearInterval(id)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refreshPositions()
+    }
+    const onFocus = () => void refreshPositions()
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', onFocus)
+    return () => {
+      clearInterval(id)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', onFocus)
+    }
   }, [refreshPositions])
 
   const requestQuote = useCallback(
