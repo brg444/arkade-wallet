@@ -1,227 +1,184 @@
-# 👾 Arkade Wallet
+# Arkade Wallet
 
-Arkade Wallet is the entry-point to the Arkade ecosystem—a self-custodial Bitcoin wallet delivered as a lightweight Progressive Web App (installable on mobile or desktop in seconds, no app-store gatekeepers). Built around the open-source ARK protocol, it speaks natively to any [arkd](https://github.com/arkade-os/arkd) instance, letting you create, send, and receive Virtual Transaction Outputs (VTXOs) for instant, off-chain pre-confirmations and batched, fee-efficient on-chain settlement.
+A self-custodial Bitcoin and USD Progressive Web App built on the open-source [Arkade](https://github.com/arkade-os/arkd) protocol. Maintained as the `redesign` fork of [`arkade-os/wallet`](https://github.com/arkade-os/wallet), combining a portfolio-first mobile and desktop UI with a unified gasless USD account and non-custodial Bitcoin price predictions.
 
-## Screenshots
+<p align="center">
+  <table>
+    <tr>
+      <td align="center" width="25%">
+        <img src="./mockup/home-light.png" alt="Portfolio Home (Light)" width="200" /><br />
+        <sub><strong>Home (Light)</strong></sub>
+      </td>
+      <td align="center" width="25%">
+        <img src="./mockup/home-dark.png" alt="Portfolio Home (Dark)" width="200" /><br />
+        <sub><strong>Home (Dark)</strong></sub>
+      </td>
+      <td align="center" width="25%">
+        <img src="./mockup/usd-account.png" alt="USD Account" width="200" /><br />
+        <sub><strong>USD Account</strong></sub>
+      </td>
+      <td align="center" width="25%">
+        <img src="./mockup/predict.png" alt="Bitcoin 5-minute Predict" width="200" /><br />
+        <sub><strong>Predict</strong></sub>
+      </td>
+    </tr>
+  </table>
+</p>
 
-<!-- Using a table for more consistent layout -->
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="./mockup/new-wallet.png" alt="New Wallet" width="250">
-    </td>
-    <td width="50%" align="center">
-      <img src="./mockup/home-arkade-wallet.png" alt="Home Screen" width="250">
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <img src="./mockup/desktop-home.png" alt="Responsive desktop wallet shell" width="760" /><br />
+  <sub><strong>Desktop Shell</strong></sub>
+</p>
 
-## Recovering an asset mint
+## Highlights
 
-Minting with a new control asset requires two separate issuances. The wallet saves a local recovery record before
-submitting each one and imports the control asset as soon as its issuance is known. If the control asset is not yet
-spendable, the wait ends after 60 seconds; return to the mint screen and resume the original mint without issuing
-another control asset. This flow requires Web Locks support and a secure browser context.
+- **Portfolio-first UI & Desktop Shell** — Light and dark themes driven by a single design-token cascade (`src/tokens.css`, `src/app.css`), mobile bottom-sheet review flows, wide desktop sidebar navigation (`DesktopWalletShell`), privacy masking, and instant stored-home boot snapshots.
+- **Unified USD Account** ([design & fund-safety spec](docs/usd-account.md)) — Native Circle USDC on Arbitrum One derived from the same BIP-39 mnemonic (`m/44'/60'/0'/0/0`). Gasless Arbitrum transfers and multi-chain Circle CCTP V2 sends (Ethereum, Base, Optimism, Polygon, Avalanche) via EIP-7702 Kernel V3.3 and Circle Paymaster v0.7, plus bidirectional gasless BTC ↔ USD swaps via Satora.
+- **Predict (`PredictVaultV3`)** — Non-custodial 5-minute Bitcoin Higher/Lower options negotiated over Nostr RFQ (kind `24859`) with allowlisted desk checks, pinned oracle signatures, smallest-fit VTXO coin selection with concurrent spending, and standalone settlement, refund, and reboard flows.
+- **Arkade Core** — Instant off-chain VTXO payments, Lightning sends and receives (LNURL + RFQ swaps), collaborative Bitcoin on-chain exits, Arkade Assets (mint, reissue, burn with Web Locks crash recovery), Ark notes, and encrypted Nostr backups.
 
-If an issuance's outcome is unknown (for example, the browser closed while submitting it), the wallet cannot
-determine safely whether retrying would create a duplicate. Check wallet activity and contact support before
-discarding the recovery record. Discarding it or clearing browser storage can make a later mint incur another fee.
-Recovery records are stored in this browser, not in the Nostr backup; use the same wallet and Arkade server to resume.
+## Architecture & Quality Gates
 
-## Environment Variables
+The production bundle is split into an eager core shell (`src/index.tsx`), 20 lazy-loaded secondary screens (`src/screens/routes.tsx`), a minified wallet service worker (`src/wallet-service-worker.ts`), and on-demand chunks for Satora/ZeroDev (`src/lib/usdc/`).
 
-| Variable                      | Description                                                         | Example Value                                                                        |
-| ----------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `VITE_ARK_SERVER`             | Override the default Arkade server URL                              | `VITE_ARK_SERVER=http://localhost:7070`                                              |
-| `VITE_APP_VERSION`            | App version string shown in support diagnostics                     | `VITE_APP_VERSION=1.2.3`                                                             |
-| `VITE_CHATWOOT_WEBSITE_TOKEN` | ChatWoot website token for customer support integration             | `VITE_CHATWOOT_WEBSITE_TOKEN=your-token`                                             |
-| `VITE_CHATWOOT_BASE_URL`      | ChatWoot server base URL for customer support integration           | `VITE_CHATWOOT_BASE_URL=https://app.chatwoot.com`                                    |
-| `VITE_DELEGATOR_URL`          | Delegator service URL for the wallet service worker                 | `VITE_DELEGATOR_URL=https://delegator.example.com`                                   |
-| `VITE_MAX_PERCENTAGE`         | Override the max fee percentage (default 10)                        | `VITE_MAX_PERCENTAGE=5`                                                              |
-| `VITE_NOSTR_RELAY_URL`        | Override the default Nostr relay URLs for backup                    | `VITE_NOSTR_RELAY_URL=wss://relay.example.com`                                       |
-| `VITE_SENTRY_DSN`             | Enable Sentry error tracking (only in production, not on localhost) | `VITE_SENTRY_DSN=your-sentry-dsn`                                                    |
-| `VITE_UTXO_MAX_AMOUNT`        | Override the server's utxoMaxAmount                                 | `VITE_UTXO_MAX_AMOUNT=-1`                                                            |
-| `VITE_UTXO_MIN_AMOUNT`        | Override the server's utxoMinAmount                                 | `VITE_UTXO_MIN_AMOUNT=330`                                                           |
-| `VITE_VERIFIED_ASSETS_URL`    | URL to fetch the verified assets list                               | `VITE_VERIFIED_ASSETS_URL=https://arklabshq.github.io/asset-registry/mutinynet.json` |
-| `VITE_VTXO_MAX_AMOUNT`        | Override the server's vtxoMaxAmount                                 | `VITE_VTXO_MAX_AMOUNT=-1`                                                            |
-| `VITE_VTXO_MIN_AMOUNT`        | Override the server's vtxoMinAmount                                 | `VITE_VTXO_MIN_AMOUNT=330`                                                           |
-| `CI`                          | Set to `true` for Continuous Integration environments               | `CI=true`                                                                            |
-| `GENERATE_SOURCEMAP`          | Disable source map generation during build                          | `GENERATE_SOURCEMAP=false`                                                           |
-
-## Docker
-
-The wallet is available as a Docker image on GitHub Container Registry.
-
-### Pull and run
-
-```bash
-docker pull ghcr.io/arkade-os/wallet:latest
-docker run -p 8080:80 ghcr.io/arkade-os/wallet:latest
-```
-
-Open [http://localhost:8080](http://localhost:8080) to view the wallet.
-
-### Runtime configuration
-
-Environment variables can be passed at runtime to configure the wallet without rebuilding the image:
-
-```bash
-docker run -p 8080:80 \
-  -e VITE_ARK_SERVER=https://arkade.computer \
-  ghcr.io/arkade-os/wallet:latest
-```
-
-See the [Environment Variables](#environment-variables) table for all supported variables.
-
-### Build locally
-
-```bash
-docker build -t arkade-wallet .
-
-# With build-time configuration
-docker build \
-  --build-arg VITE_ARK_SERVER=https://arkade.computer \
-  -t arkade-wallet .
-```
-
-## Content Security Policy
-
-The policy is served by nginx (`nginx-security-headers.conf`) for Docker and by `public/_headers` for Cloudflare
-Pages. Both are static, so:
-
-- Setting `VITE_CHATWOOT_BASE_URL` to a host other than `https://app.chatwoot.com` requires adding that origin to
-  `script-src` in the file your deployment uses.
-- The inline theme bootstrap in `index.html` is allowed by hash. `pnpm csp:check` (run on pre-commit and before
-  `pnpm build`) verifies it; `pnpm csp:fix` updates it after editing that block.
-- `public/_headers` allows `https://static.cloudflareinsights.com` because Cloudflare Web Analytics injects its
-  beacon into HTML responses at the edge, so the script is not in the build. Beware of Cloudflare features that
-  inject _inline_ script — Rocket Loader, Email Obfuscation — which the hash-only `script-src` blocks and
-  `pnpm csp:check` cannot catch, since it only sees the built `index.html`.
+| Command | What it enforces |
+| --- | --- |
+| `pnpm typecheck` | Zero TypeScript errors (`tsc --noEmit`) |
+| `pnpm lint` | Zero ESLint errors (`no-explicit-any` on prod `src/`, `react-hooks/rules-of-hooks`, `react-hooks/exhaustive-deps` on redesign verticals) |
+| `pnpm format:check` | Prettier code style across `src/` |
+| `pnpm check:arch` | Zero circular dependencies, zero cross-vertical (`predict` ↔ `usdc`) leaks, no new `lib -> upper-layer` imports, zero unreachable prod files |
+| `pnpm csp:check` | `index.html` inline bootstrap SHA-256 hash parity with `public/_headers` and `nginx-security-headers.conf` |
+| `pnpm test:unit` | Full Vitest unit & component suite |
+| `pnpm build` | CSP check, git commit stamp, minified service worker, and production Vite bundle |
 
 ## Getting Started
 
 ### Prerequisites
 
-- Node.js v24.22.1 (see `.nvmrc`)
-- PNPM >=8
+- Node.js (see `.nvmrc`)
+- `pnpm` >= 8
+- Docker (optional, only required for local regtest / E2E tests)
 
-### Installation
-
-Install dependencies
+### Install & Run
 
 ```bash
 pnpm install
+pnpm start
 ```
 
-## Development
+Opens the dev server at [http://localhost:3002](http://localhost:3002).
 
-### `pnpm run start`
+### Local Regtest & E2E Tests
 
-Runs the app in the development mode.\
-Open [http://localhost:3002](http://localhost:3002) to view it in the browser.
+Start the local Arkade regtest stack driven by `regtest/regtest.mjs` (no Nigiri required):
 
-The page will reload if you make edits.\
-You will also see any lint errors in the console.
+```bash
+pnpm regtest:start
+```
 
-### `pnpm run build`
-
-Builds the app for production to the `dist` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
-
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
-
-### `pnpm run regtest:start`
-
-Starts the regtest environment and sets up the arkd instance.\
-Requires Docker and Node.js v20.19+ or v22.12+. The stack is driven by the in-house
-`arkade-regtest` Node CLI (`regtest/regtest.mjs`) — no Nigiri required.
-
-Use `pnpm run regtest:stop` to stop it and `pnpm run regtest:clean` to tear it down.
-
-### Funding your local wallet
-
-To interact with Ark features, you need Regtest coins.
-
-1. Copy your address from the wallet's **Receive** screen (ensure it starts with bcrt1 for Regtest).
-2. Run the faucet command (the `--confirm` flag mines a block so the deposit confirms):
+Fund a local regtest wallet (copy a `bcrt1...` address from **Receive**):
 
 ```bash
 node regtest/regtest.mjs faucet <bcrt-address> <btc> --confirm
 ```
 
-### e2e tests
-
-> note: e2e tests require a regtest environment to be running.
-> `pnpm run regtest:start` to start and setup the regtest environment.
-
-> note: e2e tests use playwright for ui testing, you may need to run
-> `pnpm exec playwright install` once to download new browsers.
-
-Run the tests with:
+Run Playwright E2E tests against the running regtest stack (install browsers once with `pnpm exec playwright install`):
 
 ```bash
-pnpm run test:e2e
+pnpm test:e2e
+pnpm test:e2e --ui
 ```
 
-Run the tests in interactive mode with:
+Stop or tear down the stack with `pnpm regtest:stop` / `pnpm regtest:clean`.
+
+> On CI (`.github/workflows/playwright.yml`), E2E files are split explicitly into `assets-send` (`asset.test.ts`, `send.test.ts`) and `core` (all other `src/test/e2e/*.test.ts`). Add new E2E specs to one of those groups so CI runs them.
+
+## Environment Variables
+
+Runtime `VITE_*` variables are injected at container startup via `docker-entrypoint.sh` (or at build time with Vite).
+
+### Core
+
+| Variable | Description | Example |
+| --- | --- | --- |
+| `VITE_ARK_SERVER` | Override the default Arkade server URL | `https://arkade.computer` |
+| `VITE_DELEGATOR_URL` | Delegator service URL for the wallet service worker | `https://delegate.arkade.money` |
+| `VITE_DELEGATE_ENABLED` | Enable default VTXO delegation | `true` |
+| `VITE_LNURL_SERVER` | LNURL-pay server base URL | `https://lnurl.example.com` |
+| `VITE_LNURL_DOMAIN` | Public Lightning address domain | `arkade.money` |
+| `VITE_SOLVER_REGISTRY_URL` | Override swap solver registry index URL | `https://registry.example.com/index.json` |
+| `VITE_VERIFIED_ASSETS_URL` | Verified Arkade asset registry JSON URL | `https://arklabshq.github.io/asset-registry/mutinynet.json` |
+| `VITE_NOSTR_RELAY_URL` | Override Nostr relay URL for encrypted backups | `wss://relay.example.com` |
+| `VITE_APP_VERSION` | Version string shown in support diagnostics | `1.2.3` |
+| `VITE_CHATWOOT_WEBSITE_TOKEN` | Chatwoot support widget token | `your-token` |
+| `VITE_CHATWOOT_BASE_URL` | Chatwoot server base URL | `https://app.chatwoot.com` |
+| `VITE_SENTRY_DSN` | Sentry DSN (production only, disabled on localhost) | `https://...@sentry.io/...` |
+| `VITE_MAX_PERCENTAGE` | Override max fee percentage threshold (default `10`) | `5` |
+| `VITE_UTXO_MIN_AMOUNT` / `VITE_UTXO_MAX_AMOUNT` | Override boarding UTXO amount limits (sats) | `330` / `-1` |
+| `VITE_VTXO_MIN_AMOUNT` / `VITE_VTXO_MAX_AMOUNT` | Override VTXO amount limits (sats) | `330` / `-1` |
+
+### USD Account
+
+Mainnet-only; see [docs/usd-account.md](docs/usd-account.md) for full details.
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `VITE_USDC_ENABLED` | Set to `true` to enable the USD account on mainnet | `false` |
+| `VITE_ARBITRUM_RPC_URL` | Arbitrum One JSON-RPC endpoint | `https://arb1.arbitrum.io/rpc` |
+| `VITE_ARBITRUM_BUNDLER_URL` | ERC-4337 bundler RPC for gasless sends | `https://public.pimlico.io/v2/42161/rpc` |
+| `VITE_ZERODEV_PROJECT_ID` | Optional ZeroDev v3 project ID (bundler fallback) | — |
+| `VITE_SATORA_API_URL` | Override Satora swap API base URL | SDK default |
+| `VITE_USDC_HISTORY_URL` | Optional Blockscout v2 API base (falls back to RPC logs) | — |
+| `VITE_USDC_HISTORY_API_KEY` | Optional bearer token for the history indexer | — |
+
+### Predict
+
+Defaults point to the live mainnet `COINFLIP` desk and oracle pins; override for staging or custom desks:
+
+| Variable | Description |
+| --- | --- |
+| `VITE_PREDICT_DEMO` | Set to `true` to run Predict in local demo mode |
+| `VITE_PREDICT_DESK_PUBKEY` / `VITE_PREDICT_DESK_NAME` | Override desk Nostr pubkey (64 hex chars) and display name |
+| `VITE_PREDICT_ORACLE_PUBKEY` | Override pinned oracle x-only pubkey |
+| `VITE_PREDICT_ORACLE_URL` / `VITE_PREDICT_ORACLE_FIXING_URL` | Override oracle price-feed and fixing endpoints |
+| `VITE_PREDICT_RELAYS` | Comma-separated Nostr RFQ relay URLs |
+| `VITE_PREDICT_EMULATOR_URL` / `VITE_PREDICT_EXECUTOR_URL` | Override Arkade emulator / executor endpoints |
+| `VITE_PREDICT_BACKUP_PUBKEY` | Override vault backup x-only pubkey |
+
+## Docker & Deployment
+
+Build and run locally with runtime environment injection:
 
 ```bash
-pnpm run test:e2e --ui
+docker build -t arkade-wallet .
+docker run -p 8080:80 \
+  -e VITE_ARK_SERVER=https://arkade.computer \
+  -e VITE_USDC_ENABLED=true \
+  arkade-wallet
 ```
 
-Access the playwright code generator tool with:
+### Content Security Policy
 
-```bash
-pnpm run test:codegen
-```
+Static CSP headers live in `nginx-security-headers.conf` (Docker) and `public/_headers` (Cloudflare Pages):
 
-On CI the suite runs as four parallel jobs: two browser projects (`Mobile Chrome`,
-`Google Chrome`) times two file groups defined in `.github/workflows/playwright.yml`:
+- Setting `VITE_CHATWOOT_BASE_URL` to a non-default origin requires adding that origin to `script-src`.
+- The inline theme bootstrap script in `index.html` is pinned by SHA-256 hash. `pnpm csp:check` runs on pre-commit, before `pnpm build`, and inside `Dockerfile`; run `pnpm csp:fix` after modifying that inline block.
+- On Cloudflare Pages, disable edge features that inject inline scripts (Rocket Loader, Email Obfuscation), which the hash-only `script-src` blocks.
 
-- `assets-send`: `asset.test.ts`, `send.test.ts`
-- `core`: every other file in `src/test/e2e/`
+## App Links (`connect` & `send`)
 
-The groups list files explicitly, so **a new test file must be added to one of them**,
-otherwise it will never run on CI.
+External apps can deep-link into the wallet using `URLSearchParams`. The wallet prompts for approval before sharing an address or signing a payment and returns to `callback`.
 
-## App links
+- **Connect**: `https://arkade.money/?action=connect&callback=<https-url>`
+  - Approved: `callback?address=<ark-address>&pubkey=<64-hex>`
+  - Declined: `callback?error=denied`
+- **Pay**: `https://arkade.money/?action=send&request=<percent-encoded-BIP21>&callback=<https-url>` (`callback` optional)
+  - Sent: `callback?status=sent&txid=<txid>` (for on-chain swaps, deferred until the payout claim broadcasts)
+  - Declined / malformed: `callback?error=denied` or `callback?error=invalid`
 
-Another site can open the wallet with a query string. The wallet asks before it shares an address or sends funds, then returns to `callback` by navigating there. Build the link with `URLSearchParams` — a BIP21 and a callback are both URLs, and raw `&` / `?` will be parsed as the wallet's own query.
+`callback` must be `https://` (or `http://` on `localhost`, `127.0.0.1`, or `[::1]`) and total query length must be under 6,000 characters. Installed Chromium PWAs also register the `web+arkade://` protocol handler (`public/manifest.json`).
 
-Connect (the address a user would copy from Receive, plus the x-only public key):
+## Operational Notes
 
-```
-https://arkade.money/?action=connect&callback=https%3A%2F%2Farkade.trade%2Fconnect
-```
-
-Approval opens `callback?address=<ark address>&pubkey=<64 hex chars>`. Decline opens `callback?error=denied`.
-
-Pay (the existing send screen, prefilled — nothing is broadcast until the user signs):
-
-```
-https://arkade.money/?action=send&request=<percent-encoded BIP21>&callback=https%3A%2F%2Farkade.trade%2Fvault
-```
-
-Success opens `callback?status=sent&txid=<txid>` when there is a txid. `sent` reports that the payment was committed; for swaps, `txid` is the funding transaction. An onchain swap keeps the wallet open and defers this callback until its payout claim is broadcast. Backing out opens `callback?error=denied`. `callback` is optional on send.
-
-Error codes in `callback?error=<code>`: `denied` (the user declined or backed out) and `invalid` (the request was malformed, such as a bad action, address, or BIP21; sent only when the request still carried a valid `callback`).
-
-`callback` must be `https`, or `http` on `localhost`, `127.0.0.1`, or `[::1]`. The whole query must stay under 6000 characters. The wallet appends its params; it does not fill a template, and it will not leave a pre-set `address` in place on decline.
-
-An installed wallet on Chrome or Edge also handles the `web+arkade` protocol (`public/manifest.json` sends it to the hash). The actions are the same:
-
-```
-web+arkade://connect?callback=https%3A%2F%2Farkade.trade%2Fconnect
-web+arkade://send?request=<percent-encoded BIP21>&callback=https%3A%2F%2Farkade.trade%2Fvault
-```
-
-The browser asks once before it lets the installed app own that protocol. Safari has no manifest protocol handler, so an iOS app uses the https link, which opens in the browser. That page shows **Open in App**: Chrome and Edge launch `web+arkade://` in the installed app, and Safari explains that it cannot switch there, so the request stays on this page. Ark notes keep using `web+arkade://` and are not treated as connect or send.
-
-## Troubleshooting
-
-### `address already in use` (Port 5000) on macOS
-
-macOS AirPlay Receiver uses port 5000 by default, which conflicts with the regtest stack.
-
-- **Fix:** Go to `System Settings > General > AirDrop & Handoff` and disable **AirPlay Receiver**.
+- **Asset mint recovery**: Minting with a new control asset performs two issuances and stores a local recovery record before each submission (requires Web Locks and a secure context). If the first issuance is not spendable within 60 seconds, return to the mint screen to resume rather than clearing storage. Recovery records are local to the browser and not synced to Nostr backups.
+- **macOS port 5000 conflict**: AirPlay Receiver binds port 5000 by default and conflicts with `pnpm regtest:start`. Disable it in **System Settings → General → AirDrop & Handoff → AirPlay Receiver**.
