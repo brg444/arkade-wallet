@@ -42,7 +42,7 @@ export const NudgeProvider = ({ children }: { children: ReactNode }) => {
   }
 
   useEffect(() => {
-    if (!wallet || !balance || dismissed) {
+    if (!wallet || wallet.passkeyPrf || !balance || dismissed) {
       setShouldShow(false)
       setCheckComplete(true)
       return

@@ -1,4 +1,5 @@
 import { useContext, useState } from 'react'
+import { PasskeyCancelled } from '@arkade-os/sdk'
 import { WalletContext } from '../../providers/wallet'
 import { consoleError } from '../../lib/logs'
 import NeedsPassword from '../../components/NeedsPassword'
@@ -6,7 +7,7 @@ import Header from '../../components/Header'
 import { useTranslation } from '../../providers/language'
 
 export default function Unlock() {
-  const { unlockWallet, unlockFailure } = useContext(WalletContext)
+  const { unlockWallet, unlockWithPasskey, unlockFailure } = useContext(WalletContext)
   const { t } = useTranslation()
 
   // A password that was accepted, followed by a wallet that failed to start, comes back to a new
@@ -30,6 +31,20 @@ export default function Unlock() {
     }
   }
 
+  const handlePasskey = async () => {
+    setError('')
+    setUnlocking(true)
+    try {
+      // App sends the wallet home once the passkey is accepted; nothing to navigate to here.
+      await unlockWithPasskey()
+    } catch (err) {
+      setUnlocking(false)
+      if (err instanceof PasskeyCancelled) return
+      consoleError(err, 'error unlocking wallet with passkey')
+      setError(t('unlock.passkeyFailed'))
+    }
+  }
+
   // While unlocking, render nothing — the boot animation from App.tsx
   // covers this loading state visually.
   if (unlocking) return null
@@ -37,7 +52,7 @@ export default function Unlock() {
   return (
     <>
       <Header text={t('unlock.title')} />
-      <NeedsPassword error={error} onPassword={handleUnlock} />
+      <NeedsPassword error={error} onPassword={handleUnlock} onPasskey={handlePasskey} />
     </>
   )
 }
