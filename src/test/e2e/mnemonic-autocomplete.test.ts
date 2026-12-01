@@ -1,4 +1,4 @@
-import { test, expect } from './utils'
+import { test, expect, openOtherOnboardingOptions } from './utils'
 import { translations } from '../../lib/i18n'
 import { sleep } from '@/lib/sleep'
 
@@ -6,6 +6,7 @@ const tr = translations.en
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
+  await openOtherOnboardingOptions(page)
   await page.getByTestId('onboarding-restore').click()
 })
 

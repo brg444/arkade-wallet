@@ -259,21 +259,23 @@ export default function Transaction() {
   const summaryLabel =
     tx.predict?.role === 'payout'
       ? t('transaction.predictPayout')
-      : tx.predict?.role === 'refund'
-        ? t('transaction.predictRefund')
-        : tx.predict
-          ? t('transaction.predictStake')
-          : tx.assetAction === 'reissued'
-            ? t('transaction.amountReissued')
-            : issuanceTx
-              ? t('transaction.amountIssued')
-              : burnTx
-                ? t('transaction.amountBurned')
-                : exitTx
-                  ? t('transaction.amountExited')
-                  : tx.type === 'sent'
-                    ? t('transaction.amountSent')
-                    : t('transaction.amountReceived')
+      : tx.predict?.role === 'lost'
+        ? t('transaction.predictLost')
+        : tx.predict?.role === 'refund'
+          ? t('transaction.predictRefund')
+          : tx.predict
+            ? t('transaction.predictStake')
+            : tx.assetAction === 'reissued'
+              ? t('transaction.amountReissued')
+              : issuanceTx
+                ? t('transaction.amountIssued')
+                : burnTx
+                  ? t('transaction.amountBurned')
+                  : exitTx
+                    ? t('transaction.amountExited')
+                    : tx.type === 'sent'
+                      ? t('transaction.amountSent')
+                      : t('transaction.amountReceived')
   const date = tx.createdAt
     ? prettyDate(tx.createdAt, language)
     : !unconfirmedBoardingTx

@@ -157,8 +157,16 @@ export async function mintAsset(page: Page, opts: MintAssetOptions): Promise<voi
   await page.waitForSelector(`text=${tr.mint.assetMinted}`, { timeout: 60000 })
 }
 
+export async function openOtherOnboardingOptions(page: Page): Promise<void> {
+  const other = page.getByTestId('onboarding-other-options')
+  const create = page.getByTestId('onboarding-create')
+  await other.or(create).waitFor()
+  if (await other.isVisible()) await other.click()
+}
+
 export async function createWallet(page: Page): Promise<void> {
   await page.goto('/')
+  await openOtherOnboardingOptions(page)
   await page.getByTestId('onboarding-create').click()
   await waitForWalletPage(page)
 }
@@ -333,6 +341,7 @@ async function getSecret(page: Page): Promise<string> {
 }
 
 async function restoreWallet(page: Page, nsec: string): Promise<void> {
+  await openOtherOnboardingOptions(page)
   await page.getByTestId('onboarding-restore').click()
   await page.locator('input[name="private-key"]').fill(nsec)
   await page.getByText(tr.common.continue, { exact: true }).click()

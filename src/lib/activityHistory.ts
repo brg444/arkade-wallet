@@ -464,22 +464,23 @@ const predictPayload = (pos: PredictPosition, role: PredictTxActivity['role']): 
   phase: pos.phase,
 })
 
-/** Tag Arkade rows that belong to live Predict stakes, payouts, or refunds. */
+/** Tag Arkade rows that belong to live Predict stakes, payouts, or refunds,
+ *  and hide intermediate stake legs once an outcome row (payout or refund) is present. */
 const applyPredictPositions = (rows: Tx[], positions: PredictPosition[]): Tx[] => {
   const live = positions.filter((pos) => pos.mode === 'live')
   if (live.length === 0 || rows.length === 0) return rows
 
   const out = [...rows]
   const claimed = new Set<number>()
-  const matchedStake = new Set<string>()
+  const stakeIndexByPos = new Map<string, number>()
   const matchedPayout = new Set<string>()
   const matchedRefund = new Set<string>()
 
   const tag = (idx: number, pos: PredictPosition, role: PredictTxActivity['role']) => {
     claimed.add(idx)
-    if (role === 'stake') matchedStake.add(pos.id)
+    if (role === 'stake') stakeIndexByPos.set(pos.id, idx)
     else if (role === 'payout') matchedPayout.add(pos.id)
-    else matchedRefund.add(pos.id)
+    else if (role === 'refund') matchedRefund.add(pos.id)
     out[idx] = { ...out[idx], predict: predictPayload(pos, role) }
   }
 
@@ -512,7 +513,7 @@ const applyPredictPositions = (rows: Tx[], positions: PredictPosition[]): Tx[] =
   // settled payouts that arrived before the Positions screen refreshed settleTxid.
   for (const pos of live) {
     const stakeSats = Number(safeBigInt(pos.stakeSats))
-    if (!matchedStake.has(pos.id) && !pos.fundingTxid && stakeSats > 0) {
+    if (!stakeIndexByPos.has(pos.id) && !pos.fundingTxid && stakeSats > 0) {
       const idx = findClosestIndex(
         out,
         claimed,
@@ -531,7 +532,9 @@ const applyPredictPositions = (rows: Tx[], positions: PredictPosition[]): Tx[] =
       pos.userPayoutSats && safeBigInt(pos.userPayoutSats) > 0n ? pos.userPayoutSats : pos.payoutSats,
     )
     const canExpectPayout =
-      pos.phase === 'filled' || (pos.phase === 'settled' && safeBigInt(pos.userPayoutSats ?? pos.payoutSats) > 0n)
+      pos.phase === 'funded' ||
+      pos.phase === 'filled' ||
+      (pos.phase === 'settled' && safeBigInt(pos.userPayoutSats ?? pos.payoutSats) > 0n)
     if (!matchedPayout.has(pos.id) && canExpectPayout && wonAmount > 0n) {
       const expectedSats = Number(wonAmount)
       const idx = findClosestIndex(
@@ -548,7 +551,14 @@ const applyPredictPositions = (rows: Tx[], positions: PredictPosition[]): Tx[] =
       if (idx !== undefined) tag(idx, pos, 'payout')
     }
 
-    if (!matchedRefund.has(pos.id) && pos.phase === 'refunded' && !pos.closeTxid && stakeSats > 0) {
+    if (
+      !matchedRefund.has(pos.id) &&
+      !matchedPayout.has(pos.id) &&
+      (pos.phase === 'refunded' || pos.phase === 'expired') &&
+      !pos.closeTxid &&
+      stakeSats > 0
+    ) {
+      const refundFloor = pos.phase === 'refunded' ? pos.createdAt - 60 : (pos.deadline || pos.createdAt) - 60
       const idx = findClosestIndex(
         out,
         claimed,
@@ -556,7 +566,7 @@ const applyPredictPositions = (rows: Tx[], positions: PredictPosition[]): Tx[] =
           isPlainBtcRow(tx) &&
           tx.type === 'received' &&
           tx.amount === stakeSats &&
-          tx.createdAt >= pos.createdAt - 60 &&
+          tx.createdAt >= refundFloor &&
           tx.createdAt <= pos.expiry + 90_000,
         pos.expiry,
       )
@@ -564,7 +574,18 @@ const applyPredictPositions = (rows: Tx[], positions: PredictPosition[]): Tx[] =
     }
   }
 
-  return out
+  const superseded = new Set<number>()
+  for (const pos of live) {
+    const stakeIdx = stakeIndexByPos.get(pos.id)
+    if (stakeIdx === undefined) continue
+    if (matchedPayout.has(pos.id) || matchedRefund.has(pos.id)) {
+      superseded.add(stakeIdx)
+    } else if (pos.phase === 'settled' && pos.userPayoutSats !== undefined && safeBigInt(pos.userPayoutSats) === 0n) {
+      out[stakeIdx] = { ...out[stakeIdx], predict: predictPayload(pos, 'lost') }
+    }
+  }
+
+  return superseded.size > 0 ? out.filter((_, idx) => !superseded.has(idx)) : out
 }
 
 /** `Activity[]` -> the `Tx[]` the UI already reads. Pure and synchronous.

@@ -67,6 +67,7 @@ export default function Init() {
   const prefersReduced = useReducedMotion()
   const { t } = useTranslation()
   const [error, setError] = useState(false)
+  const [showOtherOptions, setShowOtherOptions] = useState(false)
   const [showCreateOptions, setShowCreateOptions] = useState(false)
   const [passkeyError, setPasskeyError] = useState('')
   const [passkeyStep, setPasskeyStep] = useState<'intro' | 'waiting' | PasskeyWallet | null>(null)
@@ -99,11 +100,13 @@ export default function Init() {
   }
 
   const handleNewWallet = () => {
+    setShowOtherOptions(false)
     if (devMode) return setShowCreateOptions(true)
     createWallet('static')
   }
 
   const handleOldWallet = () => {
+    setShowOtherOptions(false)
     abandonPasskeyAttempt()
     navigate(Pages.InitRestore)
   }
@@ -188,6 +191,27 @@ export default function Init() {
     action()
   }
 
+  const standardChoices = (sheet = false) => (
+    <div className={sheet ? 'onboard__choices onboard__choices--sheet' : 'onboard__choices'}>
+      <Choice
+        icon='plus'
+        title={t('init.createChoice')}
+        hint={t('init.createChoiceHint')}
+        disabled={blocked}
+        onClick={choose(handleNewWallet)}
+        testId='onboarding-create'
+      />
+      <Choice
+        icon='restore'
+        title={t('init.restoreChoice')}
+        hint={t('init.restoreChoiceHint')}
+        disabled={blocked}
+        onClick={choose(handleOldWallet)}
+        testId='onboarding-restore'
+      />
+    </div>
+  )
+
   return (
     <>
       <Content>
@@ -204,8 +228,8 @@ export default function Init() {
                 {t('init.setUpWallet')}
               </h1>
             </OnboardStaggerChild>
-            <div className='onboard__choices-stack'>
-              {passkeySupported ? (
+            {passkeySupported ? (
+              <>
                 <OnboardStaggerChild>
                   <div className='onboard__choices'>
                     <Choice
@@ -229,28 +253,23 @@ export default function Init() {
                     />
                   </div>
                 </OnboardStaggerChild>
-              ) : null}
-              <OnboardStaggerChild>
-                <div className='onboard__choices'>
-                  <Choice
-                    icon='plus'
-                    title={t('init.createChoice')}
-                    hint={t('init.createChoiceHint')}
+                <OnboardStaggerChild>
+                  <button
+                    type='button'
+                    className='onboard__more'
+                    aria-haspopup='dialog'
                     disabled={blocked}
-                    onClick={choose(handleNewWallet)}
-                    testId='onboarding-create'
-                  />
-                  <Choice
-                    icon='restore'
-                    title={t('init.restoreChoice')}
-                    hint={t('init.restoreChoiceHint')}
-                    disabled={blocked}
-                    onClick={choose(handleOldWallet)}
-                    testId='onboarding-restore'
-                  />
-                </div>
-              </OnboardStaggerChild>
-            </div>
+                    onClick={choose(() => setShowOtherOptions(true))}
+                    data-testid='onboarding-other-options'
+                  >
+                    <span>{t('init.otherOptions')}</span>
+                    <Glyph name='chevronRight' size={15} strokeWidth={2.25} />
+                  </button>
+                </OnboardStaggerChild>
+              </>
+            ) : (
+              <OnboardStaggerChild>{standardChoices()}</OnboardStaggerChild>
+            )}
             <OnboardStaggerChild>
               <ErrorMessage text={passkeyError} error={Boolean(passkeyError)} />
               <ErrorMessage
@@ -261,6 +280,19 @@ export default function Init() {
           </motion.div>
         </Padded>
       </Content>
+      <SheetModal
+        isOpen={showOtherOptions}
+        onClose={() => setShowOtherOptions(false)}
+        labelledBy='onboarding-other-options-title'
+      >
+        <div className='formats'>
+          <h2 className='formats__title' id='onboarding-other-options-title'>
+            {t('init.otherOptions')}
+          </h2>
+          <p className='formats__intro'>{t('init.otherOptionsHint')}</p>
+          {standardChoices(true)}
+        </div>
+      </SheetModal>
       <SheetModal
         isOpen={passkeyStep === 'intro' || passkeyStep === 'waiting'}
         onClose={() => passkeyStep === 'intro' && setPasskeyStep(null)}
