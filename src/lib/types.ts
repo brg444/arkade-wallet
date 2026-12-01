@@ -136,6 +136,15 @@ export type LnSendSpend = {
  * do branch on are named in one place and autocomplete everywhere. */
 export type TxKind = 'received' | 'sent' | 'exit' | 'swap' | (string & {})
 
+export type PredictTxActivity = {
+  positionId: string
+  role: 'stake' | 'payout' | 'refund'
+  kind: 2 | 3
+  strikeCents: string
+  expiry: number
+  phase: 'open' | 'funded' | 'filled' | 'expired' | 'refunded' | 'settled'
+}
+
 export type Tx = {
   amount: number
   assetAction?: 'issued' | 'reissued' | 'burned'
@@ -176,6 +185,8 @@ export type Tx = {
     refundLocktime?: number
   }
   networkFee?: number
+  /** Present on a row correlated with a live Predict position (stake, win payout, or refund). */
+  predict?: PredictTxActivity
   preconfirmed: boolean
   redeemTxid: string
   roundTxid: string
@@ -191,7 +202,7 @@ export type Tx = {
     toDecimals?: number
     toAmount?: bigint
     fiatAmount?: number
-    status?: 'pending' | 'failed' | 'completed' | 'cancelled' | 'recoverable'
+    status?: 'pending' | 'failed' | 'completed' | 'cancelled' | 'recoverable' | 'refunded'
     feeBps?: number
     fiatCurrency?: string
     fundingTxid?: string

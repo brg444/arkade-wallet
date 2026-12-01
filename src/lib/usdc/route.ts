@@ -191,15 +191,16 @@ export const executeSatoraSwap = async ({
   } finally {
     endCreatingSwap()
   }
+  let arkadeTxid: string | undefined
   try {
-    if ('vhtlcAddress' in created) await sendOffChain(wallet, created.fundSats, created.vhtlcAddress)
+    if ('vhtlcAddress' in created) arkadeTxid = await sendOffChain(wallet, created.fundSats, created.vhtlcAddress)
     else await satora.fundToArkadeSwap(client, record.id)
   } catch (err) {
     throw new SatoraFundingUncertain(record.id, err)
   } finally {
     endFunding(record.id)
   }
-  const funded = { ...record, funded: true, updatedAt: Date.now() }
+  const funded = { ...record, funded: true, ...(arkadeTxid ? { arkadeTxid } : {}), updatedAt: Date.now() }
   recordSwap(funded)
   return funded
 }

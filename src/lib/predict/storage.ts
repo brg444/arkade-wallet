@@ -39,6 +39,23 @@ export interface PredictPosition {
 }
 
 const STORAGE_PREFIX = 'arkade-predict-positions-v1'
+const predictListeners = new Set<() => void>()
+
+function notifyPredictPositions(): void {
+  for (const listener of predictListeners) listener()
+}
+
+export function subscribePredictPositions(listener: () => void): () => void {
+  predictListeners.add(listener)
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key.startsWith(`${STORAGE_PREFIX}:`)) listener()
+  }
+  if (typeof window !== 'undefined') window.addEventListener('storage', onStorage)
+  return () => {
+    predictListeners.delete(listener)
+    if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage)
+  }
+}
 
 function storageKey(network: PredictNetworkId, pubkey: string): string {
   return `${STORAGE_PREFIX}:${network}:${pubkey.toLowerCase()}`
@@ -57,11 +74,23 @@ export function readPredictPositions(network: PredictNetworkId, pubkey: string):
   }
 }
 
+export function readPredictPositionsForWallet(network: PredictNetworkId, keys: readonly string[]): PredictPosition[] {
+  let merged: PredictPosition[] = []
+  for (const key of keys) {
+    if (!key) continue
+    for (const item of readPredictPositions(network, key)) {
+      merged = upsertPredictPosition(merged, item)
+    }
+  }
+  return merged
+}
+
 export function writePredictPositions(network: PredictNetworkId, pubkey: string, positions: PredictPosition[]): void {
   if (!pubkey || typeof localStorage === 'undefined') return
   try {
     const sorted = [...positions].sort((a, b) => b.createdAt - a.createdAt)
     localStorage.setItem(storageKey(network, pubkey), JSON.stringify(sorted))
+    notifyPredictPositions()
   } catch {
     // ignore storage quota errors
   }

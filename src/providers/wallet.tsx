@@ -10,6 +10,7 @@ import {
   IVtxoManager,
   IndexedDBWalletRepository,
   IndexedDBContractRepository,
+  toXOnlySignerHex,
   type Activity,
   type Identity,
   type ServiceWorkerWalletMode,
@@ -53,7 +54,9 @@ import { nsecToPrivateKey, getPrivateKey, noUserDefinedPassword } from '../lib/p
 import { hasMnemonic, getMnemonic, deriveNostrKeyFromMnemonic } from '../lib/mnemonic'
 import { usdcAvailable } from '../lib/usdc/config'
 import { clearUsdcSession, setUsdcSessionFromMnemonic } from '../lib/usdc/keys'
-import { wipeSatoraData } from '../lib/usdc/swaps'
+import { loadUsdcSwaps, subscribeUsdcSwaps, wipeSatoraData } from '../lib/usdc/swaps'
+import { normalizePredictNetwork } from '../lib/predict/constants'
+import { readPredictPositionsForWallet, subscribePredictPositions } from '../lib/predict/storage'
 import { resolveWalletMode } from '../lib/walletMode'
 import { calcBatchLifetimeMs, calcNextRollover } from '../lib/wallet'
 import { setLoadingStatus } from '../lib/loadingStatus'
@@ -293,23 +296,59 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   // making one new swap named every older row at once. Bumped by `setCacheEntry`
   // when it writes a name that differs from the one already cached.
   const [assetDisplayVersion, setAssetDisplayVersion] = useState(0)
+  // Bumped whenever Satora USDC swaps or Predict positions persist, so Home and Activity
+  // re-enrich rows immediately without waiting for the next full wallet reload.
+  const [externalActivityVersion, setExternalActivityVersion] = useState(0)
+
+  useEffect(() => {
+    const bump = () => setExternalActivityVersion((version) => version + 1)
+    const unsubUsdc = subscribeUsdcSwaps(bump)
+    const unsubPredict = subscribePredictPositions(bump)
+    return () => {
+      unsubUsdc()
+      unsubPredict()
+    }
+  }, [])
+
+  const predictLookupKeys = useMemo(() => {
+    if (!wallet.pubkey) return []
+    try {
+      return [toXOnlySignerHex(wallet.pubkey)]
+    } catch {
+      return [wallet.pubkey]
+    }
+  }, [wallet.pubkey])
 
   // Derived rather than merged once at load: the swap records are read from
   // IndexedDB, so they can arrive after the first history load — recomputing on
   // either input is what keeps a cold start from flashing bare funding rows.
-  const loadedTxs = useMemo(
-    () =>
-      activitiesToTxs(history.activities, {
-        swaps: assetSwaps,
-        metadata: history.metadata,
-        lnSends: history.lnSends,
-        exits: history.exits,
-        network: aspInfo.network,
-        assetDisplay: (id) => assetMetadataCache.current.get(id)?.metadata,
-      }),
+  const loadedTxs = useMemo(() => {
+    const active = initialized && !walletWiped.current
+    const usdcSwaps = active && usdcAvailable(aspInfo.network, hasMnemonic()) ? loadUsdcSwaps() : []
+    const predictPositions =
+      active && predictLookupKeys.length > 0
+        ? readPredictPositionsForWallet(normalizePredictNetwork(aspInfo.network), predictLookupKeys)
+        : []
+    return activitiesToTxs(history.activities, {
+      swaps: assetSwaps,
+      usdcSwaps,
+      predictPositions,
+      metadata: history.metadata,
+      lnSends: history.lnSends,
+      exits: history.exits,
+      network: aspInfo.network,
+      assetDisplay: (id) => assetMetadataCache.current.get(id)?.metadata,
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [history, assetSwaps, aspInfo.network, assetDisplayVersion],
-  )
+  }, [
+    history,
+    assetSwaps,
+    aspInfo.network,
+    assetDisplayVersion,
+    externalActivityVersion,
+    initialized,
+    predictLookupKeys,
+  ])
   // A snapshot is for the server it was taken on. Before the config has loaded there is no
   // server to compare with, and nothing is drawn that early either.
   const storedHome = lastHomeShown && Boolean(lastHome) && (!configLoaded || lastHome?.aspUrl === config.aspUrl)

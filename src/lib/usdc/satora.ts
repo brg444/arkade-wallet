@@ -240,10 +240,25 @@ const hasFundingTx = (direction: UsdcSwapDirection, swap: AnySwap): boolean => {
   return Boolean(direction === 'toUsdc' ? fields.btc_fund_txid : fields.evm_fund_txid)
 }
 
+const arkadeTxidFromSwap = (direction: UsdcSwapDirection, swap: AnySwap): string | undefined => {
+  const fields = swap as {
+    btc_fund_txid?: string | null
+    btc_claim_txid?: string | null
+    arkade_fund_txid?: string | null
+    arkade_claim_txid?: string | null
+  }
+  const raw =
+    direction === 'toUsdc'
+      ? (fields.btc_fund_txid ?? fields.arkade_fund_txid)
+      : (fields.btc_claim_txid ?? fields.arkade_claim_txid)
+  return typeof raw === 'string' && raw ? raw : undefined
+}
+
 const recordFromSwap = (swap: AnySwap, arkAddress: string): UsdcSwapRecord | undefined => {
   if (swap.direction !== 'arkade_to_evm' && swap.direction !== 'evm_to_arkade') return undefined
   const direction: UsdcSwapDirection = swap.direction === 'arkade_to_evm' ? 'toUsdc' : 'toArkade'
   const created = Date.parse(swap.created_at) || Date.now()
+  const arkadeTxid = arkadeTxidFromSwap(direction, swap)
   return {
     id: swap.id,
     direction,
@@ -255,6 +270,7 @@ const recordFromSwap = (swap: AnySwap, arkAddress: string): UsdcSwapRecord | und
     arkAddress: swap.direction === 'evm_to_arkade' ? swap.target_arkade_address : arkAddress,
     funded: hasFundingTx(direction, swap) || !isUnfundedStatus(swap.status),
     counterparties: swapContracts(swap),
+    ...(arkadeTxid ? { arkadeTxid } : {}),
   }
 }
 
@@ -423,7 +439,13 @@ export const advanceUsdcSwap = async (
   const { persist, arkAddress, assertLive } = options
   const swap = await fetchSwap(client, record.id)
   assertLive?.()
-  let next: UsdcSwapRecord = { ...record, status: swap.status, updatedAt: Date.now(), error: undefined }
+  let next: UsdcSwapRecord = {
+    ...record,
+    status: swap.status,
+    arkadeTxid: record.arkadeTxid ?? arkadeTxidFromSwap(record.direction, swap),
+    updatedAt: Date.now(),
+    error: undefined,
+  }
   // indexed before its terms were read: take them now
   if (record.provisional) {
     const terms = recordFromSwap(swap, record.arkAddress || arkAddress)
@@ -434,6 +456,7 @@ export const advanceUsdcSwap = async (
         targetAmount: terms.targetAmount,
         createdAt: terms.createdAt,
         counterparties: terms.counterparties,
+        arkadeTxid: next.arkadeTxid ?? terms.arkadeTxid,
         provisional: undefined,
       }
     }
@@ -449,17 +472,20 @@ export const advanceUsdcSwap = async (
 
   if (needsClaim(next)) {
     assertLive?.()
+    let claimTxid: string | undefined
     if (next.direction === 'toUsdc') {
       assertSdkOk(await client.claim(next.id), 'USDC claim failed')
     } else {
-      assertSdkOk(
-        await client.claimArkade(next.id, { destinationAddress: next.arkAddress || arkAddress }),
-        'Arkade claim failed',
-      )
+      const claimRes = await client.claimArkade(next.id, { destinationAddress: next.arkAddress || arkAddress })
+      assertSdkOk(claimRes, 'Arkade claim failed')
+      claimTxid = claimRes?.txId || undefined
     }
     assertLive?.()
     const after = await fetchSwap(client, next.id)
-    return { record: { ...next, status: after.status, updatedAt: Date.now() } }
+    const arkadeTxid = claimTxid ?? next.arkadeTxid ?? arkadeTxidFromSwap(next.direction, after)
+    return {
+      record: { ...next, status: after.status, ...(arkadeTxid ? { arkadeTxid } : {}), updatedAt: Date.now() },
+    }
   }
 
   if (needsRefund(next)) {
@@ -472,13 +498,20 @@ export const advanceUsdcSwap = async (
     }
     if (next.direction === 'toUsdc') {
       assertLive?.()
-      assertSdkOk(
-        await client.refundSwap(next.id, { destinationAddress: next.arkAddress || arkAddress }),
-        'Arkade refund failed',
-      )
+      const refundRes = await client.refundSwap(next.id, { destinationAddress: next.arkAddress || arkAddress })
+      assertSdkOk(refundRes, 'Arkade refund failed')
+      const arkadeRefundTxid = (refundRes as { txId?: string } | undefined)?.txId || next.arkadeRefundTxid
       assertLive?.()
       const after = await fetchSwap(client, next.id)
-      return { record: { ...next, status: after.status, funded: true, updatedAt: Date.now() } }
+      return {
+        record: {
+          ...next,
+          status: after.status,
+          funded: true,
+          ...(arkadeRefundTxid ? { arkadeRefundTxid } : {}),
+          updatedAt: Date.now(),
+        },
+      }
     }
     // An EVM-sourced refund returns the HTLC's lock token, not USDC. The need
     // to swap it on is recorded before the refund goes out, so a crash or a

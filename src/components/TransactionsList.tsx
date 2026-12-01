@@ -4,6 +4,7 @@ import { WalletContext } from '../providers/wallet'
 import { Currencies, Tx } from '../lib/types'
 import { isBurn, isIssuance, prettyDate } from '../lib/format'
 import AssetAvatar from './AssetAvatar'
+import { GlyphWell } from '../icons/Glyph'
 import ReceivedIcon from '../icons/Received'
 import SentIcon from '../icons/Sent'
 import FlexRow from './FlexRow'
@@ -17,6 +18,7 @@ import { hapticSubtle } from '../lib/haptics'
 import TokenLogo, { tokenLogoTickerForTicker, trustedAssetTickers } from './TokenLogo'
 import { PrivacyAmount } from './PrivacyAmount'
 import SwapRouteIcon from './SwapRouteIcon'
+import { usdFromCents } from '../lib/predict/pricing'
 import {
   lnSwapLabel,
   lnurlLabel,
@@ -58,6 +60,7 @@ const TransactionLine = memo(function TransactionLine({
       : t('common.unknown')
   const swap = tx.type === 'swap'
   const swapStatus = swap ? swapStatusForTx(tx) : undefined
+  const predict = tx.predict
   const issuance = isIssuance(tx)
   const burn = isBurn(tx)
   // A unilateral exit: the money left the Ark layer for the chain. Debited like
@@ -98,6 +101,8 @@ const TransactionLine = memo(function TransactionLine({
           ticker: tx.assetSwap?.toTicker,
         }}
       />
+    ) : predict ? (
+      <GlyphWell name={predict.kind === 2 ? 'trendUp' : 'trendDown'} />
     ) : issuance ? (
       <ReceivedIcon />
     ) : burn || exit ? (
@@ -112,7 +117,15 @@ const TransactionLine = memo(function TransactionLine({
     return <span className={`activity-row__icon activity-row__icon--${iconTone}`}>{icon}</span>
   }
 
+  const predictKind = predict
+    ? predict.role === 'payout'
+      ? t('transaction.predictWon')
+      : predict.role === 'refund'
+        ? t('transaction.predictRefund')
+        : t('transaction.predict')
+    : undefined
   const kind =
+    predictKind ??
     (contactName ? t('settings.contactSent', { name: contactName }) : undefined) ??
     lnSwapKind ??
     lnurlLabel(tx, t) ??
@@ -125,7 +138,9 @@ const TransactionLine = memo(function TransactionLine({
             ? t('transaction.swapCancelled')
             : swapStatus === 'recoverable'
               ? t('transaction.swapRecoverable')
-              : t('transaction.swap')
+              : swapStatus === 'refunded'
+                ? t('transaction.swapRefunded')
+                : t('transaction.swap')
       : issuance
         ? t('transaction.issuance')
         : burn
@@ -138,7 +153,18 @@ const TransactionLine = memo(function TransactionLine({
   const Kind = () => <span className='activity-row__kind'>{kind}</span>
 
   const swapRoute = swap ? swapRouteLabel(tx) : ''
-  const When = () => <span className='activity-row__meta'>{swapRoute ? `${swapRoute} · ${date}` : date}</span>
+  const predictSummary = (() => {
+    if (!predict) return ''
+    try {
+      return t(predict.kind === 2 ? 'predict.callHigherShort' : 'predict.callLowerShort', {
+        line: usdFromCents(BigInt(predict.strikeCents)),
+      })
+    } catch {
+      return ''
+    }
+  })()
+  const metaPrefix = swapRoute || predictSummary
+  const When = () => <span className='activity-row__meta'>{metaPrefix ? `${metaPrefix} · ${date}` : date}</span>
 
   const RawAmounts = () => {
     const configured = amountDisplay?.configured
@@ -354,12 +380,15 @@ export default function TransactionsList({
 
   const ariaLabel = (tx?: Tx) => {
     if (!tx) return t('transaction.keyboardNavHint')
-    const typeLabel =
-      tx.type === 'sent'
-        ? t('transaction.sent')
-        : tx.type === 'exit'
-          ? t('transaction.exited')
-          : t('transaction.received')
+    const typeLabel = tx.predict
+      ? t('transaction.predict')
+      : tx.type === 'swap'
+        ? t('transaction.swap')
+        : tx.type === 'sent'
+          ? t('transaction.sent')
+          : tx.type === 'exit'
+            ? t('transaction.exited')
+            : t('transaction.received')
     return t('transaction.keyboardNavAria', { type: typeLabel, amount: String(tx.amount) })
   }
 

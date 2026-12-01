@@ -609,6 +609,151 @@ describe('TransactionsList', () => {
     expect(screen.queryByText('€100.00')).not.toBeInTheDocument()
   })
 
+  it('renders Predict stakes, wins, and refunds with their direction and strike instead of Sent/Received', () => {
+    const base = {
+      boardingTxid: '',
+      createdAt: 1_700_000_100,
+      explorable: undefined,
+      preconfirmed: false,
+      roundTxid: '',
+      settled: true,
+    }
+    const stakeTx: Tx = {
+      ...base,
+      amount: 25_000,
+      redeemTxid: 'predict-stake',
+      type: 'sent',
+      predict: {
+        positionId: 'pos-1',
+        role: 'stake',
+        kind: 2,
+        strikeCents: '9500000',
+        expiry: 1_700_000_400,
+        phase: 'filled',
+      },
+    }
+    const wonTx: Tx = {
+      ...base,
+      amount: 47_500,
+      redeemTxid: 'predict-win',
+      type: 'received',
+      predict: {
+        positionId: 'pos-1',
+        role: 'payout',
+        kind: 2,
+        strikeCents: '9500000',
+        expiry: 1_700_000_400,
+        phase: 'settled',
+      },
+    }
+    const refundTx: Tx = {
+      ...base,
+      amount: 30_000,
+      redeemTxid: 'predict-refund',
+      type: 'received',
+      predict: {
+        positionId: 'pos-2',
+        role: 'refund',
+        kind: 3,
+        strikeCents: '9400000',
+        expiry: 1_700_000_700,
+        phase: 'refunded',
+      },
+    }
+
+    render(
+      <NavigationContext.Provider value={mockNavigationContextValue}>
+        <ConfigContext.Provider value={mockConfigContextValue}>
+          <FiatContext.Provider value={mockFiatContextValue}>
+            <FlowContext.Provider value={mockFlowContextValue}>
+              <WalletContext.Provider value={{ ...mockWalletContextValue, txs: [wonTx, stakeTx, refundTx] } as any}>
+                <TransactionsList mode='static' />
+              </WalletContext.Provider>
+            </FlowContext.Provider>
+          </FiatContext.Provider>
+        </ConfigContext.Provider>
+      </NavigationContext.Provider>,
+    )
+
+    expect(screen.getByText('Prediction')).toBeInTheDocument()
+    expect(screen.getByText('Prediction won')).toBeInTheDocument()
+    expect(screen.getByText('Prediction refund')).toBeInTheDocument()
+    expect(screen.getAllByText(/Higher than \$95,000\.00/)).toHaveLength(2)
+    expect(screen.getByText(/Lower than \$94,000\.00/)).toBeInTheDocument()
+    expect(screen.queryByText('Sent')).not.toBeInTheDocument()
+    expect(screen.queryByText('Received')).not.toBeInTheDocument()
+  })
+
+  it('renders refunded and completed BTC <-> USD swaps as swaps with their route', () => {
+    const refundedSwap: Tx = {
+      amount: 50_000,
+      boardingTxid: '',
+      createdAt: 1_700_000_200,
+      explorable: undefined,
+      historyKey: 'usdc-swap:refunded',
+      preconfirmed: false,
+      redeemTxid: 'refund-tx',
+      roundTxid: '',
+      settled: true,
+      type: 'swap',
+      assetSwap: {
+        fromAssetId: 'btc',
+        fromTicker: 'sats',
+        fromDecimals: 0,
+        fromAmount: 50_000n,
+        toTicker: 'USD',
+        toDecimals: 6,
+        toAmount: 45_000_000n,
+        fiatAmount: 45,
+        fiatCurrency: Currencies.USD,
+        status: 'refunded',
+      },
+    }
+    const completedSwap: Tx = {
+      amount: 50_000,
+      boardingTxid: '',
+      createdAt: 1_700_000_300,
+      explorable: undefined,
+      historyKey: 'usdc-swap:completed',
+      preconfirmed: false,
+      redeemTxid: 'claim-tx',
+      roundTxid: '',
+      settled: true,
+      type: 'swap',
+      assetSwap: {
+        fromTicker: 'USD',
+        fromDecimals: 6,
+        fromAmount: 45_000_000n,
+        toAssetId: 'btc',
+        toTicker: 'sats',
+        toDecimals: 0,
+        toAmount: 50_000n,
+        fiatAmount: 45,
+        fiatCurrency: Currencies.USD,
+        status: 'completed',
+      },
+    }
+
+    render(
+      <NavigationContext.Provider value={mockNavigationContextValue}>
+        <ConfigContext.Provider value={mockConfigContextValue}>
+          <FiatContext.Provider value={mockFiatContextValue}>
+            <FlowContext.Provider value={mockFlowContextValue}>
+              <WalletContext.Provider value={{ ...mockWalletContextValue, txs: [completedSwap, refundedSwap] } as any}>
+                <TransactionsList mode='static' />
+              </WalletContext.Provider>
+            </FlowContext.Provider>
+          </FiatContext.Provider>
+        </ConfigContext.Provider>
+      </NavigationContext.Provider>,
+    )
+
+    expect(screen.getByText('Swap')).toBeInTheDocument()
+    expect(screen.getByText('Swap refunded')).toBeInTheDocument()
+    expect(screen.getByText(/USD to BTC/)).toBeInTheDocument()
+    expect(screen.getByText(/BTC to USD/)).toBeInTheDocument()
+  })
+
   describe('virtual mode', () => {
     const ROW_HEIGHT = 72
     const VIEWPORT_HEIGHT = 600
