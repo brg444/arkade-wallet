@@ -1,0 +1,794 @@
+/**
+ * Client-side cryptographic verification and verified Arbitrum claim execution
+ * for Satora Bitcoin → USD (`arkade_to_evm`) swaps.
+ *
+ * Security invariants enforced here:
+ * 1. Before funding, the Arkade VHTLC address is reconstructed locally from the
+ *    wallet's own preimage hash, refund pubkey, and trusted `aspInfo` server
+ *    pubkey, with bounded refund locktime and unilateral delays.
+ * 2. Before funding (and again before claiming), Arbitrum HTLC/Coordinator
+ *    contracts, BTC lock token, destination address, claim key, and hash lock
+ *    are checked against compiled-in allowlists and creation-time terms.
+ * 3. Before disclosing the preimage on claim, the wallet verifies on-chain via
+ *    its own Arbitrum RPC that the exact HTLC is active with safe remaining
+ *    timelock, and enforces a local `minAmountOut` floor derived from the
+ *    reviewed payout before signing `redeemAndExecute`.
+ *
+ * Imported only from `satora.ts` so it stays in the lazy Satora chunk.
+ */
+import {
+  ARKADE_HTLC_SCRIPT_VERSION_STRICT,
+  StrictVhtlcScript,
+  bytesToHex,
+  createSwapSmartAccountClient,
+  deriveEvmAddress,
+  hexToBytes,
+  signEvmDigest,
+  type ArkadeToEvmSwapResponse,
+  type EvmSigner,
+  type StoredSwap,
+  type SwapParams,
+} from '@lendasat/lendaswap-sdk-pure'
+import { ripemd160 } from '@noble/hashes/legacy.js'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { encodeAbiParameters, encodeFunctionData, hashTypedData, keccak256, toHex } from 'viem'
+import { privateKeyToAccount } from 'viem/accounts'
+import { arbitrum } from 'viem/chains'
+import { isMainnet } from '../constants'
+import {
+  ARBITRUM_CHAIN_ID,
+  SATORA_ARBITRUM_DEPLOYMENTS,
+  SATORA_ARBITRUM_LOCK_TOKENS,
+  SATORA_DEFAULT_AA_CONFIG,
+  SATORA_DEFAULT_API_URL,
+  USDC_ARBITRUM_ADDRESS,
+  usdcConfig,
+} from './config'
+import { SatoraSwapRejected, type ToUsdcEvmTerms, type UsdcSwapRecord } from './swaps'
+
+export const MIN_VHTLC_REFUND_LOCKTIME_S = 60
+export const MAX_VHTLC_REFUND_LOCKTIME_S = 7 * 24 * 60 * 60
+export const MIN_UNILATERAL_DELAY_S = 512
+export const MAX_UNILATERAL_DELAY_S = 14 * 24 * 60 * 60
+export const MIN_EVM_REFUND_LOCKTIME_S = 60
+export const MAX_EVM_REFUND_LOCKTIME_S = 7 * 24 * 60 * 60
+/** Refuse to reveal the preimage if the EVM HTLC expires within 2 minutes. */
+export const MIN_EVM_CLAIM_MARGIN_S = 120
+/** Minimum claim payout floor relative to reviewed targetAmount (2% allows 1% DEX slippage + modest drift). */
+export const CLAIM_MIN_OUT_TOLERANCE_BPS = BigInt(200)
+
+const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
+const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
+const UINT_STRING_RE = /^\d+$/
+const HEX_DATA_RE = /^0x([0-9a-fA-F]{2})*$/
+
+const HTLC_IS_ACTIVE_ABI = [
+  {
+    name: 'isActive',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [
+      { name: 'preimageHash', type: 'bytes32' },
+      { name: 'amount', type: 'uint256' },
+      { name: 'token', type: 'address' },
+      { name: 'refundAddress', type: 'address' },
+      { name: 'claimAddress', type: 'address' },
+      { name: 'timelock', type: 'uint256' },
+    ],
+    outputs: [{ name: '', type: 'bool' }],
+  },
+] as const
+
+const REDEEM_AND_EXECUTE_ABI = [
+  {
+    name: 'redeemAndExecute',
+    type: 'function',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'preimage', type: 'bytes32' },
+      { name: 'amount', type: 'uint256' },
+      { name: 'token', type: 'address' },
+      { name: 'sender', type: 'address' },
+      { name: 'timelock', type: 'uint256' },
+      {
+        name: 'calls',
+        type: 'tuple[]',
+        components: [
+          { name: 'target', type: 'address' },
+          { name: 'value', type: 'uint256' },
+          { name: 'data', type: 'bytes' },
+        ],
+      },
+      { name: 'sweepToken', type: 'address' },
+      { name: 'minAmountOut', type: 'uint256' },
+      { name: 'destination', type: 'address' },
+      { name: 'v', type: 'uint8' },
+      { name: 'r', type: 'bytes32' },
+      { name: 's', type: 'bytes32' },
+    ],
+    outputs: [],
+  },
+] as const
+
+const COORDINATOR_CALLS_PARAM = [
+  {
+    type: 'tuple[]',
+    components: [
+      { name: 'target', type: 'address' },
+      { name: 'value', type: 'uint256' },
+      { name: 'data', type: 'bytes' },
+    ],
+  },
+] as const
+
+export interface CoordinatorCall {
+  target: `0x${string}`
+  value: bigint
+  data: `0x${string}`
+}
+
+const strip0x = (value: string): string => value.replace(/^0x/i, '').toLowerCase()
+
+const normalizeBytes32Hex = (value: string | undefined, label: string): `0x${string}` => {
+  if (!value) throw new SatoraSwapRejected(`missing ${label}`)
+  const clean = strip0x(value)
+  if (!/^[0-9a-f]{64}$/.test(clean)) throw new SatoraSwapRejected(`invalid ${label}`)
+  return `0x${clean}`
+}
+
+const normalizeAddress = (value: string | undefined, label: string): `0x${string}` => {
+  if (!value || !EVM_ADDRESS_RE.test(value)) throw new SatoraSwapRejected(`invalid ${label}`)
+  const lower = value.toLowerCase() as `0x${string}`
+  if (lower === ZERO_ADDRESS) throw new SatoraSwapRejected(`zero ${label}`)
+  return lower
+}
+
+const toXOnlyPubKey = (input: string | Uint8Array | undefined, label: string): Uint8Array => {
+  if (!input) throw new SatoraSwapRejected(`missing ${label}`)
+  let bytes: Uint8Array
+  if (typeof input === 'string') {
+    const clean = strip0x(input)
+    if (!/^[0-9a-f]+$/.test(clean) || (clean.length !== 64 && clean.length !== 66)) {
+      throw new SatoraSwapRejected(`invalid ${label}`)
+    }
+    bytes = hexToBytes(clean)
+  } else {
+    bytes = input
+  }
+  if (bytes.length === 33) {
+    if (bytes[0] !== 0x02 && bytes[0] !== 0x03) throw new SatoraSwapRejected(`invalid ${label} prefix`)
+    return bytes.slice(1)
+  }
+  if (bytes.length === 32) return bytes
+  throw new SatoraSwapRejected(`invalid ${label} length`)
+}
+
+const bytesEqual = (a: Uint8Array, b: Uint8Array): boolean =>
+  a.length === b.length && a.every((byte, idx) => byte === b[idx])
+
+const assertBoundedInt = (value: unknown, min: number, max: number, label: string): number => {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
+    throw new SatoraSwapRejected(`${label} out of allowed bounds`)
+  }
+  return value
+}
+
+const matchAllowedDeployment = (htlcAddress: string, coordinatorAddress: string, htlcVersion?: number) => {
+  const htlc = htlcAddress.toLowerCase()
+  const coordinator = coordinatorAddress.toLowerCase()
+  const deployment = SATORA_ARBITRUM_DEPLOYMENTS.find(
+    (entry) => entry.htlcAddress.toLowerCase() === htlc && entry.coordinatorAddress.toLowerCase() === coordinator,
+  )
+  if (!deployment) throw new SatoraSwapRejected('unrecognized Satora Arbitrum HTLC or coordinator contract')
+  if (htlcVersion !== undefined && htlcVersion !== deployment.htlcVersion) {
+    throw new SatoraSwapRejected(`unexpected HTLC contract version ${htlcVersion}`)
+  }
+  return deployment
+}
+
+const assertAllowedLockToken = (tokenAddress: string): `0x${string}` => {
+  const normalized = normalizeAddress(tokenAddress, 'lock token')
+  const match = SATORA_ARBITRUM_LOCK_TOKENS.find((allowed) => allowed.toLowerCase() === normalized)
+  if (!match) throw new SatoraSwapRejected(`unrecognized Arbitrum lock token ${tokenAddress}`)
+  return match
+}
+
+/**
+ * Reconstructs the Arkade VHTLC address locally from the wallet's own preimage
+ * hash, refund pubkey, and trusted `aspInfo` server pubkey, and enforces bounds
+ * on the refund locktime and unilateral exit delays before any sats leave.
+ */
+export const verifyToUsdcVhtlc = ({
+  response,
+  swapParams,
+  arkServerPubkey,
+  network = 'bitcoin',
+  nowSec = Math.floor(Date.now() / 1000),
+}: {
+  response: Pick<
+    ArkadeToEvmSwapResponse,
+    | 'arkade_htlc_script_version'
+    | 'arkade_server_pk'
+    | 'btc_vhtlc_address'
+    | 'hash_lock'
+    | 'receiver_pk'
+    | 'sender_pk'
+    | 'unilateral_claim_delay'
+    | 'unilateral_refund_delay'
+    | 'unilateral_refund_without_receiver_delay'
+    | 'vhtlc_refund_locktime'
+  >
+  swapParams: Pick<SwapParams, 'preimageHash' | 'publicKey'>
+  arkServerPubkey: string
+  network?: string
+  nowSec?: number
+}): void => {
+  if (response.arkade_htlc_script_version !== ARKADE_HTLC_SCRIPT_VERSION_STRICT) {
+    throw new SatoraSwapRejected(
+      `unsupported Arkade VHTLC script version ${String(response.arkade_htlc_script_version)}`,
+    )
+  }
+  if (swapParams.preimageHash.length !== 32) {
+    throw new SatoraSwapRejected('invalid local preimage hash')
+  }
+  const localHashLock = `0x${bytesToHex(swapParams.preimageHash)}`
+  const serverHashLock = normalizeBytes32Hex(response.hash_lock, 'hash_lock')
+  if (serverHashLock !== localHashLock) {
+    throw new SatoraSwapRejected('swap hash lock does not match local preimage hash')
+  }
+
+  const localUserPk = toXOnlyPubKey(swapParams.publicKey, 'local refund pubkey')
+  const responseSenderPk = toXOnlyPubKey(response.sender_pk, 'sender_pk')
+  if (!bytesEqual(localUserPk, responseSenderPk)) {
+    throw new SatoraSwapRejected('swap refund pubkey does not match local key')
+  }
+
+  const trustedServerPk = toXOnlyPubKey(arkServerPubkey, 'trusted Arkade server pubkey')
+  const responseServerPk = toXOnlyPubKey(response.arkade_server_pk, 'arkade_server_pk')
+  if (!bytesEqual(trustedServerPk, responseServerPk)) {
+    throw new SatoraSwapRejected('swap Arkade server pubkey does not match trusted server')
+  }
+
+  const receiverPk = toXOnlyPubKey(response.receiver_pk, 'receiver_pk')
+  if (bytesEqual(receiverPk, localUserPk) || bytesEqual(receiverPk, trustedServerPk)) {
+    throw new SatoraSwapRejected('swap receiver pubkey collides with local or server key')
+  }
+
+  const refundLocktime = assertBoundedInt(
+    response.vhtlc_refund_locktime,
+    nowSec + MIN_VHTLC_REFUND_LOCKTIME_S,
+    nowSec + MAX_VHTLC_REFUND_LOCKTIME_S,
+    'vhtlc_refund_locktime',
+  )
+  const unilateralClaimDelay = assertBoundedInt(
+    response.unilateral_claim_delay,
+    MIN_UNILATERAL_DELAY_S,
+    MAX_UNILATERAL_DELAY_S,
+    'unilateral_claim_delay',
+  )
+  const unilateralRefundDelay = assertBoundedInt(
+    response.unilateral_refund_delay,
+    MIN_UNILATERAL_DELAY_S,
+    MAX_UNILATERAL_DELAY_S,
+    'unilateral_refund_delay',
+  )
+  const unilateralRefundWithoutReceiverDelay = assertBoundedInt(
+    response.unilateral_refund_without_receiver_delay,
+    MIN_UNILATERAL_DELAY_S,
+    MAX_UNILATERAL_DELAY_S,
+    'unilateral_refund_without_receiver_delay',
+  )
+
+  const preimageHash160 = ripemd160(swapParams.preimageHash)
+  let computedAddress: string
+  try {
+    const vhtlc = new StrictVhtlcScript({
+      sender: localUserPk,
+      receiver: receiverPk,
+      server: trustedServerPk,
+      preimageHash: preimageHash160,
+      refundLocktime: BigInt(refundLocktime),
+      unilateralClaimDelay: { type: 'seconds', value: BigInt(unilateralClaimDelay) },
+      unilateralRefundDelay: { type: 'seconds', value: BigInt(unilateralRefundDelay) },
+      unilateralRefundWithoutReceiverDelay: {
+        type: 'seconds',
+        value: BigInt(unilateralRefundWithoutReceiverDelay),
+      },
+    })
+    const hrp = isMainnet(network) ? 'ark' : 'tark'
+    computedAddress = vhtlc.address(hrp, trustedServerPk).encode()
+  } catch (err) {
+    throw new SatoraSwapRejected(
+      `failed to reconstruct Arkade VHTLC: ${err instanceof Error ? err.message : String(err)}`,
+    )
+  }
+
+  if (computedAddress !== response.btc_vhtlc_address) {
+    throw new SatoraSwapRejected('Satora VHTLC address does not match locally reconstructed script')
+  }
+}
+
+/**
+ * Validates the Arbitrum HTLC parameters returned at creation (or loaded from a
+ * pre-upgrade local swap record) and returns an immutable snapshot for claim.
+ */
+export const verifyAndSnapshotToUsdcEvmTerms = ({
+  response,
+  expectedHashLock,
+  expectedClaimAddress,
+  expectedDestination,
+  checkCreationLocktimeWindow,
+  nowSec = Math.floor(Date.now() / 1000),
+}: {
+  response: Partial<ArkadeToEvmSwapResponse>
+  expectedHashLock: string
+  expectedClaimAddress: string
+  expectedDestination: string
+  checkCreationLocktimeWindow: boolean
+  nowSec?: number
+}): ToUsdcEvmTerms => {
+  if (response.evm_chain_id !== ARBITRUM_CHAIN_ID) {
+    throw new SatoraSwapRejected(`unexpected EVM chain ${String(response.evm_chain_id)}`)
+  }
+  if (response.evm_htlc_kind !== undefined && response.evm_htlc_kind !== 'erc20') {
+    throw new SatoraSwapRejected(`unsupported EVM HTLC kind ${String(response.evm_htlc_kind)}`)
+  }
+  const htlcAddress = normalizeAddress(response.evm_htlc_address, 'evm_htlc_address')
+  const coordinatorAddress = normalizeAddress(response.evm_coordinator_address, 'evm_coordinator_address')
+  const deployment = matchAllowedDeployment(htlcAddress, coordinatorAddress, response.evm_htlc_version)
+  const lockToken = assertAllowedLockToken(response.wbtc_address ?? '')
+
+  const targetTokenId = response.target_token?.token_id
+  if (!targetTokenId || targetTokenId.toLowerCase() !== USDC_ARBITRUM_ADDRESS.toLowerCase()) {
+    throw new SatoraSwapRejected('swap target token is not Arbitrum USDC')
+  }
+
+  const destination = normalizeAddress(expectedDestination, 'destination')
+  if (response.target_evm_address) {
+    const responseDest = normalizeAddress(response.target_evm_address, 'target_evm_address')
+    if (responseDest !== destination) {
+      throw new SatoraSwapRejected('swap target address does not match this wallet')
+    }
+  }
+
+  const claimEvmAddress = normalizeAddress(expectedClaimAddress, 'local claim address')
+  const responseClaimAddr = normalizeAddress(response.client_evm_address, 'client_evm_address')
+  if (responseClaimAddr !== claimEvmAddress) {
+    throw new SatoraSwapRejected('swap claim address does not match locally derived key')
+  }
+
+  const serverEvmAddress = normalizeAddress(response.server_evm_address, 'server_evm_address')
+  const hashLock = normalizeBytes32Hex(expectedHashLock, 'local hash_lock')
+  const responseHashLock = normalizeBytes32Hex(response.hash_lock, 'hash_lock')
+  if (responseHashLock !== hashLock) {
+    throw new SatoraSwapRejected('swap hash lock does not match local preimage')
+  }
+
+  const expectedLockAmount = String(response.evm_expected_sats ?? '')
+  if (!UINT_STRING_RE.test(expectedLockAmount) || BigInt(expectedLockAmount) <= BigInt(0)) {
+    throw new SatoraSwapRejected('invalid evm_expected_sats')
+  }
+
+  const refundLocktime = checkCreationLocktimeWindow
+    ? assertBoundedInt(
+        response.evm_refund_locktime,
+        nowSec + MIN_EVM_REFUND_LOCKTIME_S,
+        nowSec + MAX_EVM_REFUND_LOCKTIME_S,
+        'evm_refund_locktime',
+      )
+    : assertBoundedInt(response.evm_refund_locktime, 1, Number.MAX_SAFE_INTEGER, 'evm_refund_locktime')
+
+  return {
+    chainId: ARBITRUM_CHAIN_ID,
+    htlcAddress: deployment.htlcAddress,
+    coordinatorAddress: deployment.coordinatorAddress,
+    htlcVersion: deployment.htlcVersion,
+    lockToken,
+    expectedLockAmount,
+    serverEvmAddress,
+    claimEvmAddress,
+    destination,
+    refundLocktime,
+    hashLock,
+  }
+}
+
+/** Re-validates a persisted `ToUsdcEvmTerms` snapshot against local keys and allowlists. */
+export const verifyPinnedToUsdcEvmTerms = (
+  terms: ToUsdcEvmTerms,
+  expected: { hashLock: string; claimAddress: string; destination: string },
+): ToUsdcEvmTerms => {
+  if (terms.chainId !== ARBITRUM_CHAIN_ID) throw new SatoraSwapRejected(`unexpected EVM chain ${terms.chainId}`)
+  const deployment = matchAllowedDeployment(terms.htlcAddress, terms.coordinatorAddress, terms.htlcVersion)
+  const lockToken = assertAllowedLockToken(terms.lockToken)
+  const hashLock = normalizeBytes32Hex(terms.hashLock, 'hashLock')
+  if (hashLock !== normalizeBytes32Hex(expected.hashLock, 'expected hashLock')) {
+    throw new SatoraSwapRejected('pinned hash lock does not match local preimage')
+  }
+  const claimEvmAddress = normalizeAddress(terms.claimEvmAddress, 'claimEvmAddress')
+  if (claimEvmAddress !== normalizeAddress(expected.claimAddress, 'expected claimAddress')) {
+    throw new SatoraSwapRejected('pinned claim address does not match local key')
+  }
+  const destination = normalizeAddress(terms.destination, 'destination')
+  if (destination !== normalizeAddress(expected.destination, 'expected destination')) {
+    throw new SatoraSwapRejected('pinned destination does not match this wallet')
+  }
+  const serverEvmAddress = normalizeAddress(terms.serverEvmAddress, 'serverEvmAddress')
+  if (!UINT_STRING_RE.test(terms.expectedLockAmount) || BigInt(terms.expectedLockAmount) <= BigInt(0)) {
+    throw new SatoraSwapRejected('invalid pinned expectedLockAmount')
+  }
+  assertBoundedInt(terms.refundLocktime, 1, Number.MAX_SAFE_INTEGER, 'refundLocktime')
+
+  return {
+    chainId: ARBITRUM_CHAIN_ID,
+    htlcAddress: deployment.htlcAddress,
+    coordinatorAddress: deployment.coordinatorAddress,
+    htlcVersion: deployment.htlcVersion,
+    lockToken,
+    expectedLockAmount: terms.expectedLockAmount,
+    serverEvmAddress,
+    claimEvmAddress,
+    destination,
+    refundLocktime: terms.refundLocktime,
+    hashLock,
+  }
+}
+
+export const computeMinClaimOutput = (reviewedTargetAmount: bigint): bigint => {
+  if (reviewedTargetAmount <= BigInt(0)) {
+    throw new SatoraSwapRejected('swap has no positive reviewed target amount')
+  }
+  return (reviewedTargetAmount * (BigInt(10_000) - CLAIM_MIN_OUT_TOLERANCE_BPS)) / BigInt(10_000)
+}
+
+export const encodeHtlcIsActiveCallData = (terms: ToUsdcEvmTerms): `0x${string}` =>
+  encodeFunctionData({
+    abi: HTLC_IS_ACTIVE_ABI,
+    functionName: 'isActive',
+    args: [
+      terms.hashLock as `0x${string}`,
+      BigInt(terms.expectedLockAmount),
+      terms.lockToken as `0x${string}`,
+      terms.serverEvmAddress as `0x${string}`,
+      terms.claimEvmAddress as `0x${string}`,
+      BigInt(terms.refundLocktime),
+    ],
+  })
+
+/**
+ * Confirms directly against the wallet's own Arbitrum RPC that the exact
+ * expected HTLC is active on-chain with a safe margin before refund expiry.
+ * Runs BEFORE any preimage is signed or sent to a bundler/paymaster.
+ */
+export const verifyArbitrumHtlcActive = async (
+  terms: ToUsdcEvmTerms,
+  rpcUrl: string = usdcConfig().rpcUrl,
+  nowSec: number = Math.floor(Date.now() / 1000),
+): Promise<void> => {
+  matchAllowedDeployment(terms.htlcAddress, terms.coordinatorAddress, terms.htlcVersion)
+  assertAllowedLockToken(terms.lockToken)
+
+  if (terms.refundLocktime - nowSec < MIN_EVM_CLAIM_MARGIN_S) {
+    throw new SatoraSwapRejected('Arbitrum HTLC timelock has too little remaining margin to claim safely')
+  }
+
+  const data = encodeHtlcIsActiveCallData(terms)
+  const res = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'eth_call',
+      params: [{ to: terms.htlcAddress, data }, 'latest'],
+    }),
+  })
+  if (!res.ok) throw new Error(`Arbitrum RPC eth_call failed: ${res.status}`)
+  const body = (await res.json()) as { result?: string; error?: { message?: string } }
+  if (body.error) throw new Error(body.error.message ?? 'Arbitrum RPC eth_call failed')
+  const raw = body.result
+  if (!raw || !/^0x[0-9a-fA-F]{64}$/.test(raw) || BigInt(raw) !== BigInt(1)) {
+    throw new SatoraSwapRejected('Arbitrum HTLC lock is not active on-chain for the expected swap terms')
+  }
+}
+
+export const computeCoordinatorCallsHash = (calls: readonly CoordinatorCall[]): `0x${string}` =>
+  keccak256(encodeAbiParameters(COORDINATOR_CALLS_PARAM, [calls]))
+
+export const buildRedeemDigest = (params: {
+  htlcAddress: `0x${string}`
+  htlcVersion: number
+  chainId: number
+  preimage: `0x${string}`
+  amount: bigint
+  token: `0x${string}`
+  sender: `0x${string}`
+  timelock: number
+  caller: `0x${string}`
+  destination: `0x${string}`
+  sweepToken: `0x${string}`
+  minAmountOut: bigint
+  callsHash: `0x${string}`
+}): `0x${string}` =>
+  hashTypedData({
+    domain: {
+      name: 'HTLCErc20',
+      version: String(params.htlcVersion),
+      chainId: params.chainId,
+      verifyingContract: params.htlcAddress,
+    },
+    types: {
+      Redeem: [
+        { name: 'preimage', type: 'bytes32' },
+        { name: 'amount', type: 'uint256' },
+        { name: 'token', type: 'address' },
+        { name: 'sender', type: 'address' },
+        { name: 'timelock', type: 'uint256' },
+        { name: 'caller', type: 'address' },
+        { name: 'destination', type: 'address' },
+        { name: 'sweepToken', type: 'address' },
+        { name: 'minAmountOut', type: 'uint256' },
+        { name: 'callsHash', type: 'bytes32' },
+      ],
+    },
+    primaryType: 'Redeem',
+    message: {
+      preimage: params.preimage,
+      amount: params.amount,
+      token: params.token,
+      sender: params.sender,
+      timelock: BigInt(params.timelock),
+      caller: params.caller,
+      destination: params.destination,
+      sweepToken: params.sweepToken,
+      minAmountOut: params.minAmountOut,
+      callsHash: params.callsHash,
+    },
+  })
+
+export const encodeRedeemAndExecuteCallData = (params: {
+  preimage: `0x${string}`
+  amount: bigint
+  token: `0x${string}`
+  sender: `0x${string}`
+  timelock: number
+  calls: readonly CoordinatorCall[]
+  sweepToken: `0x${string}`
+  minAmountOut: bigint
+  destination: `0x${string}`
+  v: number
+  r: `0x${string}`
+  s: `0x${string}`
+}): `0x${string}` =>
+  encodeFunctionData({
+    abi: REDEEM_AND_EXECUTE_ABI,
+    functionName: 'redeemAndExecute',
+    args: [
+      params.preimage,
+      params.amount,
+      params.token,
+      params.sender,
+      BigInt(params.timelock),
+      params.calls,
+      params.sweepToken,
+      params.minAmountOut,
+      params.destination,
+      params.v,
+      params.r,
+      params.s,
+    ],
+  })
+
+const keyToKernelOwnerSigner = (secretKey: Uint8Array): EvmSigner => {
+  const account = privateKeyToAccount(toHex(secretKey))
+  const unsupported = (method: string) => async (): Promise<never> => {
+    throw new Error(`keyToKernelOwnerSigner: ${method} is not supported on sponsored UserOp claim`)
+  }
+  return {
+    address: account.address,
+    chainId: ARBITRUM_CHAIN_ID,
+    signMessage: ({ raw }) => account.signMessage({ message: { raw: raw as `0x${string}` } }),
+    signTypedData: (typedData) =>
+      account.signTypedData({
+        domain: {
+          ...typedData.domain,
+          verifyingContract: typedData.domain.verifyingContract as `0x${string}` | undefined,
+        },
+        types: typedData.types,
+        primaryType: typedData.primaryType,
+        message: typedData.message,
+      }),
+    signAuthorization: async (auth) => {
+      const signed = await account.signAuthorization({
+        chainId: auth.chainId,
+        address: auth.contractAddress as `0x${string}`,
+        nonce: auth.nonce,
+      })
+      return {
+        r: signed.r,
+        s: signed.s,
+        v: signed.v !== undefined ? Number(signed.v) : undefined,
+        yParity: signed.yParity ?? 0,
+        chainId: signed.chainId,
+        address: signed.address,
+        nonce: signed.nonce,
+      }
+    },
+    sendTransaction: unsupported('sendTransaction'),
+    waitForReceipt: unsupported('waitForReceipt'),
+    getTransaction: unsupported('getTransaction'),
+    call: unsupported('call'),
+  }
+}
+
+interface DexCalldataFundResponse {
+  estimated_amount_out?: string
+  payload?: {
+    kind?: string
+    calls?: { target?: string; value?: string; data?: string }[]
+  }
+}
+
+const fetchVerifiedDexCalls = async (
+  terms: ToUsdcEvmTerms,
+  minPayoutFloor: bigint,
+  apiBaseUrl: string,
+): Promise<{ calls: CoordinatorCall[]; minAmountOut: bigint }> => {
+  const base = apiBaseUrl.replace(/\/+$/, '')
+  const res = await fetch(`${base}/dex-calldata/fund`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      from: { kind: 'evm', chain_id: ARBITRUM_CHAIN_ID, address: terms.lockToken },
+      to: { kind: 'evm', chain_id: ARBITRUM_CHAIN_ID, address: USDC_ARBITRUM_ADDRESS },
+      amount: { kind: 'exact_in', value: terms.expectedLockAmount },
+      sender: terms.coordinatorAddress,
+      slippage_bps: 100,
+    }),
+  })
+  if (!res.ok) throw new Error(`Failed to fetch /dex-calldata/fund: ${res.status}`)
+  const body = (await res.json()) as DexCalldataFundResponse
+  if (body.payload?.kind !== 'evm' || !Array.isArray(body.payload.calls) || body.payload.calls.length === 0) {
+    throw new SatoraSwapRejected('Satora returned invalid DEX calldata for claim')
+  }
+
+  const estRaw = String(body.estimated_amount_out ?? '')
+  if (!UINT_STRING_RE.test(estRaw)) {
+    throw new SatoraSwapRejected('Satora returned invalid estimated_amount_out')
+  }
+  const serverEstimate = BigInt(estRaw)
+  if (serverEstimate < minPayoutFloor) {
+    throw new SatoraSwapRejected(
+      `Satora claim output (${serverEstimate.toString()}) is below reviewed minimum (${minPayoutFloor.toString()})`,
+    )
+  }
+
+  const forbiddenTargets = new Set([terms.htlcAddress.toLowerCase(), terms.coordinatorAddress.toLowerCase()])
+  const calls: CoordinatorCall[] = body.payload.calls.map((entry) => {
+    const target = normalizeAddress(entry.target, 'DEX call target')
+    if (forbiddenTargets.has(target)) {
+      throw new SatoraSwapRejected(`DEX call targets protected Satora contract ${target}`)
+    }
+    const rawValue = String(entry.value ?? '0')
+    if (!UINT_STRING_RE.test(rawValue) || BigInt(rawValue) !== BigInt(0)) {
+      throw new SatoraSwapRejected('DEX call must not attach native value')
+    }
+    if (!entry.data || !HEX_DATA_RE.test(entry.data)) {
+      throw new SatoraSwapRejected('DEX call contains invalid hex data')
+    }
+    return { target, value: BigInt(0), data: entry.data as `0x${string}` }
+  })
+
+  return {
+    calls,
+    minAmountOut: serverEstimate > minPayoutFloor ? serverEstimate : minPayoutFloor,
+  }
+}
+
+/**
+ * Claims an `arkade_to_evm` swap directly after:
+ * 1. Verifying creation-time Arbitrum HTLC terms against local preimage/key,
+ *    wallet destination address, and compiled-in contract allowlists;
+ * 2. Verifying via the wallet's own Arbitrum RPC that the HTLC is active on-chain
+ *    with safe timelock margin;
+ * 3. Verifying DEX calldata and enforcing a local `minAmountOut` floor derived
+ *    from the reviewed `targetAmount`.
+ */
+export const claimVerifiedToUsdcSwap = async ({
+  storedSwap,
+  record,
+  destination,
+  nowSec = Math.floor(Date.now() / 1000),
+}: {
+  storedSwap: StoredSwap
+  record: UsdcSwapRecord
+  destination: string
+  nowSec?: number
+}): Promise<{ txHash: string }> => {
+  const preimageBytes = hexToBytes(strip0x(storedSwap.preimage))
+  if (preimageBytes.length !== 32) throw new SatoraSwapRejected('stored swap preimage is invalid')
+  const secretKeyBytes = hexToBytes(strip0x(storedSwap.secretKey))
+  if (secretKeyBytes.length !== 32) throw new SatoraSwapRejected('stored swap secret key is invalid')
+
+  const localHashLock = `0x${bytesToHex(sha256(preimageBytes))}`
+  const localClaimAddress = deriveEvmAddress(secretKeyBytes)
+  const expectedDestination = normalizeAddress(destination, 'wallet USDC address')
+
+  const evmTerms = record.evmTerms
+    ? verifyPinnedToUsdcEvmTerms(record.evmTerms, {
+        hashLock: localHashLock,
+        claimAddress: localClaimAddress,
+        destination: expectedDestination,
+      })
+    : verifyAndSnapshotToUsdcEvmTerms({
+        response: storedSwap.response as Partial<ArkadeToEvmSwapResponse>,
+        expectedHashLock: localHashLock,
+        expectedClaimAddress: localClaimAddress,
+        expectedDestination,
+        checkCreationLocktimeWindow: false,
+        nowSec,
+      })
+
+  const { rpcUrl, satoraApiUrl } = usdcConfig()
+  await verifyArbitrumHtlcActive(evmTerms, rpcUrl, nowSec)
+
+  const reviewedTarget = UINT_STRING_RE.test(record.targetAmount) ? BigInt(record.targetAmount) : BigInt(0)
+  const minPayoutFloor = computeMinClaimOutput(reviewedTarget)
+  const { calls, minAmountOut } = await fetchVerifiedDexCalls(
+    evmTerms,
+    minPayoutFloor,
+    satoraApiUrl ?? SATORA_DEFAULT_API_URL,
+  )
+
+  const preimageHex = `0x${bytesToHex(preimageBytes)}` as `0x${string}`
+  const callsHash = computeCoordinatorCallsHash(calls)
+  const digest = buildRedeemDigest({
+    htlcAddress: evmTerms.htlcAddress as `0x${string}`,
+    htlcVersion: evmTerms.htlcVersion,
+    chainId: ARBITRUM_CHAIN_ID,
+    preimage: preimageHex,
+    amount: BigInt(evmTerms.expectedLockAmount),
+    token: evmTerms.lockToken as `0x${string}`,
+    sender: evmTerms.serverEvmAddress as `0x${string}`,
+    timelock: evmTerms.refundLocktime,
+    caller: evmTerms.coordinatorAddress as `0x${string}`,
+    destination: evmTerms.destination as `0x${string}`,
+    sweepToken: USDC_ARBITRUM_ADDRESS as `0x${string}`,
+    minAmountOut,
+    callsHash,
+  })
+
+  const sig = signEvmDigest(secretKeyBytes, digest)
+  const data = encodeRedeemAndExecuteCallData({
+    preimage: preimageHex,
+    amount: BigInt(evmTerms.expectedLockAmount),
+    token: evmTerms.lockToken as `0x${string}`,
+    sender: evmTerms.serverEvmAddress as `0x${string}`,
+    timelock: evmTerms.refundLocktime,
+    calls,
+    sweepToken: USDC_ARBITRUM_ADDRESS as `0x${string}`,
+    minAmountOut,
+    destination: evmTerms.destination as `0x${string}`,
+    v: sig.v,
+    r: sig.r as `0x${string}`,
+    s: sig.s as `0x${string}`,
+  })
+
+  const signer = keyToKernelOwnerSigner(secretKeyBytes)
+  const { client } = await createSwapSmartAccountClient({
+    signer,
+    aa: { ...SATORA_DEFAULT_AA_CONFIG, rpcUrl },
+    chain: arbitrum,
+  })
+  const userOpHash = await client.sendUserOperation({
+    calls: [{ to: evmTerms.coordinatorAddress as `0x${string}`, data, value: BigInt(0) }],
+  })
+  const receipt = await client.waitForUserOperationReceipt({ hash: userOpHash })
+  if (!receipt.success) {
+    throw new Error(
+      `redeemAndExecute UserOp ${userOpHash} reverted on-chain (tx ${receipt.receipt.transactionHash})` +
+        (receipt.reason ? `: ${receipt.reason}` : ''),
+    )
+  }
+  return { txHash: receipt.receipt.transactionHash }
+}

@@ -145,6 +145,8 @@ const bigMin = (a: bigint, b: bigint): bigint => (a < b ? a : b)
 export const executeSatoraSwap = async ({
   session,
   arkServerUrl,
+  arkServerPubkey,
+  network,
   wallet,
   direction,
   quote,
@@ -152,6 +154,9 @@ export const executeSatoraSwap = async ({
 }: {
   session: UsdcSession
   arkServerUrl: string
+  /** Trusted Arkade server pubkey from `aspInfo.signerPubkey` (required to verify `toUsdc` VHTLCs). */
+  arkServerPubkey?: string
+  network?: string
   wallet: IWallet
   direction: UsdcSwapDirection
   quote: UsdcSwapQuote
@@ -169,7 +174,10 @@ export const executeSatoraSwap = async ({
   try {
     created =
       direction === 'toUsdc'
-        ? await satora.createToUsdcSwap(client, session, quote.sourceAmount, offchainAddr)
+        ? await satora.createToUsdcSwap(client, session, quote.sourceAmount, offchainAddr, {
+            arkServerPubkey: arkServerPubkey ?? '',
+            network,
+          })
         : { record: await satora.createToArkadeSwap(client, session, quote.sourceAmount, offchainAddr) }
     const terms = satora.createdTerms(created.record)
     try {

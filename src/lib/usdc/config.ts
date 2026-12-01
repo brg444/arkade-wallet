@@ -25,6 +25,45 @@ export const CIRCLE_PAYMASTER_V07 = '0x6C973eBe80dCD8660841D4356bf15c32460271C9'
 /** Upper bound on what one send permits the paymaster to pull for gas. */
 export const PAYMASTER_ALLOWANCE = BigInt(1_000_000) // 1 USDC
 
+export interface SatoraArbitrumDeployment {
+  readonly htlcAddress: `0x${string}`
+  readonly coordinatorAddress: `0x${string}`
+  readonly htlcVersion: number
+}
+
+/**
+ * Compiled-in allowlist of verified Satora Arbitrum One contracts
+ * (deterministic CREATE2 deployments from satoraHQ/lendaswap-contracts).
+ * Epoch 2 (HTLCErc20 v7 / HTLCCoordinator v5) is current; Epoch 1 (v6 / v4)
+ * remains allowlisted so in-flight swaps created under it still verify.
+ */
+export const SATORA_ARBITRUM_DEPLOYMENTS: readonly SatoraArbitrumDeployment[] = [
+  {
+    htlcAddress: '0x6C38bF44A327bf36BfbeFcedc514c0FB3Fec6748',
+    coordinatorAddress: '0xb79118233552d4b7eD5c8D2d1E2BbA7e8eecb71f',
+    htlcVersion: 7,
+  },
+  {
+    htlcAddress: '0xf12A26a6CEfc1F5a0772fAf09F94c5e5662a3948',
+    coordinatorAddress: '0xdb76F29f1d04D1202f56a34549869b070DFcBfF0',
+    htlcVersion: 6,
+  },
+] as const
+
+/** Arbitrum One BTC-pegged lock tokens accepted on Satora HTLCErc20 (tBTC current, WBTC legacy). */
+export const SATORA_ARBITRUM_LOCK_TOKENS: readonly `0x${string}`[] = [
+  '0x6c84a8f1c29108F47a79964b5Fe888D4f4D0dE40', // tBTC
+  '0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f', // WBTC
+] as const
+
+export const SATORA_DEFAULT_API_URL = 'https://api.satora.io'
+
+/** Sponsored Arbitrum AA config matching `@lendasat/lendaswap-sdk-pure` defaults. */
+export const SATORA_DEFAULT_AA_CONFIG = {
+  bundlerUrl: 'https://arb-mainnet.g.alchemy.com/v2/ZaG_75AoAHzPqzmys5jpD',
+  paymasterPolicyId: '878b1c90-5b53-4c9c-8892-6d7659dd2e72',
+} as const
+
 const DEFAULT_ARBITRUM_RPC_URL = 'https://arb1.arbitrum.io/rpc'
 const DEFAULT_ARBITRUM_BUNDLER_URL = 'https://public.pimlico.io/v2/42161/rpc'
 const DEFAULT_EXPLORER_URL = 'https://arbiscan.io'

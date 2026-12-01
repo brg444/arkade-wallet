@@ -439,18 +439,17 @@ describe('advancing a USD swap', () => {
     expect(swapPhase(exhausted)).toBe('failed')
   })
 
-  it('surfaces claim and claimArkade failures returned as { success: false }', async () => {
+  it('surfaces claim and claimArkade failures cleanly', async () => {
     const toUsdcClient = {
       getSwap: vi.fn(async () => swapResponse({ direction: 'arkade_to_evm', status: 'serverfunded' })),
-      claim: vi.fn(async () => ({ success: false, message: 'Swap not found in local storage.' })),
+      getStoredSwap: vi.fn(async () => null),
     } as unknown as Client
     await expect(
-      advanceUsdcSwap(
-        toUsdcClient,
-        makeFundedArkadeRecord({ direction: 'toUsdc', status: 'serverfunded' }),
-        advanceOptions,
-      ),
-    ).rejects.toThrow('Swap not found in local storage.')
+      advanceUsdcSwap(toUsdcClient, makeFundedArkadeRecord({ direction: 'toUsdc', status: 'serverfunded' }), {
+        ...advanceOptions,
+        evmAddress: '0x9858EfFD232B4033E47d90003D41EC34EcaEda94',
+      }),
+    ).rejects.toThrow('Swap swap-1 not found in local storage.')
 
     const toArkadeClient = {
       getSwap: vi.fn(async () => swapResponse({ direction: 'evm_to_arkade', status: 'serverfunded' })),
@@ -465,23 +464,35 @@ describe('advancing a USD swap', () => {
     ).rejects.toThrow('No VTXOs found at VHTLC.')
   })
 
-  it('falls back to a read-only getSwap when the swap is absent from IndexedDB', async () => {
-    const client = {
+  it('falls back to a read-only getSwap when a toArkade swap is absent from IndexedDB, and always polls toUsdc read-only', async () => {
+    const arkadeClient = {
       getSwap: vi.fn(async (_id: string, opts?: { updateStorage?: boolean }) => {
         if (opts?.updateStorage) throw new Error('Swap not found: swap-1')
-        return swapResponse({ direction: 'arkade_to_evm', status: 'expired' })
+        return swapResponse({ direction: 'evm_to_arkade', status: 'expired' })
       }),
     } as unknown as Client
 
-    const { record: next } = await advanceUsdcSwap(
-      client,
+    const { record: nextArkade } = await advanceUsdcSwap(
+      arkadeClient,
+      makeFundedArkadeRecord({ direction: 'toArkade', status: 'pending', funded: false }),
+      advanceOptions,
+    )
+    expect(arkadeClient.getSwap).toHaveBeenCalledWith('swap-1', { updateStorage: true })
+    expect(arkadeClient.getSwap).toHaveBeenCalledWith('swap-1', { updateStorage: false })
+    expect(nextArkade.status).toBe('expired')
+    expect(swapPhase(nextArkade)).toBe('failed')
+
+    const toUsdcClient = {
+      getSwap: vi.fn(async () => swapResponse({ direction: 'arkade_to_evm', status: 'expired' })),
+    } as unknown as Client
+    const { record: nextUsdc } = await advanceUsdcSwap(
+      toUsdcClient,
       makeFundedArkadeRecord({ direction: 'toUsdc', status: 'pending', funded: false }),
       advanceOptions,
     )
-    expect(client.getSwap).toHaveBeenCalledWith('swap-1', { updateStorage: true })
-    expect(client.getSwap).toHaveBeenCalledWith('swap-1', { updateStorage: false })
-    expect(next.status).toBe('expired')
-    expect(swapPhase(next)).toBe('failed')
+    expect(toUsdcClient.getSwap).toHaveBeenCalledTimes(1)
+    expect(toUsdcClient.getSwap).toHaveBeenCalledWith('swap-1', { updateStorage: false })
+    expect(nextUsdc.status).toBe('expired')
   })
 
   it('aborts continueRefund before submitting if a wallet reset landed during eligibility lookup', async () => {

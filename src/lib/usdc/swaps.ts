@@ -21,6 +21,25 @@ export type UsdcSwapPhase = 'pending' | 'complete' | 'refunded' | 'failed'
  */
 export type UsdcSwapContinuation = 'needed' | 'done' | 'unavailable'
 
+/**
+ * Creation-time Arbitrum HTLC parameters verified before funding a BTC → USD
+ * swap. Stored here immutably so later status polls cannot overwrite them
+ * before the wallet discloses its preimage on claim.
+ */
+export interface ToUsdcEvmTerms {
+  chainId: number
+  htlcAddress: string
+  coordinatorAddress: string
+  htlcVersion: number
+  lockToken: string
+  expectedLockAmount: string
+  serverEvmAddress: string
+  claimEvmAddress: string
+  destination: string
+  refundLocktime: number
+  hashLock: string
+}
+
 export interface UsdcSwapRecord {
   id: string
   direction: UsdcSwapDirection
@@ -61,6 +80,8 @@ export interface UsdcSwapRecord {
   /** Indexed before Satora's terms for it were read (a refund continued
    * right before a failure): its amounts are placeholders until then. */
   provisional?: boolean
+  /** Verified creation-time Arbitrum HTLC terms for a `toUsdc` swap. */
+  evmTerms?: ToUsdcEvmTerms
   error?: string
 }
 
@@ -170,6 +191,7 @@ export const mergeUsdcSwap = (existing: UsdcSwapRecord | undefined, incoming: Us
     counterparties: counterparties.length ? counterparties : undefined,
     arkadeTxid: incoming.arkadeTxid || existing.arkadeTxid || undefined,
     arkadeRefundTxid: incoming.arkadeRefundTxid || existing.arkadeRefundTxid || undefined,
+    evmTerms: existing.evmTerms ?? incoming.evmTerms,
   }
 }
 
@@ -248,6 +270,14 @@ export class UsdcStoreWiped extends Error {
   constructor() {
     super('the wallet was reset while a swap was being advanced')
     this.name = 'UsdcStoreWiped'
+  }
+}
+
+/** Satora returned swap parameters that failed local cryptographic or policy checks. Nothing was funded. */
+export class SatoraSwapRejected extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'SatoraSwapRejected'
   }
 }
 

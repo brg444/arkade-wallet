@@ -14,11 +14,20 @@
  *
  * Imported dynamically only: the SDK is large.
  */
-import { Asset, Client, IdbSwapStorage, IdbWalletStorage } from '@lendasat/lendaswap-sdk-pure'
+import {
+  Asset,
+  Client,
+  IdbSwapStorage,
+  IdbWalletStorage,
+  bytesToHex,
+  deriveEvmAddress,
+} from '@lendasat/lendaswap-sdk-pure'
 import { ARBITRUM_CHAIN_ID, USDC_ARBITRUM_ADDRESS, usdcConfig } from './config'
 import type { UsdcSession } from './keys'
+import { claimVerifiedToUsdcSwap, verifyAndSnapshotToUsdcEvmTerms, verifyToUsdcVhtlc } from './satoraVerify'
 import {
   CONTINUATION_WINDOW_MS,
+  SatoraSwapRejected,
   blindRefundDue,
   isRefundedStatus,
   isUnfundedStatus,
@@ -26,6 +35,7 @@ import {
   needsContinuation,
   needsRefund,
   registerSatoraLifecycle,
+  type ToUsdcEvmTerms,
   type UsdcSwapDirection,
   type UsdcSwapRecord,
 } from './swaps'
@@ -159,20 +169,39 @@ export const createdTerms = (record: Pick<UsdcSwapRecord, 'sourceAmount' | 'targ
   targetAmount: toBigInt(record.targetAmount),
 })
 
-/** Creates a Bitcoin → USDC swap. The caller funds it from the Arkade wallet. */
+/**
+ * Creates a Bitcoin → USDC swap and locally verifies the Arkade VHTLC address,
+ * timelock/delay bounds, and Arbitrum HTLC contract terms before anything is
+ * funded. Rejects and deletes the unfunded swap from Satora's store on any mismatch.
+ */
 export const createToUsdcSwap = async (
   client: Client,
   session: UsdcSession,
   sats: bigint,
   refundArkAddress: string,
+  { arkServerPubkey, network }: { arkServerPubkey: string; network?: string },
 ): Promise<ToUsdcSwap> => {
-  const { response } = await client.createArkadeToEvmSwapGeneric({
+  const { response, swapParams } = await client.createArkadeToEvmSwapGeneric({
     targetAddress: session.address,
     tokenAddress: USDC_ARBITRUM_ADDRESS,
     evmChainId: ARBITRUM_CHAIN_ID,
     sourceAmount: sats,
     gasless: true,
   })
+  let evmTerms: ToUsdcEvmTerms
+  try {
+    verifyToUsdcVhtlc({ response, swapParams, arkServerPubkey, network })
+    evmTerms = verifyAndSnapshotToUsdcEvmTerms({
+      response,
+      expectedHashLock: `0x${bytesToHex(swapParams.preimageHash)}`,
+      expectedClaimAddress: deriveEvmAddress(swapParams.secretKey),
+      expectedDestination: session.address,
+      checkCreationLocktimeWindow: true,
+    })
+  } catch (err) {
+    await forgetUnfundedSwap(client, response.id)
+    throw err
+  }
   const now = Date.now()
   return {
     vhtlcAddress: response.btc_vhtlc_address,
@@ -188,6 +217,7 @@ export const createToUsdcSwap = async (
       arkAddress: refundArkAddress,
       funded: false,
       counterparties: swapContracts(response),
+      evmTerms,
     },
   }
 }
@@ -313,6 +343,8 @@ export interface AdvanceOptions {
   persist: (record: UsdcSwapRecord) => void
   /** Where a refund goes when the record carries no address of its own. */
   arkAddress: string
+  /** This wallet's Arbitrum USDC address: the only allowed payout destination for `toUsdc` claims. */
+  evmAddress?: string
   /** Throws (e.g. {@link UsdcStoreWiped}) if a wallet reset invalidated this pass. */
   assertLive?: () => void
 }
@@ -328,12 +360,12 @@ const assertSdkOk = (result: { success?: boolean; message?: string } | undefined
 }
 
 /**
- * Reads Satora's latest state for a swap, updating Satora's local store when
- * it still holds that swap. If the swap is absent from IndexedDB (evicted or
- * deleted separately from localStorage), fall back to a read-only fetch so the
- * record can still settle to its terminal state instead of wedging forever.
+ * Reads Satora's latest state for a swap. For `toUsdc` swaps we always fetch
+ * read-only (`updateStorage: false`) so status polls can never overwrite the
+ * creation-time contract terms stored in IndexedDB.
  */
-const fetchSwap = async (client: Client, id: string): Promise<AnySwap> => {
+const fetchSwap = async (client: Client, id: string, updateStorage = true): Promise<AnySwap> => {
+  if (!updateStorage) return client.getSwap(id, { updateStorage: false })
   try {
     return await client.getSwap(id, { updateStorage: true })
   } catch (err) {
@@ -437,7 +469,8 @@ export const advanceUsdcSwap = async (
   options: AdvanceOptions,
 ): Promise<{ record: UsdcSwapRecord; continued?: UsdcSwapRecord }> => {
   const { persist, arkAddress, assertLive } = options
-  const swap = await fetchSwap(client, record.id)
+  const allowStorageUpdate = record.direction !== 'toUsdc'
+  const swap = await fetchSwap(client, record.id, allowStorageUpdate)
   assertLive?.()
   let next: UsdcSwapRecord = {
     ...record,
@@ -474,14 +507,18 @@ export const advanceUsdcSwap = async (
     assertLive?.()
     let claimTxid: string | undefined
     if (next.direction === 'toUsdc') {
-      assertSdkOk(await client.claim(next.id), 'USDC claim failed')
+      const destination = options.evmAddress ?? next.evmTerms?.destination
+      if (!destination) throw new SatoraSwapRejected('missing wallet USDC destination address for claim')
+      const storedSwap = await client.getStoredSwap(next.id)
+      if (!storedSwap) throw new Error(`Swap ${next.id} not found in local storage.`)
+      await claimVerifiedToUsdcSwap({ storedSwap, record: next, destination })
     } else {
       const claimRes = await client.claimArkade(next.id, { destinationAddress: next.arkAddress || arkAddress })
       assertSdkOk(claimRes, 'Arkade claim failed')
       claimTxid = claimRes?.txId || undefined
     }
     assertLive?.()
-    const after = await fetchSwap(client, next.id)
+    const after = await fetchSwap(client, next.id, allowStorageUpdate)
     const arkadeTxid = claimTxid ?? next.arkadeTxid ?? arkadeTxidFromSwap(next.direction, after)
     return {
       record: { ...next, status: after.status, ...(arkadeTxid ? { arkadeTxid } : {}), updatedAt: Date.now() },
@@ -502,7 +539,7 @@ export const advanceUsdcSwap = async (
       assertSdkOk(refundRes, 'Arkade refund failed')
       const arkadeRefundTxid = (refundRes as { txId?: string } | undefined)?.txId || next.arkadeRefundTxid
       assertLive?.()
-      const after = await fetchSwap(client, next.id)
+      const after = await fetchSwap(client, next.id, allowStorageUpdate)
       return {
         record: {
           ...next,

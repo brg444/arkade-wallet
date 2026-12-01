@@ -48,12 +48,19 @@ The Satora and ZeroDev code paths load in their own chunk, only when the USD scr
 
 - **Before funding.** Creating a swap prices it afresh, so the created swap is checked against the reviewed
   quote first: it must ask for exactly the reviewed amount and pay out no less than the reviewed figure,
-  within 1%. Otherwise nothing is sent and the composer asks for a fresh review.
+  within 1%. For Bitcoin to USD swaps, the wallet also reconstructs the Arkade VHTLC address locally from its
+  preimage hash, refund key, and trusted Arkade server pubkey, bounds refund locktimes and unilateral delays,
+  and checks the Arbitrum HTLC, coordinator, lock token, and payout destination against compiled-in allowlists
+  before snapshotting those terms immutably. Otherwise nothing is sent, the unfunded swap is deleted, and the
+  composer asks for a fresh review.
 - **Around funding.** The record is saved, marked as attempting funding, before the funding call goes out,
   and the resume loop is held off it until the call returns. `funded` only ever moves forward when two
   writers save the same record. A funding call that fails where the wallet cannot tell whether it landed
   closes the review and points at the USD activity, and Confirm is never offered a second time for it.
-- **After funding.** A swap that only attempted funding is still refunded when it cannot complete, for a
+- **After funding.** Bitcoin to USD swaps poll status read-only (never overwriting creation-time terms in
+  IndexedDB); before disclosing the preimage on claim, the wallet verifies via its own Arbitrum RPC that the
+  expected HTLC is active on-chain with safe timelock margin and enforces a local minimum USDC output floor
+  derived from the reviewed payout. A swap that only attempted funding is still refunded when it cannot complete, for a
   bounded number of tries spaced over more than a day, and Satora's own record of the funding transaction
   counts even on a swap it has expired. Claim and Arkade-refund results are checked for `{ success: false }`
   so a rejected attempt never marks an unfunded swap funded. A USD to Bitcoin swap is refunded with Satora's

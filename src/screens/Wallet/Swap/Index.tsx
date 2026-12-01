@@ -628,6 +628,8 @@ export default function WalletSwap() {
         await executeSatoraSwap({
           session: usdc.session,
           arkServerUrl: aspInfo.url,
+          arkServerPubkey: aspInfo.signerPubkey,
+          network: aspInfo.network,
           wallet: svcWallet,
           direction: satoraDirection,
           quote: satoraQuote,

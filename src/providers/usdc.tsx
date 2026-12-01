@@ -243,6 +243,7 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
           const { record: next, continued } = await advanceUsdcSwap(client, record, {
             persist: write,
             arkAddress: offchainAddr,
+            evmAddress: session.address,
             assertLive,
           })
           write(next)
