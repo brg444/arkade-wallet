@@ -1,6 +1,14 @@
-import { ArkAddress, type IWallet } from '@arkade-os/sdk'
+import { ArkAddress, type ExtendedVirtualCoin, type IWallet } from '@arkade-os/sdk'
 import { sendOffChain } from '../asp'
-import { PAIR, PREDICT_LOCK_S, PREDICT_READ_FEE, QUOTE_TTL_S, type PredictConfig, type PredictKind } from './constants'
+import {
+  DUST_SATS,
+  PAIR,
+  PREDICT_LOCK_S,
+  PREDICT_READ_FEE,
+  QUOTE_TTL_S,
+  type PredictConfig,
+  type PredictKind,
+} from './constants'
 import { backupKeyMatches, bindPredictContracts, oracleKeyMatches, verifiedSignerKey } from './contracts'
 import { registerPredictExecutorDelegations } from './executor'
 import { bytesToHex, hexToBytes, xOnly } from './hex'
@@ -66,6 +74,73 @@ export interface PredictEngine {
   }>
   refundVoidPosition(position: PredictPosition): Promise<{ result: string; txid?: string }>
   reboardPosition(position: PredictPosition): Promise<{ result: 'reboarded' | 'missing'; commitmentTxid?: string }>
+}
+
+/**
+ * Pick a single plain (non-asset) VTXO covering `targetAmount` with minimal
+ * leftover change so a partial bet doesn't tie up an oversized or asset-bearing
+ * coin. Prefers an exact match (`value === targetAmount`), then the smallest
+ * coin with valid change (`>= minChange`), breaking ties by soonest expiry.
+ */
+export function pickSmallestFitVtxo<T extends Pick<ExtendedVirtualCoin, 'value' | 'expiresAt' | 'assets'>>(
+  vtxos: readonly T[],
+  targetAmount: number,
+  minChange = Number(DUST_SATS),
+): T | undefined {
+  if (!Number.isSafeInteger(targetAmount) || targetAmount <= 0) return undefined
+  const expiryOf = (vtxo: T) => vtxo.expiresAt?.getTime() ?? Number.POSITIVE_INFINITY
+  let best: T | undefined
+  for (const vtxo of vtxos) {
+    if (vtxo.assets && vtxo.assets.length > 0) continue
+    const fitsExact = vtxo.value === targetAmount
+    const fitsWithChange = vtxo.value >= targetAmount + minChange
+    if (!fitsExact && !fitsWithChange) continue
+    if (!best) {
+      best = vtxo
+      continue
+    }
+    if (vtxo.value !== best.value) {
+      if (vtxo.value < best.value) best = vtxo
+      continue
+    }
+    if (expiryOf(vtxo) < expiryOf(best)) {
+      best = vtxo
+    }
+  }
+  return best
+}
+
+const isPreSubmitSelectionError = (err: unknown): boolean => {
+  if (!(err instanceof Error)) return false
+  if (err.name === 'VtxoReservedError') return true
+  return err.message.includes('send({ selectedVtxos }):')
+}
+
+export async function fundPredictOffChain(wallet: IWallet, amount: number, address: string): Promise<string> {
+  let picked: ExtendedVirtualCoin | undefined
+  if (typeof wallet.getSpendableVtxos === 'function') {
+    try {
+      const spendable = await wallet.getSpendableVtxos({
+        withRecoverable: false,
+        genericallySpendableOnly: true,
+      })
+      picked = pickSmallestFitVtxo(spendable, amount)
+    } catch {
+      // Fall back to default SDK coin selection if reading spendable VTXOs fails.
+    }
+  }
+  if (picked) {
+    try {
+      return await wallet.send({
+        recipients: [{ address, amount }],
+        selectedVtxos: [picked],
+        maxChangeFee: 0,
+      })
+    } catch (err) {
+      if (!isPreSubmitSelectionError(err)) throw err
+    }
+  }
+  return sendOffChain(wallet, amount, address)
 }
 
 export function createLivePredictEngine(config: PredictConfig, svcWallet: IWallet | undefined): PredictEngine {
@@ -219,7 +294,7 @@ export function createLivePredictEngine(config: PredictConfig, svcWallet: IWalle
 
     async fundQuote(quote, holderAddress, holderPubkey) {
       if (!svcWallet) throw new Error('Wallet is not ready')
-      const fundingTxid = await sendOffChain(svcWallet, Number(quote.stakeSats), quote.intentAddress)
+      const fundingTxid = await fundPredictOffChain(svcWallet, Number(quote.stakeSats), quote.intentAddress)
 
       // Fire-and-forget best-effort executord delegations so unfilled intents auto-refund & vaults reboard.
       void (async () => {

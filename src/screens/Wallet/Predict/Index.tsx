@@ -30,7 +30,7 @@ type View = { name: 'market' } | { name: 'positions' } | { name: 'position'; id:
 
 export default function Predict() {
   const { fromFiat } = useContext(FiatContext)
-  const { availableBalance } = useContext(WalletContext)
+  const { availableBalance, balance, balanceBreakdown } = useContext(WalletContext)
   const { t } = useTranslation()
 
   const {
@@ -77,13 +77,25 @@ export default function Predict() {
   const belowMin = stakeSats < stakeMin
   const aboveMax = stakeSats > stakeMax
   const overBalance = !config.demoMode && stakeSats > BigInt(availableBalance)
+  const overBalanceMessage = (() => {
+    if (!overBalance) return ''
+    if (balance <= availableBalance) return t('send.insufficientFunds')
+    const available = prettyNumber(availableBalance)
+    const settling = (balanceBreakdown?.pendingSettlement ?? 0) + (balanceBreakdown?.reserved ?? 0)
+    if (settling > 0) return t('predict.insufficientSettling', { available, amount: prettyNumber(settling) })
+    const swapLocked = balanceBreakdown?.contractLocked ?? 0
+    if (swapLocked > 0) return t('predict.insufficientSwapLocked', { available, amount: prettyNumber(swapLocked) })
+    const boarding = balanceBreakdown?.boarding ?? 0
+    if (boarding > 0) return t('predict.insufficientBoarding', { available, amount: prettyNumber(boarding) })
+    const recoverable = balanceBreakdown?.recoverable ?? 0
+    if (recoverable > 0) return t('predict.insufficientRecoverable', { available, amount: prettyNumber(recoverable) })
+    return t('predict.insufficientAvailable', { available })
+  })()
   const stakeError = belowMin
     ? t('predict.stakeBelowMin', { min: prettyNumber(Number(stakeMin)) })
     : aboveMax
       ? t('predict.stakeAboveMax', { max: prettyNumber(Number(stakeMax)) })
-      : overBalance
-        ? t('send.insufficientFunds')
-        : ''
+      : overBalanceMessage
 
   const multiplier = kind === 2 ? higherMultiplier : lowerMultiplier
   const estimate = useMemo(() => {

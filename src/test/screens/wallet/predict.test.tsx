@@ -1,7 +1,8 @@
 import { toXOnlySignerHex } from '@arkade-os/sdk'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DesktopWalletShell from '../../../components/DesktopWalletShell'
+import { usePredict } from '../../../hooks/usePredict'
 import { AspContext } from '../../../providers/asp'
 import { ConfigContext } from '../../../providers/config'
 import { NavigationContext, Pages } from '../../../providers/navigation'
@@ -37,18 +38,41 @@ vi.mock('../../../lib/predict/marketFeed', async (importOriginal) => {
   }
 })
 
+vi.mock('../../../lib/predict/nostrRfq', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../lib/predict/nostrRfq')>()
+  return {
+    ...actual,
+    watchNostrPredictPositions: vi.fn(() => ({ close: () => {} })),
+  }
+})
+
+let mockDemoMode = true
+
 vi.mock('../../../lib/predict/constants', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../lib/predict/constants')>()
   return {
     ...actual,
     getPredictConfig: (network?: string | null, arkServerUrl?: string) => ({
       ...actual.getPredictConfig(network, arkServerUrl),
-      demoMode: true,
+      demoMode: mockDemoMode,
     }),
   }
 })
 
-function renderPredict(balance = 500_000) {
+function renderPredict(
+  balance = 500_000,
+  overrides?: {
+    availableBalance?: number
+    balanceBreakdown?: {
+      pendingSettlement: number
+      contractLocked: number
+      reserved: number
+      recoverable: number
+      boarding: number
+    }
+    reloadWallet?: () => Promise<void>
+  },
+) {
   const svcWallet = {
     ...mockSvcWallet,
     getAddress: () => Promise.resolve('ark1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'),
@@ -64,7 +88,9 @@ function renderPredict(balance = 500_000) {
               value={{
                 ...mockWalletContextValue,
                 balance,
-                availableBalance: balance,
+                availableBalance: overrides?.availableBalance ?? balance,
+                balanceBreakdown: overrides?.balanceBreakdown,
+                reloadWallet: overrides?.reloadWallet ?? mockWalletContextValue.reloadWallet,
                 svcWallet: svcWallet as any,
                 wallet: { ...mockWalletContextValue.wallet, pubkey: '02'.repeat(33).slice(0, 66) },
               }}
@@ -83,6 +109,7 @@ describe('Predict screen & desktop navigation', () => {
   const openWindow = Math.ceil(Date.now() / 1000 / 300) * 300 + 30
 
   beforeEach(() => {
+    mockDemoMode = true
     localStorage.clear()
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(openWindow * 1000)
@@ -291,5 +318,88 @@ describe('Predict screen & desktop navigation', () => {
     expect(row).toHaveTextContent('Won')
     expect(row).toHaveTextContent('25,000 in')
     expect(row).not.toHaveTextContent('The desk didn’t fill it')
+  })
+
+  it('explains when balance is temporarily settling instead of showing bare Insufficient funds', async () => {
+    mockDemoMode = false
+    localStorage.setItem('arkade-predict-intro-v1', '1')
+    renderPredict(70_000, {
+      availableBalance: 20_000,
+      balanceBreakdown: {
+        pendingSettlement: 50_000,
+        contractLocked: 0,
+        reserved: 0,
+        recoverable: 0,
+        boarding: 0,
+      },
+    })
+    await waitFor(() => expect(screen.getByTestId('predict-spot-price')).toHaveTextContent('$65,000.00'))
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Only 20,000 sats available right now (50,000 sats settling).')
+    expect(screen.getByRole('button', { name: 'Review prediction' })).toBeDisabled()
+  })
+
+  it('triggers reloadWallet immediately after funding a live prediction', async () => {
+    mockDemoMode = false
+    const reloadWallet = vi.fn().mockResolvedValue(undefined)
+    const send = vi.fn().mockResolvedValue('fund-tx-1')
+    const svcWallet = {
+      ...mockSvcWallet,
+      getAddress: () => Promise.resolve('ark1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'),
+      getSpendableVtxos: vi.fn().mockResolvedValue([]),
+      send,
+    }
+    let captured: ReturnType<typeof usePredict> | undefined
+    function Capture() {
+      captured = usePredict()
+      return null
+    }
+    render(
+      <AspContext.Provider
+        value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+      >
+        <WalletContext.Provider
+          value={{
+            ...mockWalletContextValue,
+            balance: 100_000,
+            availableBalance: 100_000,
+            reloadWallet,
+            svcWallet: svcWallet as any,
+            wallet: { ...mockWalletContextValue.wallet, pubkey: '02'.repeat(33).slice(0, 66) },
+          }}
+        >
+          <Capture />
+        </WalletContext.Provider>
+      </AspContext.Provider>,
+    )
+
+    await waitFor(() => expect(captured?.holderAddress).toBeTruthy())
+
+    await act(async () => {
+      await captured!.fundQuote({
+        rfqId: 'rfq-1',
+        deskName: 'COINFLIP',
+        deskPkHex: '0'.repeat(64),
+        backupPkHex: '1'.repeat(64),
+        kind: 2,
+        lineCents: 6_500_000,
+        stakeSats: 25_000n,
+        payoutSats: 47_500n,
+        multiplier: 1.9,
+        validUntil: openWindow + 30,
+        deadline: openWindow + 120,
+        expiry: openWindow + 300,
+        exit: 605_184,
+        voidAfter: 86_400,
+        fallbackDelay: 605_184,
+        finalExitDelay: 691_200,
+        oraclePkHex: '2'.repeat(64),
+        intentAddress: 'ark1intent',
+        vaultAddress: 'ark1vault',
+      })
+    })
+
+    expect(send).toHaveBeenCalledWith({ address: 'ark1intent', amount: 25_000 })
+    expect(reloadWallet).toHaveBeenCalledTimes(1)
   })
 })
