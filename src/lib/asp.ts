@@ -11,6 +11,7 @@ import {
   IVtxoManager,
   Asset,
   ArkError,
+  ArkadeInfo,
   DelegateInfo,
   toXOnlySignerHex,
   isVtxoSpent,
@@ -19,13 +20,22 @@ import {
   IntentFeeConfig,
 } from '@arkade-os/sdk'
 import { Addresses, Tx, Vtxo } from './types'
-import { AspInfo } from '../providers/asp'
 import { consoleError } from './logs'
 import { getConfirmedAndNotExpiredUtxos } from './utxo'
 import * as Sentry from '@sentry/react'
 import { hex } from '@scure/base'
 import { arkTransactionToTx, sortLocalTxs } from './transactionHistory'
 import { walletFingerprint } from './sentry'
+
+export type AspInfo = ArkadeInfo & {
+  unreachable: boolean
+  url: string
+  // Set when the server rejected us with BUILD_VERSION_TOO_OLD: the client is
+  // too old to talk to this server (it fails even getInfo, so it also reads as
+  // `unreachable`). `minBuildVersion` is the server's advertised minimum, if any.
+  outdated?: boolean
+  minBuildVersion?: string
+}
 
 const emptyFees: FeeInfo = {
   intentFee: { offchainInput: '', offchainOutput: '', onchainInput: '', onchainOutput: '' },

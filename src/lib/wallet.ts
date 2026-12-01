@@ -1,6 +1,6 @@
 import { HDKey } from '@scure/bip32'
 import { Vtxo } from './types'
-import { AspInfo } from '../providers/asp'
+import type { AspInfo } from './asp'
 import { getConfirmedAndNotExpiredUtxos } from './utxo'
 import { IWallet } from '@arkade-os/sdk'
 import { Indexer } from './indexer'

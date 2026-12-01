@@ -1,5 +1,5 @@
 import { RestIndexerProvider } from '@arkade-os/sdk'
-import { AspInfo } from '../providers/asp'
+import type { AspInfo } from './asp'
 
 const STORAGE_KEY = 'commitmentTxs'
 

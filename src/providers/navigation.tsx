@@ -1,44 +1,4 @@
-import { lazy, ReactNode, Suspense, createContext, useCallback, useEffect, useRef, useState } from 'react'
-import Init from '../screens/Init/Init'
-import InitConnect from '../screens/Init/Connect'
-import InitRestore from '../screens/Init/Restore'
-import InitPassword from '../screens/Init/Password'
-import LoadingLogo from '../components/LoadingLogo'
-import NotesRedeem from '../screens/Wallet/Notes/Redeem'
-import NotesForm from '../screens/Wallet/Notes/Form'
-import NotesSuccess from '../screens/Wallet/Notes/Success'
-import ReceiveQRCode from '../screens/Wallet/Receive/QrCode'
-import ReceiveSuccess from '../screens/Wallet/Receive/Success'
-import SendForm from '../screens/Wallet/Send/Form'
-import SendDetails from '../screens/Wallet/Send/Details'
-import SendSuccess from '../screens/Wallet/Send/Success'
-import Transaction from '../screens/Wallet/Transaction'
-import Unlock from '../screens/Wallet/Unlock'
-import Activity from '../screens/Wallet/Activity'
-import Vtxos from '../screens/Settings/Vtxos'
-import Wallet from '../screens/Wallet/Index'
-import BitcoinDetail from '../screens/Wallet/BitcoinDetail'
-import AccountDetail from '../screens/Wallet/AccountDetail'
-import WalletSwap from '../screens/Wallet/Swap/Index'
-import Settings from '../screens/Settings/Index'
-
-const Predict = lazy(() => import('../screens/Wallet/Predict/Index'))
-const Usdc = lazy(() => import('../screens/Wallet/Usdc/Index'))
-
-import InitSuccess from '../screens/Init/Success'
-import AppAssets from '../screens/Apps/Assets/Index'
-import AppAssetDetail from '../screens/Apps/Assets/Detail'
-import AppAssetImport from '../screens/Apps/Assets/Import'
-import AppAssetMint from '../screens/Apps/Assets/Mint'
-import AppAssetMintSuccess from '../screens/Apps/Assets/MintSuccess'
-import AppAssetReissue from '../screens/Apps/Assets/Reissue'
-import AppAssetBurn from '../screens/Apps/Assets/Burn'
-import AppAssetsSettings from '../screens/Apps/Assets/Settings'
-import AppDfx from '../screens/Apps/Dfx/Index'
-import InAppBrowser from '../screens/Wallet/InAppBrowser'
-import Unavailable from '../screens/Wallet/Unavailable'
-import AppIntentScreen from '../screens/AppIntent/Index'
-import WalletScan from '@/screens/Wallet/Scan'
+import { ReactNode, createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isIOS } from '../lib/browser'
 
 export type NavigationDirection = 'forward' | 'back' | 'none'
@@ -109,97 +69,6 @@ export const subNavHandler = {
   goBack: (_fromButton: boolean) => {},
   getDepth: () => 0,
   reset: () => {},
-}
-
-export const pageComponent = (page: Pages): JSX.Element => {
-  switch (page) {
-    case Pages.Activity:
-      return <Activity />
-    case Pages.AccountDetail:
-      return <AccountDetail />
-    case Pages.BitcoinDetail:
-      return <BitcoinDetail />
-    case Pages.AppAssets:
-      return <AppAssets />
-    case Pages.AppAssetDetail:
-      return <AppAssetDetail />
-    case Pages.AppAssetImport:
-      return <AppAssetImport />
-    case Pages.AppAssetMint:
-      return <AppAssetMint />
-    case Pages.AppAssetMintSuccess:
-      return <AppAssetMintSuccess />
-    case Pages.AppAssetReissue:
-      return <AppAssetReissue />
-    case Pages.AppAssetBurn:
-      return <AppAssetBurn />
-    case Pages.AppAssetsSettings:
-      return <AppAssetsSettings />
-    case Pages.AppDfx:
-      return <AppDfx />
-    case Pages.AppIntent:
-      return <AppIntentScreen />
-    case Pages.Init:
-      return <Init />
-    case Pages.InitConnect:
-      return <InitConnect />
-    case Pages.InitRestore:
-      return <InitRestore />
-    case Pages.InitPassword:
-      return <InitPassword />
-    case Pages.InAppBrowser:
-      return <InAppBrowser />
-    case Pages.InitSuccess:
-      return <InitSuccess />
-    case Pages.Loading:
-      return <LoadingLogo />
-    case Pages.NotesRedeem:
-      return <NotesRedeem />
-    case Pages.NotesForm:
-      return <NotesForm />
-    case Pages.NotesSuccess:
-      return <NotesSuccess />
-    case Pages.Predict:
-      return (
-        <Suspense fallback={<LoadingLogo />}>
-          <Predict />
-        </Suspense>
-      )
-    case Pages.ReceiveQRCode:
-      return <ReceiveQRCode />
-    case Pages.ReceiveSuccess:
-      return <ReceiveSuccess />
-    case Pages.SendForm:
-      return <SendForm />
-    case Pages.SendDetails:
-      return <SendDetails />
-    case Pages.SendSuccess:
-      return <SendSuccess />
-    case Pages.Settings:
-      return <Settings />
-    case Pages.Transaction:
-      return <Transaction />
-    case Pages.Unavailable:
-      return <Unavailable />
-    case Pages.Unlock:
-      return <Unlock />
-    case Pages.Usdc:
-      return (
-        <Suspense fallback={<LoadingLogo />}>
-          <Usdc />
-        </Suspense>
-      )
-    case Pages.Vtxos:
-      return <Vtxos />
-    case Pages.Wallet:
-      return <Wallet />
-    case Pages.WalletScan:
-      return <WalletScan />
-    case Pages.WalletSwap:
-      return <WalletSwap />
-    default:
-      return <></>
-  }
 }
 
 interface NavigationContextProps {
@@ -352,9 +221,10 @@ export const NavigationProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [navigate])
 
-  return (
-    <NavigationContext.Provider value={{ cover, direction, goBack, isInitialLoad, navigate, replace, screen }}>
-      {children}
-    </NavigationContext.Provider>
+  const value = useMemo(
+    () => ({ cover, direction, goBack, isInitialLoad, navigate, replace, screen }),
+    [cover, direction, goBack, isInitialLoad, navigate, replace, screen],
   )
+
+  return <NavigationContext.Provider value={value}>{children}</NavigationContext.Provider>
 }

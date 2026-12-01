@@ -1,4 +1,4 @@
-import { ReactNode, createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { consoleError } from '../lib/logs'
 import { hasMnemonic } from '../lib/mnemonic'
 import { fetchUsdcTransfers, readUsdcBalance, type UsdcTransfer } from '../lib/usdc/chain'
@@ -276,20 +276,19 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [session, available, hasPending, arkServerUrl, svcWallet, refresh, runExclusive])
 
-  return (
-    <UsdcContext.Provider
-      value={{
-        available,
-        session: available ? session : undefined,
-        address,
-        balance,
-        transfers,
-        swaps,
-        refresh,
-        recordSwap,
-      }}
-    >
-      {children}
-    </UsdcContext.Provider>
+  const value = useMemo(
+    () => ({
+      available,
+      session: available ? session : undefined,
+      address,
+      balance,
+      transfers,
+      swaps,
+      refresh,
+      recordSwap,
+    }),
+    [available, session, address, balance, transfers, swaps, refresh, recordSwap],
   )
+
+  return <UsdcContext.Provider value={value}>{children}</UsdcContext.Provider>
 }

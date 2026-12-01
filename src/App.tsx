@@ -1,6 +1,7 @@
 import { AnimatePresence } from 'framer-motion'
 import { ConfigContext } from './providers/config'
-import { NavigationContext, pageComponent, Pages } from './providers/navigation'
+import { NavigationContext, Pages } from './providers/navigation'
+import { pageComponent } from './screens/routes'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { isInAppBrowser } from './lib/browser'
 import { detectJSCapabilities } from './lib/jsCapabilities'

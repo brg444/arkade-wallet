@@ -1,5 +1,5 @@
 import type { WalletBalance } from '@arkade-os/sdk'
-import type { AspInfo } from '../providers/asp'
+import type { AspInfo } from './asp'
 import type { FiatPrices } from './fiat'
 import type { Tx } from './types'
 import { getStorageItem, setStorageItemSafely } from './storage'
