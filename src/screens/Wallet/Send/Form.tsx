@@ -67,6 +67,7 @@ import {
   designatedAccountCurrency,
   normalizeAssetMinorUnits,
   rawAssetPresentation,
+  resolveAccountSendAssets,
   verifiedDesignatedCurrency,
 } from '../../../lib/accountAssets'
 import {
@@ -411,6 +412,35 @@ export default function SendForm() {
         const { address, arkAddress, invoice, lnUrl, satoshis, assetId, assetAmount } = decodeBip21(recipient.trim())
         if (!address && !arkAddress && !invoice && !lnUrl) return setRecipientError(t('send.unableToParseBip21'))
         if (assetId) {
+          const currentAccount = sendInfoRef.current.account
+          if (currentAccount) {
+            if (assetId !== currentAccount.source.assetId && assetId !== currentAccount.assetId) {
+              setSendInfo((prev) => ({ ...prev, ...noTarget }))
+              return setRecipientError(t('send.wrongAccountAsset'))
+            }
+            const nextAccountAmount = assetAmount ? unitsToAtomic(assetAmount, currentAccount.decimals) : undefined
+            if (nextAccountAmount !== undefined) {
+              setAmountTextValue(atomicToUnits(nextAccountAmount, currentAccount.decimals))
+            }
+            return setSendInfo((prev) => {
+              const account = prev.account
+              if (!account) return prev
+              const accountAmount = nextAccountAmount ?? account.amount
+              const sourceAmount = normalizeAssetMinorUnits(accountAmount, account.decimals, account.source.decimals)
+              return {
+                ...prev,
+                address,
+                arkAddress,
+                invoice,
+                lnUrl: undefined,
+                recipient,
+                satoshis: 0,
+                account: { ...account, amount: accountAmount },
+                assets: [{ assetId: account.source.assetId, amount: sourceAmount }],
+                pendingLnSend: invoice === prev.invoice ? prev.pendingLnSend : undefined,
+              }
+            })
+          }
           let found = assetOptions.find((a) => a.assetId === assetId)
           if (!found) {
             let meta: AssetDetails | undefined = assetMetadataCache.get(assetId)
@@ -460,7 +490,7 @@ export default function SendForm() {
           satoshis: satoshis ?? prev.satoshis,
           pendingLnSend: invoice && invoice === prev.invoice ? prev.pendingLnSend : undefined,
         }))
-        if (satoshis) setAmountTextValue(getTextValue(satoshis))
+        if (satoshis && !isAssetSend) setAmountTextValue(getTextValue(satoshis))
         return
       }
       if (isValidArkAddress(lowerCaseData)) {
@@ -694,11 +724,20 @@ export default function SendForm() {
       ),
   )
 
+  const accountSignedAssets = sendInfo.account ? resolveAccountSendAssets(sendInfo.account, sendInfo.assets) : undefined
+  const accountAssetsMismatch = Boolean(sendInfo.account && accountSignedAssets === null)
+  const signedSourceAmount = sendInfo.account
+    ? (accountSignedAssets?.[0]?.amount ?? BigInt(0))
+    : (sendInfo.assets?.[0]?.amount ?? BigInt(0))
+
   // manage button label and errors
   useEffect(() => {
     if (isAssetSend && activeAsset) {
       const assetAmount = sendInfo.account?.amount ?? sendInfo.assets?.[0]?.amount ?? BigInt(0)
-      setLabel(assetAmount > activeAsset.balance ? t('send.insufficientAssetBalance') : t('send.continue'))
+      const exceedsBalance =
+        assetAmount > activeAsset.balance ||
+        Boolean(sendInfo.account && signedSourceAmount > sendInfo.account.source.balance)
+      setLabel(exceedsBalance ? t('send.insufficientAssetBalance') : t('send.continue'))
       return
     }
     const satoshis = sendInfo.satoshis ?? 0
@@ -723,6 +762,7 @@ export default function SendForm() {
     sendInfo.satoshis,
     sendInfo.assets,
     sendInfo.account,
+    signedSourceAmount,
     liquidBalance,
     activeAsset,
     lnUrlResponse,
@@ -880,6 +920,7 @@ export default function SendForm() {
   }
 
   const handleSelectContact = (address: string) => {
+    setAdvance(false)
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
     setRecipient(address)
     setValueSats(undefined)
@@ -1054,9 +1095,15 @@ export default function SendForm() {
       ? t('send.partialSendError')
       : ''
 
+  const assetExceedsBalance = activeAsset
+    ? assetAmt > activeAsset.balance ||
+      Boolean(sendInfo.account && signedSourceAmount > sendInfo.account.source.balance)
+    : true
+
   const buttonDisabled = isAssetSend
-    ? !(arkAddress && assetAmt > 0) ||
-      (activeAsset ? assetAmt > activeAsset.balance : true) ||
+    ? !(arkAddress && assetAmt > 0 && signedSourceAmount > 0) ||
+      accountAssetsMismatch ||
+      assetExceedsBalance ||
       Boolean(recipientError) ||
       Boolean(carrierError) ||
       aspInfo.unreachable ||
@@ -1144,6 +1191,7 @@ export default function SendForm() {
         close={() => setScan(false)}
         label={t('send.recipientAddress')}
         onData={(data) => {
+          setAdvance(false)
           setScan(false)
           setRecipient(data)
           setRawScanData(data)

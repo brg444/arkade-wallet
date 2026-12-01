@@ -156,3 +156,29 @@ export function normalizeAssetMinorUnits(rawAmount: number | bigint, fromDecimal
   if (fromDecimals > toDecimals) return amount / BigInt(10) ** BigInt(fromDecimals - toDecimals)
   return amount * BigInt(10) ** BigInt(toDecimals - fromDecimals)
 }
+
+/**
+ * Resolves the authoritative asset output for a fiat-account send from the
+ * displayed `account` amount. Preserves full-balance sweep dust when sending
+ * the entire account balance; returns `null` if `assets` names a different
+ * asset or disagrees with the displayed amount.
+ */
+export function resolveAccountSendAssets(
+  account: FiatAccountSend,
+  assets?: { assetId: string; amount: bigint }[],
+): { assetId: string; amount: bigint }[] | null {
+  const normalized = normalizeAssetMinorUnits(account.amount, account.decimals, account.source.decimals)
+  const isFullBalanceSweep =
+    account.amount === account.balance &&
+    assets?.length === 1 &&
+    assets[0].assetId === account.source.assetId &&
+    assets[0].amount === account.source.balance &&
+    normalizeAssetMinorUnits(account.source.balance, account.source.decimals, account.decimals) === account.balance
+  const expectedAmount = isFullBalanceSweep ? account.source.balance : normalized
+  if (assets && assets.length > 0) {
+    if (assets.length !== 1 || assets[0].assetId !== account.source.assetId || assets[0].amount !== expectedAmount) {
+      return null
+    }
+  }
+  return [{ assetId: account.source.assetId, amount: expectedAmount }]
+}

@@ -99,6 +99,25 @@ describe('Send details amount hierarchy', () => {
     expect(screen.queryByText(/USDT/)).not.toBeInTheDocument()
     expect(screen.queryByTestId('Total')).not.toBeInTheDocument()
   })
+
+  it('refuses to sign when fiat-account sendInfo.assets disagrees with sendInfo.account.amount', async () => {
+    renderSendDetails({
+      account: {
+        amount: BigInt(200),
+        assetId: MUTINYNET_USDT_ASSET_ID,
+        balance: BigInt(100_000),
+        decimals: 2,
+        source: { assetId: MUTINYNET_USDT_ASSET_ID, balance: BigInt(100_000), decimals: 2 },
+        ticker: 'USD',
+      },
+      arkAddress: 'tark1destination',
+      assets: [{ assetId: MUTINYNET_USDT_ASSET_ID, amount: BigInt(90_000) }],
+      satoshis: 0,
+    })
+
+    await waitFor(() => expect(screen.getByText('Payment request is for a different asset')).toBeInTheDocument())
+    expect(screen.queryByText('Tap to Sign')).not.toBeInTheDocument()
+  })
 })
 
 describe('Send details refresh', () => {

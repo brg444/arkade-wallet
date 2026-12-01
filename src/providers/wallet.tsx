@@ -50,8 +50,21 @@ import { clearLnurlPaymentsForReset, createLnurlActivityResolver } from '../lib/
 import { createSentActivityResolver, forgetLnurlSends, resumeLnurlConfirmations } from '../lib/lnurlSends'
 import { lnurlResyncOnPayment, syncLnurlActivity } from '../lib/lnurlActivitySync'
 import { assetSwapRepository, type WalletAssetSwap } from '../lib/swapRepository'
-import { nsecToPrivateKey, getPrivateKey, noUserDefinedPassword } from '../lib/privateKey'
-import { hasMnemonic, getMnemonic, deriveNostrKeyFromMnemonic } from '../lib/mnemonic'
+import {
+  nsecToPrivateKey,
+  getPrivateKey,
+  isLegacyEncryptedPrivateKey,
+  noUserDefinedPassword,
+  setPrivateKey,
+} from '../lib/privateKey'
+import {
+  hasMnemonic,
+  getMnemonic,
+  isLegacyEncryptedMnemonic,
+  setMnemonic,
+  deriveNostrKeyFromMnemonic,
+} from '../lib/mnemonic'
+import { deleteDeviceKey } from '../lib/deviceKey'
 import { passkeyMnemonic } from '../lib/passkey'
 import { usdcAvailable } from '../lib/usdc/config'
 import { clearUsdcSession, setUsdcSessionFromMnemonic } from '../lib/usdc/keys'
@@ -1225,11 +1238,21 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       if (hasMnemonic()) {
         const mnemonic = await getMnemonic(password)
         accepted = true
+        if (password === defaultPassword && isLegacyEncryptedMnemonic()) {
+          await setMnemonic(mnemonic, defaultPassword).catch((err) =>
+            consoleError(err, 'failed to migrate passwordless mnemonic to device key'),
+          )
+        }
         setAuthState('authenticated')
         await initWallet({ mnemonic })
       } else {
         const privateKey = await getPrivateKey(password)
         accepted = true
+        if (password === defaultPassword && isLegacyEncryptedPrivateKey()) {
+          await setPrivateKey(privateKey, defaultPassword).catch((err) =>
+            consoleError(err, 'failed to migrate passwordless private key to device key'),
+          )
+        }
         setAuthState('authenticated')
         await initWallet({ privateKey })
       }
@@ -1364,6 +1387,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     // Satora keeps USD swap secrets in its own IndexedDB: emptied through the client's own
     // handles while it is still alive, then dropped. Never fatal, like the swap records below.
     await wipeSatoraData()
+    await deleteDeviceKey()
     clearUsdcSession()
     clearNostrBackup?.()
     // clearStorage() wipes every key, so contacts and recents go with it.

@@ -1,5 +1,6 @@
 import { getPublicKey, nip19 } from 'nostr-tools'
 import { defaultPassword } from './constants'
+import { decryptWithDeviceKey, encryptWithDeviceKey, isDeviceKeyCiphertext } from './deviceKey'
 import { MNEMONIC_STORAGE_KEY, NSEC_STORAGE_KEY } from './storageKeys'
 
 export const invalidPrivateKey = (key: Uint8Array): string => {
@@ -36,15 +37,27 @@ export const privateKeyToNpub = (privateKey: Uint8Array): string => {
   return nip19.npubEncode(getPublicKey(privateKey))
 }
 
+export const isLegacyEncryptedPrivateKey = (): boolean => {
+  const stored = getEncryptedPrivateKey()
+  return stored !== null && !isDeviceKeyCiphertext(stored)
+}
+
 export const getPrivateKey = async (password: string): Promise<Uint8Array> => {
   const encryptedPrivateKey = getEncryptedPrivateKey()
   if (!encryptedPrivateKey) throw new Error('No encrypted private key found')
+  if (isDeviceKeyCiphertext(encryptedPrivateKey)) {
+    if (password !== defaultPassword) throw new Error('Invalid password')
+    return decryptWithDeviceKey(encryptedPrivateKey)
+  }
   return decryptPrivateKey(encryptedPrivateKey, password)
 }
 
 export const setPrivateKey = async (privateKey: Uint8Array, password: string): Promise<void> => {
   try {
-    const encryptedPrivateKey = await encryptPrivateKey(privateKey, password)
+    const encryptedPrivateKey =
+      password === defaultPassword
+        ? await encryptWithDeviceKey(privateKey)
+        : await encryptPrivateKey(privateKey, password)
     storeEncryptedPrivateKey(encryptedPrivateKey)
     localStorage.removeItem(MNEMONIC_STORAGE_KEY)
   } catch (error) {

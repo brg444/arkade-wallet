@@ -1,6 +1,5 @@
 import { fromRuntimeEnv } from './constants'
 import { getLocale } from './language'
-import { consoleError } from './logs'
 import { Language } from './types'
 
 // from https://www.chatwoot.com/hc/user-guide/articles/1677695546-languages-supported-in-chatwoot
@@ -41,26 +40,6 @@ const ChatwootSupportedLocales = [
   'zh-TW',
 ]
 
-export interface ChatwootSDK {
-  setUser: (identifier: string, user: { name?: string; email?: string; avatar_url?: string }) => void
-  setCustomAttributes: (attributes: Record<string, string | number | boolean>) => void
-  toggleBubbleVisibility: (state: 'show' | 'hide') => void
-  toggle: (state: 'open' | 'close') => void
-  setLocale?: (locale: string) => void
-}
-
-// Define the types for the global window object
-declare global {
-  interface Window {
-    $chatwoot: ChatwootSDK
-    chatwootSDK: {
-      run: (vars: ChatwootVars) => void
-      setLocale?: (locale: string) => void
-    }
-    chatwootSettings: ChatwootSettings
-  }
-}
-
 export interface ChatwootVars {
   websiteToken: string
   baseUrl: string
@@ -100,45 +79,22 @@ export const getChatwootSettings = (locale = 'en'): ChatwootSettings => {
 }
 
 /**
- *
- * @param settings
+ * Builds the hosted Chatwoot widget URL for a cross-origin sandboxed iframe.
+ * Never injects third-party JavaScript into the wallet's own origin.
  */
-export const injectAndRunChatwootScript = (vars: ChatwootVars) => {
-  ;(function (d, t) {
-    const g = d.createElement(t) as HTMLScriptElement
-    const s = d.getElementsByTagName(t)[0] as HTMLScriptElement
-    g.src = `${vars.baseUrl}/packs/js/sdk.js`
-    g.defer = true
-    g.async = true
-    if (!s.parentNode) {
-      consoleError('Cannot inject Chatwoot script: parent node not found')
-      return
-    }
-    s.parentNode.insertBefore(g, s)
-    g.onload = () => {
-      const period = 100 // in ms
-      let elapsedTime = 0
-      const checkSDK = setInterval(() => {
-        elapsedTime += period
-        if (window.chatwootSDK) {
-          clearInterval(checkSDK)
-          window.chatwootSDK.run(vars)
-        }
-        // Timeout after 5 seconds
-        if (elapsedTime >= 5000) {
-          clearInterval(checkSDK)
-          consoleError('Chatwoot SDK failed to load within 5 seconds')
-        }
-      }, 100)
-    }
-  })(document, 'script')
-}
-
-/**
- * Push a locale to an already-loaded Chatwoot widget. Both handles are tried
- * defensively across SDK versions; no-op when the widget is not present.
- */
-export const setChatwootLocale = (locale: string): void => {
-  window.chatwootSDK?.setLocale?.(locale)
-  window.$chatwoot?.setLocale?.(locale)
+export const getChatwootWidgetUrl = (vars: ChatwootVars, locale = 'en'): string | null => {
+  if (!vars.websiteToken || !vars.baseUrl) return null
+  try {
+    const parsed = new URL(vars.baseUrl)
+    const isLocalhost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1'
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocalhost)) return null
+    const base = `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`
+    const params = new URLSearchParams({
+      website_token: vars.websiteToken,
+      locale,
+    })
+    return `${base}/widget?${params.toString()}`
+  } catch {
+    return null
+  }
 }

@@ -1,14 +1,24 @@
 import { HDKey } from '@scure/bip32'
 import { mnemonicToSeedSync, validateMnemonic } from '@scure/bip39'
 import { wordlist } from '@scure/bip39/wordlists/english'
+import { defaultPassword } from './constants'
+import { decryptWithDeviceKey, encryptWithDeviceKey, isDeviceKeyCiphertext } from './deviceKey'
 import { MNEMONIC_STORAGE_KEY, NSEC_STORAGE_KEY } from './storageKeys'
 
 export const hasMnemonic = (): boolean => {
   return localStorage.getItem(MNEMONIC_STORAGE_KEY) !== null
 }
 
+export const isLegacyEncryptedMnemonic = (): boolean => {
+  const stored = localStorage.getItem(MNEMONIC_STORAGE_KEY)
+  return stored !== null && !isDeviceKeyCiphertext(stored)
+}
+
 export const setMnemonic = async (mnemonic: string, password: string): Promise<void> => {
-  const encrypted = await encryptMnemonic(mnemonic, password)
+  const encrypted =
+    password === defaultPassword
+      ? await encryptWithDeviceKey(new TextEncoder().encode(mnemonic))
+      : await encryptMnemonic(mnemonic, password)
   localStorage.setItem(MNEMONIC_STORAGE_KEY, encrypted)
   localStorage.removeItem(NSEC_STORAGE_KEY)
 }
@@ -22,6 +32,10 @@ export const forgetStoredSecret = (): void => {
 export const getMnemonic = async (password: string): Promise<string> => {
   const encrypted = localStorage.getItem(MNEMONIC_STORAGE_KEY)
   if (!encrypted) throw new Error('No encrypted mnemonic found')
+  if (isDeviceKeyCiphertext(encrypted)) {
+    if (password !== defaultPassword) throw new Error('Invalid password')
+    return new TextDecoder().decode(await decryptWithDeviceKey(encrypted))
+  }
   return decryptMnemonic(encrypted, password)
 }
 

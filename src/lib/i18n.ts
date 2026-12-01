@@ -514,6 +514,7 @@ export const translations = {
       arkadeServerKeyMismatch: 'Arkade server key mismatch',
       asset: 'Asset',
       assetsOnlyToArkade: 'Assets can only be sent to Arkade addresses',
+      wrongAccountAsset: 'Payment request is for a different asset',
       available: '{amount} available',
       balanceReserve: 'Balance reserve',
       balanceReserveText:
@@ -597,7 +598,6 @@ export const translations = {
       dust: 'Dust',
       english: 'English',
       exportToCsv: 'Export to CSV file',
-      failedToLoadSupportChat: 'Failed to load support chat',
       failedToUpdatePassword: 'Failed to update password',
       feedback: 'Feedback',
       forfeitAddress: 'Forfeit address',
@@ -1588,6 +1588,7 @@ export const translations = {
       arkadeServerKeyMismatch: 'La clave del servidor Arkade no coincide',
       asset: 'Activo',
       assetsOnlyToArkade: 'Los activos solo pueden enviarse a direcciones Arkade',
+      wrongAccountAsset: 'La solicitud de pago es para otro activo',
       available: '{amount} disponible',
       balanceReserve: 'Reserva de saldo',
       balanceReserveText:
@@ -1672,7 +1673,6 @@ export const translations = {
       dust: 'Dust',
       english: 'Inglés',
       exportToCsv: 'Exportar a archivo CSV',
-      failedToLoadSupportChat: 'Error al cargar el chat de soporte',
       failedToUpdatePassword: 'Error al actualizar la contraseña',
       feedback: 'Retroalimentación',
       forfeitAddress: 'Dirección de forfeit',
@@ -2669,6 +2669,7 @@ export const translations = {
       arkadeServerKeyMismatch: 'A chave do servidor Arkade não corresponde',
       asset: 'Ativo',
       assetsOnlyToArkade: 'Ativos só podem ser enviados para endereços Arkade',
+      wrongAccountAsset: 'A solicitação de pagamento é para outro ativo',
       available: '{amount} disponível',
       balanceReserve: 'Reserva de saldo',
       balanceReserveText:
@@ -2753,7 +2754,6 @@ export const translations = {
       dust: 'Dust',
       english: 'Inglês',
       exportToCsv: 'Exportar para arquivo CSV',
-      failedToLoadSupportChat: 'Erro ao carregar o chat de suporte',
       failedToUpdatePassword: 'Erro ao atualizar a senha',
       feedback: 'Feedback',
       forfeitAddress: 'Endereço de forfeiture',

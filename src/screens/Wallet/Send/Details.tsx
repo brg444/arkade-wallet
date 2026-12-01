@@ -40,6 +40,7 @@ import { saveTransactionActivityMetadata } from '../../../lib/storage'
 import { lnurlSends, recordLnurlSend, watchLnurlConfirmation } from '../../../lib/lnurlSends'
 import { useTranslation } from '../../../providers/language'
 import { rememberSentDestination } from '../../../lib/contacts'
+import { resolveAccountSendAssets } from '../../../lib/accountAssets'
 
 export default function SendDetails() {
   const displayContext = useAmountDisplayContext()
@@ -57,6 +58,7 @@ export default function SendDetails() {
   const assetMeta = assetId ? assetMetadataCache.get(assetId) : undefined
   const assetDecimals = sendInfo.account?.decimals ?? assetMeta?.metadata?.decimals ?? 0
   const assetAmountValue = sendInfo.account?.amount ?? sendInfo.assets?.[0]?.amount ?? BigInt(0)
+  const signedAssets = sendInfo.account ? resolveAccountSendAssets(sendInfo.account, sendInfo.assets) : sendInfo.assets
 
   const [buttonLabel, setButtonLabel] = useState('')
   const [details, setDetails] = useState<DetailsProps>()
@@ -94,7 +96,11 @@ export default function SendDetails() {
   useEffect(() => {
     if (!address && !arkAddress && !invoice && !lnurlRoute) return setError(t('send.missingAddress'))
     if (isAssetSend) {
-      if (!assetAmountValue) return setError(t('send.missingAssetAmount'))
+      if (sendInfo.account && !signedAssets) {
+        setDetails(undefined)
+        return setError(t('send.wrongAccountAsset'))
+      }
+      if (!assetAmountValue || !signedAssets?.[0]?.amount) return setError(t('send.missingAssetAmount'))
       const destination = arkAddress ?? ''
       const feeInSats = defaultFee
       setDetails({
@@ -391,8 +397,8 @@ export default function SendDetails() {
     setSending(true)
 
     if (isAssetSend && arkAddress) {
-      if (!sendInfo.assets || sendInfo.assets.length === 0) return handleError('Missing assets list')
-      payAssets(arkAddress, sendInfo.assets).catch(handleError)
+      if (!signedAssets || signedAssets.length === 0) return handleError(t('send.wrongAccountAsset'))
+      payAssets(arkAddress, signedAssets).catch(handleError)
     } else if (lnurlRoute && details.destination === lnUrl) {
       payLnurl(pendingLnSend!, lnUrl!).catch(handleError)
     } else if (lnurlRoute && !address) {
