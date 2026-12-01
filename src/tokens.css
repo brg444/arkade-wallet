@@ -128,6 +128,7 @@
   --yellowoutlier: #debb20;
   --grey: #747474;
   --danger: var(--red-700);
+  --danger-tint: var(--red-50);
   --warning: var(--orange-700);
   --success: var(--green-500);
 
@@ -288,7 +289,8 @@ html.palette-dark {
   --fade-rgb: 14, 12, 18;
   --logo-color: #fbfbfb;
   --toggle-background: #ddd;
-  --danger: var(--red-400);
+  --danger: #ff9b93;
+  --danger-tint: #33191a;
   --purpletext: #9678f7;
   --bullet-icon-bg: #1f1050;
 
