@@ -4893,6 +4893,47 @@ html.palette-dark .onboard__choice-well {
   gap: 1.25rem;
 }
 
+/* On a phone the market and ticket fit one screen: the chart takes whatever
+   height the rest leaves, and only screens too short for its floor scroll. */
+.predict-content > .content-shell {
+  padding-top: clamp(0.5rem, 2dvh, 1.25rem);
+}
+
+.predict-wrap {
+  height: 100%;
+}
+
+@container (max-width: 759.98px) {
+  .predict-layout {
+    display: flex;
+    height: 100%;
+    flex-direction: column;
+    gap: clamp(0.75rem, 2dvh, 1.25rem);
+    padding-bottom: 0.5rem;
+  }
+
+  .predict-market {
+    display: flex;
+    min-height: 0;
+    flex: 1 1 0;
+    flex-direction: column;
+  }
+
+  .predict-market .predict-chart {
+    height: auto;
+    min-height: 6.5rem;
+    flex: 1 1 0;
+  }
+
+  .predict-status {
+    margin-block: clamp(0.375rem, 1.25dvh, 0.625rem) clamp(0.5rem, 1.5dvh, 1rem);
+  }
+
+  .predict-field {
+    min-height: clamp(2.75rem, 6dvh, 3.25rem);
+  }
+}
+
 @container (min-width: 760px) {
   .predict-layout {
     grid-template-columns: minmax(0, 1fr) 340px;
@@ -5383,6 +5424,18 @@ button.predict-field:active {
 
 .predict-intro__title {
   margin-top: 1.25rem;
+}
+
+/* the art is decoration: on short screens it gives its room to the steps, so
+   Start predicting stays on screen */
+@media (max-height: 640px) {
+  .predict-intro__art {
+    display: none;
+  }
+
+  .predict-intro__title {
+    margin-top: 0;
+  }
 }
 
 .predict-intro__body {
