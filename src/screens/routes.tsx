@@ -1,23 +1,23 @@
 import { lazy, Suspense } from 'react'
 import LoadingLogo from '../components/LoadingLogo'
 import { Pages } from '../providers/navigation'
-import AppIntentScreen from './AppIntent/Index'
 import Init from './Init/Init'
-import InitConnect from './Init/Connect'
-import InitPassword from './Init/Password'
-import InitRestore from './Init/Restore'
-import InitSuccess from './Init/Success'
-import Activity from './Wallet/Activity'
 import Wallet from './Wallet/Index'
-import ReceiveQRCode from './Wallet/Receive/QrCode'
-import ReceiveSuccess from './Wallet/Receive/Success'
-import SendDetails from './Wallet/Send/Details'
-import SendForm from './Wallet/Send/Form'
-import SendSuccess from './Wallet/Send/Success'
-import Transaction from './Wallet/Transaction'
 import Unavailable from './Wallet/Unavailable'
 import Unlock from './Wallet/Unlock'
 
+const AppIntentScreen = lazy(() => import('./AppIntent/Index'))
+const InitConnect = lazy(() => import('./Init/Connect'))
+const InitPassword = lazy(() => import('./Init/Password'))
+const InitRestore = lazy(() => import('./Init/Restore'))
+const InitSuccess = lazy(() => import('./Init/Success'))
+const Activity = lazy(() => import('./Wallet/Activity'))
+const ReceiveQRCode = lazy(() => import('./Wallet/Receive/QrCode'))
+const ReceiveSuccess = lazy(() => import('./Wallet/Receive/Success'))
+const SendDetails = lazy(() => import('./Wallet/Send/Details'))
+const SendForm = lazy(() => import('./Wallet/Send/Form'))
+const SendSuccess = lazy(() => import('./Wallet/Send/Success'))
+const Transaction = lazy(() => import('./Wallet/Transaction'))
 const AccountDetail = lazy(() => import('./Wallet/AccountDetail'))
 const BitcoinDetail = lazy(() => import('./Wallet/BitcoinDetail'))
 const InAppBrowser = lazy(() => import('./Wallet/InAppBrowser'))
@@ -45,7 +45,7 @@ const withSuspense = (element: JSX.Element): JSX.Element => <Suspense fallback={
 export const pageComponent = (page: Pages): JSX.Element => {
   switch (page) {
     case Pages.Activity:
-      return <Activity />
+      return withSuspense(<Activity />)
     case Pages.AccountDetail:
       return withSuspense(<AccountDetail />)
     case Pages.BitcoinDetail:
@@ -69,19 +69,19 @@ export const pageComponent = (page: Pages): JSX.Element => {
     case Pages.AppDfx:
       return withSuspense(<AppDfx />)
     case Pages.AppIntent:
-      return <AppIntentScreen />
+      return withSuspense(<AppIntentScreen />)
     case Pages.Init:
       return <Init />
     case Pages.InitConnect:
-      return <InitConnect />
+      return withSuspense(<InitConnect />)
     case Pages.InitRestore:
-      return <InitRestore />
+      return withSuspense(<InitRestore />)
     case Pages.InitPassword:
-      return <InitPassword />
+      return withSuspense(<InitPassword />)
     case Pages.InAppBrowser:
       return withSuspense(<InAppBrowser />)
     case Pages.InitSuccess:
-      return <InitSuccess />
+      return withSuspense(<InitSuccess />)
     case Pages.Loading:
       return <LoadingLogo />
     case Pages.NotesRedeem:
@@ -93,19 +93,19 @@ export const pageComponent = (page: Pages): JSX.Element => {
     case Pages.Predict:
       return withSuspense(<Predict />)
     case Pages.ReceiveQRCode:
-      return <ReceiveQRCode />
+      return withSuspense(<ReceiveQRCode />)
     case Pages.ReceiveSuccess:
-      return <ReceiveSuccess />
+      return withSuspense(<ReceiveSuccess />)
     case Pages.SendForm:
-      return <SendForm />
+      return withSuspense(<SendForm />)
     case Pages.SendDetails:
-      return <SendDetails />
+      return withSuspense(<SendDetails />)
     case Pages.SendSuccess:
-      return <SendSuccess />
+      return withSuspense(<SendSuccess />)
     case Pages.Settings:
       return withSuspense(<Settings />)
     case Pages.Transaction:
-      return <Transaction />
+      return withSuspense(<Transaction />)
     case Pages.Unavailable:
       return <Unavailable />
     case Pages.Unlock:

@@ -22,10 +22,9 @@ import {
 import { Addresses, Tx, Vtxo } from './types'
 import { consoleError } from './logs'
 import { getConfirmedAndNotExpiredUtxos } from './utxo'
-import * as Sentry from '@sentry/react'
 import { hex } from '@scure/base'
 import { arkTransactionToTx, sortLocalTxs } from './transactionHistory'
-import { walletFingerprint } from './sentry'
+import { captureSentryException, walletFingerprint } from './sentry'
 
 export type AspInfo = ArkadeInfo & {
   unreachable: boolean
@@ -477,7 +476,7 @@ const captureSettleError = async (
   } catch {
     // report without it if the address is unavailable
   }
-  Sentry.captureException(error, {
+  await captureSentryException(error, {
     tags: { function: functionName },
     contexts: { settle },
   })

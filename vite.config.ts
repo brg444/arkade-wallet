@@ -61,9 +61,22 @@ export default defineConfig({
   },
   build: {
     emptyOutDir: true,
-    sourcemap: true,
+    // Never ship public source maps in production bundles; opt-in hidden maps only for private uploads.
+    sourcemap: process.env.BUILD_SOURCEMAP === 'hidden' ? 'hidden' : false,
     rollupOptions: {
       external: ['fs'],
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined
+          if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'vendor-react'
+          if (/\/node_modules\/(@base-ui\/react|framer-motion|motion-dom|motion-utils|vaul-base|sonner|@tanstack\/react-virtual)\//.test(id)) {
+            return 'vendor-ui'
+          }
+          if (/\/node_modules\/@arkade-os\//.test(id)) return 'vendor-arkade'
+          if (/\/node_modules\/(@noble|@scure|nostr-tools|decimal\.js)\//.test(id)) return 'vendor-crypto'
+          return undefined
+        },
+      },
     },
   },
   worker: {

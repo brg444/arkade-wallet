@@ -39,63 +39,90 @@ const worker = new MessageBus(walletRepository, contractRepository, {
 })
 worker.start().catch(console.error)
 
-const CACHE_NAME = 'arkade-cache-v1'
+const CACHE_PREFIX = 'arkade-cache-'
+const CACHE_NAME = `${CACHE_PREFIX}${SW_BUILD_ID}`
+const APP_SHELL_URLS = ['/', '/index.html', '/manifest.webmanifest']
+const STATIC_ASSET_EXT = /\.(?:js|css|svg|png|jpg|jpeg|gif|ico|webp|woff2?|ttf|eot)$/i
 declare const self: ServiceWorkerGlobalScope
 
-// The first event a service worker gets is install.
-// It's triggered as soon as the worker executes, and it's
-// only called once per service worker. If you alter your
-// service worker script the browser considers it a
-// different service worker, and it'll get its own install event.
-self.addEventListener('install', (event: ExtendableEvent) => {
-  event.waitUntil(caches.open(CACHE_NAME))
-})
+const isCacheableStaticAsset = (url: URL): boolean => {
+  if (url.pathname === '/wallet-service-worker.mjs') return false
+  if (url.pathname.startsWith('/predict-api/') || url.pathname.startsWith('/asset-registry/')) return false
+  return url.pathname.startsWith('/assets/') || STATIC_ASSET_EXT.test(url.pathname)
+}
 
-// activate event: clean up old caches
-self.addEventListener('activate', (event: ExtendableEvent) => {
-  // delete old caches
+const isCacheableShellRequest = (request: Request, url: URL): boolean => {
+  if (request.mode === 'navigate') return true
+  return APP_SHELL_URLS.includes(url.pathname)
+}
+
+const cacheFirst = async (request: Request): Promise<Response> => {
+  const cache = await caches.open(CACHE_NAME)
+  const cached = await cache.match(request)
+  if (cached) return cached
+  const response = await fetch(request)
+  if (response.ok && response.type === 'basic') {
+    await cache.put(request, response.clone()).catch(() => undefined)
+  }
+  return response
+}
+
+const networkFirst = async (request: Request): Promise<Response> => {
+  const cache = await caches.open(CACHE_NAME)
+  try {
+    const response = await fetch(request)
+    if (response.ok && response.type === 'basic') {
+      await cache.put(request, response.clone()).catch(() => undefined)
+    }
+    return response
+  } catch (err) {
+    const cached =
+      (await cache.match(request)) ?? (request.mode === 'navigate' ? await cache.match('/index.html') : undefined)
+    if (cached) return cached
+    throw err
+  }
+}
+
+// Pre-cache the app shell best-effort on install so offline launches can still boot.
+self.addEventListener('install', (event: ExtendableEvent) => {
   event.waitUntil(
-    caches.keys().then((cacheNames) => {
-      return Promise.all(
-        cacheNames.map((cacheName) => {
-          if (cacheName === CACHE_NAME) return
-          return caches.delete(cacheName)
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.allSettled(
+        APP_SHELL_URLS.map(async (path) => {
+          const res = await fetch(path, { cache: 'no-cache' })
+          if (res.ok && res.type === 'basic') await cache.put(path, res)
         }),
-      )
-    }),
+      ),
+    ),
   )
 })
 
-// we can adopt two different strategies for caching:
-// 1. cache first: try to get the response from the cache first, then fetch from network
-// 2. network first: try to fetch from the network first, then get the response from the cache
-//
-// due to the fast development of the wallet sdk, we should use network first for now
-//
-// async function cacheFirst(request) {
-//   const cache = await caches.open(CACHE_NAME)
-//   const cachedResponse = await cache.match(request)
-//   if (cachedResponse) return cachedResponse
-//   const response = await fetch(request)
-//   cache.put(request, response.clone())
-//   return response
-// }
-// async function networkFirst(request: Request): Promise<Response> {
-//   const cache = await caches.open(CACHE_NAME)
-//   try {
-//     const response = await fetch(request)
-//     if (request.method === 'GET') {
-//       cache.put(request, response.clone())
-//     }
-//     return response
-//   } catch (error) {
-//     const cachedResponse = await cache.match(request)
-//     if (!cachedResponse) throw new Error('No cached response found')
-//     return cachedResponse
-//   }
-// }
+// Delete caches belonging to older service worker builds.
+self.addEventListener('activate', (event: ExtendableEvent) => {
+  event.waitUntil(
+    caches.keys().then((cacheNames) =>
+      Promise.all(
+        cacheNames.map((cacheName) => {
+          if (cacheName === CACHE_NAME || !cacheName.startsWith(CACHE_PREFIX)) return undefined
+          return caches.delete(cacheName)
+        }),
+      ),
+    ),
+  )
+})
 
-// fetch event: use network first, then cache
-// self.addEventListener('fetch', (event: FetchEvent) => {
-//   event.respondWith(networkFirst(event.request))
-// })
+// Cache-first for immutable hashed/static assets; network-first with shell fallback for navigations.
+// Cross-origin, non-GET, API, and service-worker script requests bypass caching completely.
+self.addEventListener('fetch', (event: FetchEvent) => {
+  const { request } = event
+  if (request.method !== 'GET') return
+  const url = new URL(request.url)
+  if (url.origin !== self.location.origin) return
+  if (isCacheableStaticAsset(url)) {
+    event.respondWith(cacheFirst(request))
+    return
+  }
+  if (isCacheableShellRequest(request, url)) {
+    event.respondWith(networkFirst(request))
+  }
+})

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   SatoraQuoteMoved,
   assertSwapMatchesQuote,
+  fetchSatoraQuote,
   routeQuoteFromSatora,
   satoraGiveLimit,
   satoraSourceUnits,
@@ -153,6 +154,61 @@ describe("Satora's store around a reset", () => {
   it('defers to Satora itself where the browser cannot list its stores', async () => {
     vi.stubGlobal('indexedDB', { open: vi.fn() })
     expect(await storedSatoraSwapIds()).toBeUndefined()
+  })
+
+  it('probes without creating an empty database when indexedDB.databases is unavailable', async () => {
+    const abort = vi.fn()
+    const request: Record<string, unknown> = { transaction: { abort } }
+    const open = vi.fn(() => {
+      queueMicrotask(() => {
+        ;(request.onupgradeneeded as ((e: { oldVersion: number }) => void) | undefined)?.({ oldVersion: 0 })
+        ;(request.onerror as (() => void) | undefined)?.()
+      })
+      return request
+    })
+    vi.stubGlobal('indexedDB', { open })
+    try {
+      expect(await storedSatoraSwapIds()).toEqual([])
+      expect(abort).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('fetches Satora quotes directly via HTTP without initializing the Satora SDK', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            net_target_amount: '95000000',
+            min_amount: '10000',
+            max_amount: '10000000',
+            protocol_fee: 300,
+            network_fee: 100,
+            gasless_network_fee: 50,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const quote = await fetchSatoraQuote({} as never, 'https://ark.example', 'toUsdc', 100_000n)
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/quote?source_chain=Arkade&source_token=btc&target_chain=42161&target_token='),
+        expect.objectContaining({ headers: { Accept: 'application/json' } }),
+      )
+      expect(quote).toEqual({
+        sourceAmount: 100_000n,
+        targetAmount: 95_000_000n,
+        minSats: 10_000n,
+        maxSats: 10_000_000n,
+        feeSats: 450,
+        protocolFeeSats: 300,
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 

@@ -300,18 +300,31 @@ export const wipeSatoraData = async (): Promise<void> => {
  */
 export const storedSatoraSwapIds = async (): Promise<string[] | undefined> => {
   if (typeof indexedDB === 'undefined') return []
-  if (typeof indexedDB.databases !== 'function') return undefined
+  if (typeof indexedDB.databases === 'function') {
+    try {
+      const databases = await indexedDB.databases()
+      if (!databases.some((database) => database.name === SATORA_DATABASE_NAME)) return []
+    } catch {
+      // Fall through to non-creating open probe below.
+    }
+  }
+  if (typeof indexedDB.open !== 'function') return undefined
+  let request: IDBOpenDBRequest | undefined
   try {
-    const databases = await indexedDB.databases()
-    if (!databases.some((database) => database.name === SATORA_DATABASE_NAME)) return []
+    request = indexedDB.open(SATORA_DATABASE_NAME)
   } catch {
     return undefined
   }
+  if (!request) return undefined
   return new Promise((resolve) => {
-    const request = indexedDB.open(SATORA_DATABASE_NAME)
-    // gone since it was listed: abort rather than create it empty
-    request.onupgradeneeded = () => request.transaction?.abort()
-    request.onerror = () => resolve(undefined)
+    let abortedFresh = false
+    // If the database does not exist yet (oldVersion === 0), abort the upgrade
+    // transaction so we neither create an empty store nor force loading the Satora SDK.
+    request.onupgradeneeded = (event) => {
+      if (event.oldVersion === 0) abortedFresh = true
+      request.transaction?.abort()
+    }
+    request.onerror = () => resolve(abortedFresh ? [] : undefined)
     request.onblocked = () => resolve(undefined)
     request.onsuccess = () => {
       const database = request.result

@@ -34,17 +34,20 @@ export function useSatoraQuote(direction: UsdcSwapDirection | undefined) {
       return
     }
     let cancelled = false
+    const controller = new AbortController()
     setState({ status: 'loading', give, direction })
-    fetchSatoraQuote(session, aspInfo.url, direction, units)
+    fetchSatoraQuote(session, aspInfo.url, direction, units, controller.signal)
       .then((quote) => {
         if (!cancelled) setState({ status: 'success', give, direction, quote })
       })
       .catch((err) => {
+        if (cancelled) return
         consoleError(err, 'failed to quote a Satora swap')
-        if (!cancelled) setState({ status: 'error', give, direction })
+        setState({ status: 'error', give, direction })
       })
     return () => {
       cancelled = true
+      controller.abort()
     }
   }, [direction, give, nonce, session, aspInfo.url])
 

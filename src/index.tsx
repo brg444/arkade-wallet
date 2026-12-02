@@ -13,10 +13,9 @@ import { WalletProvider } from './providers/wallet'
 import { OptionsProvider } from './providers/options'
 import { LimitsProvider } from './providers/limits'
 import { NudgeProvider } from './providers/nudge'
-import * as Sentry from '@sentry/react'
 import { SwapsProvider } from './providers/swaps'
 import { UsdcProvider } from './providers/usdc'
-import { beforeSend, scrubBreadcrumb, shouldInitializeSentry } from './lib/sentry'
+import { initSentryIfEnabled } from './lib/sentry'
 import { FeesProvider } from './providers/fees'
 import { AnnouncementProvider } from './providers/announcements'
 import { ToastProvider } from './components/Toast'
@@ -32,19 +31,9 @@ import { fromRuntimeEnv } from './lib/constants'
 // old one, which skipWaiting then retires mid-init, leaving "Connecting to service worker" for the 30s timeout.
 reloadOnWorkerTakeover(navigator.serviceWorker, () => window.location.reload())
 
-// Initialize Sentry only in production and when DSN is provided
+// Initialize Sentry lazily only in production and when DSN is provided
 const sentryDsn = fromRuntimeEnv(import.meta.env.VITE_SENTRY_DSN)
-if (shouldInitializeSentry(sentryDsn)) {
-  Sentry.init({
-    dsn: sentryDsn,
-    sendDefaultPii: false,
-    enableLogs: true,
-    ignoreErrors: [/null is not an object.*a\[je\]/i, /translate\.googleapis\.com.*translate_http/],
-    denyUrls: [/translate\.google\.com\/translate_a\/element\.js/, /translate\.googleapis\.com/],
-    beforeSend,
-    beforeBreadcrumb: scrubBreadcrumb,
-  })
-}
+void initSentryIfEnabled(sentryDsn)
 
 const root = ReactDOM.createRoot(document.getElementById('root') as HTMLElement)
 

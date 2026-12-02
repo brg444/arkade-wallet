@@ -6,6 +6,7 @@
 import type { IWallet } from '@arkade-os/sdk'
 import { getReceivingAddresses, sendOffChain } from '../asp'
 import type { RouteQuote } from '../swapRoute'
+import { ARBITRUM_CHAIN_ID, SATORA_DEFAULT_API_URL, USDC_ARBITRUM_ADDRESS, usdcConfig } from './config'
 import type { UsdcSession } from './keys'
 import type { UsdcSwapQuote, ToUsdcSwap } from './satora'
 import {
@@ -77,15 +78,73 @@ export const satoraGiveLimit = (
   return grossSats / SATS_PER_BTC / route.rate
 }
 
+interface SatoraWireQuote {
+  net_target_amount?: string | number
+  target_amount?: string | number
+  min_amount?: string | number
+  max_amount?: string | number
+  protocol_fee?: number
+  network_fee?: number
+  gasless_network_fee?: number
+}
+
+const toQuoteBigInt = (value: string | number | undefined): bigint => {
+  if (value === undefined || value === '') return BigInt(0)
+  return BigInt(typeof value === 'number' ? Math.round(value) : value.split('.')[0])
+}
+
+/**
+ * Fetches a BTC <-> USD quote directly from Satora's public `/quote` endpoint
+ * so typing on the Swap screen does not pull in the 2 MB Satora SDK chunk until
+ * the user actually confirms a swap.
+ */
 export const fetchSatoraQuote = async (
-  session: UsdcSession,
-  arkServerUrl: string,
+  _session: UsdcSession,
+  _arkServerUrl: string,
   direction: UsdcSwapDirection,
   sourceUnits: bigint,
+  signal?: AbortSignal,
 ): Promise<UsdcSwapQuote> => {
-  const satora = await import('./satora')
-  const client = await satora.satoraClient(session, arkServerUrl)
-  return direction === 'toUsdc' ? satora.quoteToUsdc(client, sourceUnits) : satora.quoteToArkade(client, sourceUnits)
+  const baseUrl = (usdcConfig().satoraApiUrl || SATORA_DEFAULT_API_URL).replace(/\/$/, '')
+  const params = new URLSearchParams(
+    direction === 'toUsdc'
+      ? {
+          source_chain: 'Arkade',
+          source_token: 'btc',
+          target_chain: String(ARBITRUM_CHAIN_ID),
+          target_token: USDC_ARBITRUM_ADDRESS,
+          source_amount: sourceUnits.toString(),
+        }
+      : {
+          source_chain: String(ARBITRUM_CHAIN_ID),
+          source_token: USDC_ARBITRUM_ADDRESS,
+          target_chain: 'Arkade',
+          target_token: 'btc',
+          source_amount: sourceUnits.toString(),
+        },
+  )
+  const response = await fetch(`${baseUrl}/quote?${params.toString()}`, {
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+  if (!response.ok) {
+    throw new Error(`Failed to get quote: HTTP ${response.status}`)
+  }
+  const wire = (await response.json()) as SatoraWireQuote
+  const protocolFee = Number(wire.protocol_fee ?? 0)
+  const networkFee = Number(wire.network_fee ?? 0)
+  const gaslessFee = Number(wire.gasless_network_fee ?? 0)
+  return {
+    sourceAmount: sourceUnits,
+    targetAmount: toQuoteBigInt(wire.net_target_amount || wire.target_amount),
+    minSats: toQuoteBigInt(wire.min_amount),
+    maxSats: toQuoteBigInt(wire.max_amount),
+    feeSats:
+      (Number.isFinite(protocolFee) ? protocolFee : 0) +
+      (Number.isFinite(networkFee) ? networkFee : 0) +
+      (Number.isFinite(gaslessFee) ? gaslessFee : 0),
+    protocolFeeSats: Number.isFinite(protocolFee) ? protocolFee : 0,
+  }
 }
 
 /** How far a created swap's payout may fall short of the reviewed quote. */

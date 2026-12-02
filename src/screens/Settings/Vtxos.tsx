@@ -31,7 +31,7 @@ import {
   TimeHeight,
 } from '@arkade-os/sdk'
 import { consoleError } from '../../lib/logs'
-import * as Sentry from '@sentry/react'
+import { captureSentryException } from '../../lib/sentry'
 import Grid from '../../components/Grid'
 import { prettyAssetAmount } from '../../lib/assets'
 import { getAssetURL, getOffchainTxURL, getTxIdURL } from '../../lib/explorers'
@@ -168,7 +168,7 @@ export default function Vtxos() {
       setRollingover(false)
       setSuccess(true)
     } catch (err) {
-      Sentry.captureException(err, {
+      void captureSentryException(err, {
         tags: { function: 'renewVtxos:handleRollover' },
       })
       setError(extractError(err))

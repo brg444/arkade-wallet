@@ -2,7 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from 'react'
 import ButtonsOnBottom from './ButtonsOnBottom'
 import Text, { TextSecondary } from './Text'
 import CenterScreen from './CenterScreen'
-import * as Sentry from '@sentry/react'
+import { captureSentryException } from '../lib/sentry'
 import Content from './Content'
 import Button from './Button'
 import Padded from './Padded'
@@ -28,9 +28,8 @@ export default class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    Sentry.withScope((scope) => {
-      scope.setExtra('componentStack', errorInfo.componentStack)
-      Sentry.captureException(error)
+    void captureSentryException(error, {
+      extra: { componentStack: errorInfo.componentStack },
     })
   }
 

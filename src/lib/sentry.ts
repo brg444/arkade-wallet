@@ -132,3 +132,68 @@ const isTranslateNoise = (event: ErrorEvent, hint: EventHint): boolean => {
 
 export const beforeSend = (event: ErrorEvent, hint: EventHint): ErrorEvent | null =>
   isTranslateNoise(event, hint) ? null : scrubEvent(event)
+
+let sentryActive = false
+let sentryLoadPromise: Promise<typeof import('@sentry/react')> | null = null
+
+const loadSentry = (): Promise<typeof import('@sentry/react')> => {
+  sentryLoadPromise ??= import('@sentry/react')
+  return sentryLoadPromise
+}
+
+/**
+ * Dynamically loads and initializes `@sentry/react` only when Sentry is
+ * configured for production, keeping the SDK out of the initial entry bundle.
+ */
+export const initSentryIfEnabled = async (dsn: string | undefined): Promise<void> => {
+  if (!shouldInitializeSentry(dsn)) return
+  sentryActive = true
+  try {
+    const Sentry = await loadSentry()
+    Sentry.init({
+      dsn,
+      sendDefaultPii: false,
+      enableLogs: true,
+      ignoreErrors: [/null is not an object.*a\[je\]/i, /translate\.googleapis\.com.*translate_http/],
+      denyUrls: [/translate\.google\.com\/translate_a\/element\.js/, /translate\.googleapis\.com/],
+      beforeSend,
+      beforeBreadcrumb: scrubBreadcrumb,
+    })
+  } catch {
+    sentryActive = false
+  }
+}
+
+export interface SentryCaptureOptions {
+  tags?: Record<string, string>
+  contexts?: Record<string, Record<string, unknown>>
+  extra?: Record<string, unknown>
+}
+
+export const captureSentryException = async (error: unknown, options?: SentryCaptureOptions): Promise<void> => {
+  if (!sentryActive && !import.meta.env.VITEST) return
+  try {
+    const Sentry = await loadSentry()
+    if (options?.extra && typeof Sentry.withScope === 'function') {
+      Sentry.withScope((scope) => {
+        for (const [key, value] of Object.entries(options.extra ?? {})) {
+          scope.setExtra(key, value)
+        }
+        if (options.tags) {
+          for (const [key, value] of Object.entries(options.tags)) scope.setTag(key, value)
+        }
+        if (options.contexts) {
+          for (const [key, value] of Object.entries(options.contexts)) scope.setContext(key, value)
+        }
+        Sentry.captureException(error)
+      })
+      return
+    }
+    Sentry.captureException(error, {
+      ...(options?.tags ? { tags: options.tags } : {}),
+      ...(options?.contexts ? { contexts: options.contexts } : {}),
+    })
+  } catch {
+    // Telemetry failures must never disrupt wallet flows.
+  }
+}
