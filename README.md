@@ -129,7 +129,7 @@ Mainnet-only; see [docs/usd-account.md](docs/usd-account.md) for full details.
 | `VITE_ZERODEV_PROJECT_ID` | Optional ZeroDev v3 project ID (bundler fallback) | — |
 | `VITE_SATORA_API_URL` | Override Satora swap API base URL | SDK default |
 | `VITE_USDC_HISTORY_URL` | Optional Blockscout v2 API base (falls back to RPC logs) | — |
-| `VITE_USDC_HISTORY_API_KEY` | Optional bearer token for the history indexer | — |
+| `VITE_USDC_HISTORY_API_KEY` | Optional bearer token for the history indexer (**public**: bundled into client JS; use only a publishable or origin-restricted key, or proxy the indexer server-side) | — |
 
 ### Predict
 

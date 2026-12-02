@@ -50,6 +50,7 @@ import { BTC_ASSET_ID } from '@arkade-os/swap/protocol'
 import {
   arkadeAsset,
   btcOn,
+  isNetworkRef,
   type AssetId,
   type AssetSwapId,
   type Outcome,
@@ -111,6 +112,13 @@ export const isSwapFundingTimeout = (err: unknown): boolean =>
   err instanceof DriverTimedOut ||
   (err instanceof Error &&
     (err.name === 'ServiceWorkerTimeoutError' || /service worker message timed out/i.test(err.message)))
+
+// Tolerance above a card's advertised fee_bps for Lightning receive quotes.
+// Prevents a solver from inflating the hold invoice far above its published rate
+// while allowing rounding and small routing variance.
+const LIGHTNING_RECEIVE_FEE_TOLERANCE_BPS = 50
+const LIGHTNING_RECEIVE_FEE_TOLERANCE_SATS = 10
+const DEFAULT_LIGHTNING_RECEIVE_MAX_FEE_BPS = 100
 
 /** What the receive screen needs from a negotiated and driven receive. */
 export interface AcceptedLnReceive {
@@ -883,14 +891,38 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     return runOnDriver('receiveLightning', [amountSats])
   }
 
+  const lightningReceiveMaxFee = (amountSats: number): { amount: bigint; asset: AssetId } | undefined => {
+    const network = aspInfo.network
+    if (!isNetworkRef(network)) return undefined
+    const market = allMarketsRef.current.find(isLightningMarket)
+    const advertisedBps =
+      typeof market?.fee_bps === 'number' && Number.isFinite(market.fee_bps) && market.fee_bps >= 0
+        ? market.fee_bps
+        : undefined
+    const maxBps =
+      advertisedBps !== undefined
+        ? advertisedBps + LIGHTNING_RECEIVE_FEE_TOLERANCE_BPS
+        : DEFAULT_LIGHTNING_RECEIVE_MAX_FEE_BPS
+    const feeCeilingSats = Math.ceil((amountSats * maxBps) / 10_000) + LIGHTNING_RECEIVE_FEE_TOLERANCE_SATS
+    return {
+      amount: BigInt(Math.max(1, feeCeilingSats)),
+      asset: btcOn('bolt11', network),
+    }
+  }
+
   const receiveLightningHere = async (amountSats: number): Promise<AcceptedLnReceive> => {
     const client = await driving()
     assertWithinBounds(amountSats, 'base')
+    const maxFee = lightningReceiveMaxFee(amountSats)
     // `receive` pins the TAKE leg: the trader is credited `amount` and the
     // payer is shown `amount + fee`, which is what `give` carries below.
     // Driving starts before the invoice comes back, so the monitored set is
     // always a superset of what is payable.
-    const request = await client.receive({ amount: BigInt(amountSats), via: 'lightning' })
+    const request = await client.receive({
+      amount: BigInt(amountSats),
+      via: 'lightning',
+      ...(maxFee ? { maxFee } : {}),
+    })
     announceHere(request)
     if (request.artifact.kind !== 'invoice') throw new Error('the receive produced no invoice')
     return {

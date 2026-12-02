@@ -400,16 +400,19 @@ export default function SendForm() {
   // selects an asset and the address is not compatible with it)
   useEffect(() => {
     if (!readyToParse) return
+    let cancelled = false
     setRecipientError('')
     const parseRecipient = async () => {
       if (!recipient) return
-      const lowerCaseData = recipient.toLowerCase().replace(/^lightning:/, '')
+      const trimmedRecipient = recipient.trim()
+      const cleanedRecipient = trimmedRecipient.replace(/^lightning:/i, '')
+      const lowerCaseData = cleanedRecipient.toLowerCase()
       if (isURLWithLightningQueryString(recipient)) {
         const url = new URL(recipient)
         return setRecipient(url.searchParams.get('lightning')!)
       }
       if (isBip21(lowerCaseData)) {
-        const { address, arkAddress, invoice, lnUrl, satoshis, assetId, assetAmount } = decodeBip21(recipient.trim())
+        const { address, arkAddress, invoice, lnUrl, satoshis, assetId, assetAmount } = decodeBip21(cleanedRecipient)
         if (!address && !arkAddress && !invoice && !lnUrl) return setRecipientError(t('send.unableToParseBip21'))
         if (assetId) {
           const currentAccount = sendInfoRef.current.account
@@ -447,11 +450,14 @@ export default function SendForm() {
             if (!meta && svcWallet) {
               try {
                 const fetched = await svcWallet.assetManager.getAssetDetails(assetId)
+                if (cancelled) return
                 if (fetched) meta = setCacheEntry(assetId, fetched)
               } catch (err) {
+                if (cancelled) return
                 consoleError(err, `error fetching metadata for ${assetId}`)
               }
             }
+            if (cancelled) return
             const presentation = rawAssetPresentation(meta?.metadata, `${assetId.slice(0, 8)}...`)
             found = {
               assetId,
@@ -463,6 +469,7 @@ export default function SendForm() {
               trusted: isVerifiedAsset(assetId),
             }
           }
+          if (cancelled) return
           setSelectedAsset(found)
           const rawAmount = assetAmount ? unitsToAtomic(assetAmount, found.decimals) : BigInt(0)
           if (assetAmount) setAmountTextValue(assetAmount)
@@ -545,7 +552,16 @@ export default function SendForm() {
       setRecipientError(t('send.invalidRecipient'))
       setReadyToParse(false)
     }
-    parseRecipient()
+    parseRecipient().catch((err) => {
+      if (cancelled) return
+      consoleError(err, 'error parsing recipient')
+      setSendInfo((prev) => ({ ...prev, ...noTarget }))
+      setRecipientError(t('send.invalidRecipient'))
+      setReadyToParse(false)
+    })
+    return () => {
+      cancelled = true
+    }
   }, [recipient, isAssetSend, readyToParse])
 
   // verify the current recipient with branta (the SDK only looks up destinations it can encrypt)

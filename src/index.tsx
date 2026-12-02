@@ -26,13 +26,14 @@ import { AssetsProvider } from './providers/assets'
 import { BackupProvider } from './providers/backup'
 import { LanguageProvider } from './providers/language'
 import { reloadOnWorkerTakeover } from './lib/serviceWorkerTakeover'
+import { fromRuntimeEnv } from './lib/constants'
 
 // On takeover, not on updatefound: a page reloaded while the new worker still installs boots against the
 // old one, which skipWaiting then retires mid-init, leaving "Connecting to service worker" for the 30s timeout.
 reloadOnWorkerTakeover(navigator.serviceWorker, () => window.location.reload())
 
 // Initialize Sentry only in production and when DSN is provided
-const sentryDsn = import.meta.env.VITE_SENTRY_DSN
+const sentryDsn = fromRuntimeEnv(import.meta.env.VITE_SENTRY_DSN)
 if (shouldInitializeSentry(sentryDsn)) {
   Sentry.init({
     dsn: sentryDsn,

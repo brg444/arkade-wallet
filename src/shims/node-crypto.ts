@@ -7,5 +7,5 @@
  * swap preimage throw; this hands it the browser's own Web Crypto instead.
  */
 export const webcrypto: Crypto = globalThis.crypto
-export const getRandomValues: Crypto['getRandomValues'] = (array) => globalThis.crypto.getRandomValues(array)
+export const getRandomValues = <T extends ArrayBufferView>(array: T): T => globalThis.crypto.getRandomValues(array)
 export default { webcrypto, getRandomValues }

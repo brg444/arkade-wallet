@@ -4,6 +4,7 @@
 // 2. Clean layer boundaries (no new src/lib -> providers/screens/components imports,
 //    no components -> screens imports, no cross-vertical predict <-> usdc leaks).
 // 3. Zero unreachable production source files from app/worker entry points.
+// 4. Every Docker runtime-substituted VITE_* env var is wrapped in fromRuntimeEnv(...).
 import fs from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
@@ -13,6 +14,59 @@ const EXTENSIONS = ['', '.ts', '.tsx', '.js', '.jsx', '.json', '/index.ts', '/in
 const ENTRY_POINTS = ['src/index.tsx', 'src/wallet-service-worker.ts']
 // Loaded via vite.config.ts alias or generated at build time.
 const ALLOWED_ORPHANS = new Set(['src/shims/node-crypto.ts', 'src/_gitCommit.ts'])
+
+const parseDockerfileRuntimeEnvVars = () => {
+  const dockerfilePath = path.join(ROOT, 'Dockerfile')
+  if (!fs.existsSync(dockerfilePath)) return new Set()
+  const vars = new Set()
+  for (const line of fs.readFileSync(dockerfilePath, 'utf8').split(/\r?\n/)) {
+    const match = line.match(/^\s*ARG\s+(VITE_[A-Z0-9_]+)=__VITE_[A-Z0-9_]+__\s*$/)
+    if (match) vars.add(match[1])
+  }
+  return vars
+}
+
+const DOCKER_RUNTIME_ENV_VARS = parseDockerfileRuntimeEnvVars()
+
+const isImportMetaEnvRead = (node) => {
+  if (!ts.isPropertyAccessExpression(node)) return null
+  const parentExpr = node.expression
+  if (!ts.isPropertyAccessExpression(parentExpr) || parentExpr.name.text !== 'env') return null
+  if (!ts.isMetaProperty(parentExpr.expression) || parentExpr.expression.keywordToken !== ts.SyntaxKind.ImportKeyword) {
+    return null
+  }
+  return node.name.text
+}
+
+const isWrappedInFromRuntimeEnv = (node) => {
+  let cur = node
+  while (cur && cur.parent) {
+    const parent = cur.parent
+    if (ts.isCallExpression(parent) && parent.arguments.some((arg) => arg === cur)) {
+      if (ts.isIdentifier(parent.expression) && parent.expression.text === 'fromRuntimeEnv') {
+        return true
+      }
+      // Allow chained string normalization like import.meta.env.VITE_FOO?.trim() inside fromRuntimeEnv(...)
+      if (ts.isPropertyAccessExpression(parent.expression) && parent.expression.expression === cur) {
+        cur = parent
+        continue
+      }
+      return false
+    }
+    if (
+      (ts.isPropertyAccessExpression(parent) && parent.expression === cur) ||
+      (ts.isCallExpression(parent) && parent.expression === cur) ||
+      ts.isParenthesizedExpression(parent) ||
+      ts.isNonNullExpression(parent) ||
+      ts.isAsExpression(parent)
+    ) {
+      cur = parent
+      continue
+    }
+    return false
+  }
+  return false
+}
 // Legacy upstream origin/master lib -> providers edges (do not grow this list).
 const LEGACY_LIB_TO_PROVIDER = new Set([
   'src/lib/contacts.ts->src/providers/flow.tsx',
@@ -58,7 +112,7 @@ const adj = new Map()
 const violations = []
 
 for (const file of prodFiles) {
-  const sf = ts.createSourceFile(file, fs.readFileSync(path.join(ROOT, file), 'utf8'), ts.ScriptTarget.Latest, false)
+  const sf = ts.createSourceFile(file, fs.readFileSync(path.join(ROOT, file), 'utf8'), ts.ScriptTarget.Latest, true)
   const deps = new Set()
   const record = (spec) => {
     const target = resolveLocal(file, spec)
@@ -94,6 +148,11 @@ for (const file of prodFiles) {
       ts.isStringLiteral(node.arguments[0])
     ) {
       record(node.arguments[0].text)
+    } else {
+      const envVar = isImportMetaEnvRead(node)
+      if (envVar && DOCKER_RUNTIME_ENV_VARS.has(envVar) && !isWrappedInFromRuntimeEnv(node)) {
+        violations.push(`unwrapped Docker runtime env var (${envVar}): ${file} (wrap with fromRuntimeEnv(...))`)
+      }
     }
     ts.forEachChild(node, visit)
   }

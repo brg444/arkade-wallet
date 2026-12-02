@@ -11,7 +11,7 @@ export const testServer = 'https://mutinynet.arkade.sh'
 export const mainServer = 'https://arkade.computer'
 export const defaultPassword = 'noah'
 export const minSatsToNudge = 100_000
-export const maxPercentage = import.meta.env.VITE_MAX_PERCENTAGE ?? 10
+export const maxPercentage = Number(import.meta.env.VITE_MAX_PERCENTAGE || 10)
 export const enableChainSwapsReceive = import.meta.env.VITE_CHAIN_SWAPS_RECEIVE_ENABLED === 'true'
 // Vite bakes __VITE_FOO__ placeholders into the bundle at build time; the
 // Docker entrypoint substitutes them with real values at container startup.

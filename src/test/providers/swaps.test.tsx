@@ -221,11 +221,42 @@ describe('SwapsProvider', () => {
     await waitFor(() => expect(mocks.quote).toHaveBeenCalledWith({ to: 'bitcoin:address' }))
   })
 
-  it('maps a Lightning receive into the UI-facing result', async () => {
+  it('maps a Lightning receive into the UI-facing result with a fee ceiling', async () => {
     renderProvider()
     screen.getByText('receive').click()
 
-    await waitFor(() => expect(mocks.receive).toHaveBeenCalledWith({ amount: BigInt(1000), via: 'lightning' }))
+    await waitFor(() =>
+      expect(mocks.receive).toHaveBeenCalledWith({
+        amount: BigInt(1000),
+        via: 'lightning',
+        maxFee: { amount: BigInt(20), asset: 'bolt11:regtest/slip44:1' },
+      }),
+    )
+  })
+
+  it('derives the Lightning receive maxFee ceiling from the discovered market fee_bps', async () => {
+    mocks.watchSwapMarkets.mockImplementation((_network: string, onMarkets: (markets: unknown[]) => void) => {
+      onMarkets([
+        market({
+          base_asset: { id: 'arkade:regtest/slip44:1', ticker: 'BTC', decimals: 8 },
+          quote_asset: { id: 'bolt11:regtest/slip44:1', ticker: 'BTC', decimals: 8 },
+          fee_bps: 30,
+        }),
+      ])
+      return () => {}
+    })
+
+    renderProvider()
+    screen.getByText('receive').click()
+
+    // 1000 sats * (30 + 50 tolerance) bps = 8 sats + 10 sat cushion = 18 sats
+    await waitFor(() =>
+      expect(mocks.receive).toHaveBeenCalledWith({
+        amount: BigInt(1000),
+        via: 'lightning',
+        maxFee: { amount: BigInt(18), asset: 'bolt11:regtest/slip44:1' },
+      }),
+    )
   })
 
   it('refuses to fund a re-quote worse than the price on screen', async () => {

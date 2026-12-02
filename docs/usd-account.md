@@ -101,9 +101,9 @@ All runtime, through the Docker entrypoint like the other `VITE_*` variables.
 | `VITE_ZERODEV_PROJECT_ID`   | Optional ZeroDev v3 project id used as bundler fallback if bundler URL is unset.      |
 | `VITE_SATORA_API_URL`       | Overrides Satora's API base URL. Defaults to the SDK's.                               |
 | `VITE_USDC_HISTORY_URL`     | Optional Blockscout v2 API base. When unset, reads `Transfer` logs from RPC.          |
-| `VITE_USDC_HISTORY_API_KEY` | Bearer key for that indexer, if it asks for one.                                      |
+| `VITE_USDC_HISTORY_API_KEY` | Optional bearer key for that indexer (**public**: bundled into client JS — use only a publishable or origin-restricted key, or proxy the indexer server-side). |
 
-The CSP sets no `connect-src`, so none of these origins needs a header change.
+The CSP sets `connect-src 'self' https: wss: ...`, so HTTPS/WSS endpoints require no per-origin header change.
 
 ## Reset
 

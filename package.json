@@ -71,11 +71,6 @@
     "regtest:clean": "docker compose -f docker-compose.nak.yml down -v && node regtest/regtest.mjs clean --env .env.regtest",
     "regtest:setup": "node src/test/setup.mjs"
   },
-  "eslintConfig": {
-    "extends": [
-      "react-app"
-    ]
-  },
   "browserslist": {
     "production": [
       ">0.2%",

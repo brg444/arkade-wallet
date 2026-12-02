@@ -77,7 +77,7 @@ import { setLoadingStatus } from '../lib/loadingStatus'
 import { hex } from '@scure/base'
 import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { ConfigContext } from './config'
-import { defaultPassword, getDelegateUrlForNetwork, isMainnet, maxPercentage } from '../lib/constants'
+import { defaultPassword, fromRuntimeEnv, getDelegateUrlForNetwork, isMainnet, maxPercentage } from '../lib/constants'
 import { AssetIconApprovalManager } from '../lib/assetIconApproval'
 import { BackupContext } from './backup'
 import { getAssetSwaps } from '@arkade-os/swap/protocol'
@@ -745,7 +745,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
 
   // fetch verified assets list once on startup
   useEffect(() => {
-    const verifiedUrl = import.meta.env.VITE_VERIFIED_ASSETS_URL
+    const verifiedUrl = fromRuntimeEnv(import.meta.env.VITE_VERIFIED_ASSETS_URL)
     if (!verifiedUrl || verifiedAssetsFetched.current) return
     if (!initialized) return
     verifiedAssetsFetched.current = true
@@ -967,7 +967,11 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
           SETTLE: 60_000,
           SEND: 60_000,
         },
-        settlementConfig: { vtxoThreshold: wallet.thresholdMs ? Math.floor(wallet.thresholdMs / 1000) : 1 },
+        // Omit vtxoThreshold when unknown so the SDK's 3-day default applies instead of 1s.
+        settlementConfig:
+          wallet.thresholdMs && wallet.thresholdMs >= 60_000
+            ? { vtxoThreshold: Math.floor(wallet.thresholdMs / 1000) }
+            : undefined,
       })
 
       // The first data load waits on the swap client (see SwapsProvider), so
@@ -1125,7 +1129,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       // When delegation is enabled, the SDK's VtxoManager auto-delegates
       // via onContractEvent, so no wallet-side call is needed.
       if (!config.delegate) {
-        vtxoMgr.renewVtxos().catch(() => {})
+        vtxoMgr.renewVtxos().catch((err) => consoleError(err, 'Error renewing expiring VTXOs'))
       }
       return true
     } catch (err) {

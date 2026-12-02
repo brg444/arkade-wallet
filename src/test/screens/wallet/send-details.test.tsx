@@ -316,4 +316,99 @@ describe('Send details, a payment that outlives the screen', () => {
 
     expect(container.querySelector('.sheet-page__backdrop')).toHaveTextContent(/1,000/)
   })
+
+  it('pays the displayed L1 address instead of arkAddress when VTXO sends are disabled', async () => {
+    const send = vi.fn(() => Promise.resolve('should-not-offchain'))
+    const onchainSend = vi.fn(() =>
+      Promise.resolve({
+        settled: () => Promise.resolve({ txid: 'onchain-txid' }),
+        on: () => () => {},
+      }),
+    )
+    const sendRouter = vi.fn().mockResolvedValue({
+      options: vi.fn().mockResolvedValue([
+        {
+          railId: 'onchain',
+          quote: vi.fn().mockResolvedValue({
+            railId: 'onchain',
+            amount: 9_500,
+            fee: 500,
+            total: 10_000,
+            send: onchainSend,
+          }),
+        },
+      ]),
+    })
+
+    const { SwapsContext } = await import('../../../providers/swaps')
+    const { FeesContext } = await import('../../../providers/fees')
+
+    render(
+      <NavigationContext.Provider value={mockNavigationContextValue}>
+        <ConfigContext.Provider value={mockConfigContextValue}>
+          <FiatContext.Provider value={mockFiatContextValue}>
+            <AspContext.Provider value={mockAspContextValue}>
+              <FeesContext.Provider
+                value={{
+                  calcOnchainOutputFee: () => 500,
+                  calcOnchainInputFee: () => 0,
+                  calcOffchainInputFee: () => 0,
+                  calcOffchainOutputFee: () => 0,
+                  intentFee: () => undefined,
+                }}
+              >
+                <SwapsContext.Provider
+                  value={
+                    {
+                      sendRouter,
+                      outcomeOf: () => undefined,
+                      errorOf: () => undefined,
+                    } as never
+                  }
+                >
+                  <FlowContext.Provider
+                    value={{
+                      ...mockFlowContextValue,
+                      sendInfo: {
+                        address: 'bc1qrecipientaddress00000000000000000000000',
+                        arkAddress: 'tark1offchainaddress000000000000000000000',
+                        satoshis: 10_000,
+                      },
+                    }}
+                  >
+                    <WalletContext.Provider
+                      value={{
+                        ...mockWalletContextValue,
+                        availableBalance: 100_000,
+                        balance: 100_000,
+                        svcWallet: { ...mockSvcWallet, send } as never,
+                      }}
+                    >
+                      <LimitsContext.Provider
+                        value={{
+                          ...mockLimitsContextValue,
+                          utxoTxsAllowed: () => true,
+                          vtxoTxsAllowed: () => false,
+                        }}
+                      >
+                        <SendDetails />
+                      </LimitsContext.Provider>
+                    </WalletContext.Provider>
+                  </FlowContext.Provider>
+                </SwapsContext.Provider>
+              </FeesContext.Provider>
+            </AspContext.Provider>
+          </FiatContext.Provider>
+        </ConfigContext.Provider>
+      </NavigationContext.Provider>,
+    )
+
+    const signButton = await screen.findByText('Tap to Sign')
+    expect(screen.getByText('Paying to mainnet')).toBeInTheDocument()
+
+    fireEvent.click(signButton)
+
+    await waitFor(() => expect(onchainSend).toHaveBeenCalledTimes(1))
+    expect(send).not.toHaveBeenCalled()
+  })
 })

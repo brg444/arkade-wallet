@@ -17,6 +17,15 @@ function arrayToBase64(data: Uint8Array | ArrayBuffer): string {
     .replaceAll('/', '_')
 }
 
+const WEBAUTHN_AUTH_DATA_MIN_LENGTH = 37
+const WEBAUTHN_FLAG_UV = 0x04
+
+function hasUserVerificationFlag(authenticatorData: ArrayBuffer | undefined): boolean {
+  if (!authenticatorData || authenticatorData.byteLength < WEBAUTHN_AUTH_DATA_MIN_LENGTH) return false
+  const flags = new Uint8Array(authenticatorData)[32]
+  return (flags & WEBAUTHN_FLAG_UV) !== 0
+}
+
 export function isBiometricsSupported(): boolean {
   return typeof navigator !== 'undefined' && Boolean(navigator.credentials)
 }
@@ -32,6 +41,7 @@ export async function registerUser(): Promise<{ password: string; passkeyId: str
       authenticatorAttachment: 'platform',
       residentKey: 'required',
       requireResidentKey: true,
+      userVerification: 'required',
     },
     challenge: challenge as BufferSource,
     pubKeyCredParams: [
@@ -56,13 +66,16 @@ export async function registerUser(): Promise<{ password: string; passkeyId: str
     },
   }
 
-  const credentials = (await navigator.credentials.create({ publicKey: options })) as PublicKeyCredential
+  const credentials = (await navigator.credentials.create({ publicKey: options })) as PublicKeyCredential | null
+  if (!credentials) throw new Error('Biometric registration cancelled')
   const authResponse = credentials.response as AuthenticatorAttestationResponse
   const clientDataJSON = JSON.parse(decoder.decode(authResponse.clientDataJSON))
 
   if (clientDataJSON.type !== 'webauthn.create') throw new Error('Invalid clientDataJSON type')
   if (clientDataJSON.challenge !== arrayToBase64(challenge)) throw new Error('Invalid challenge')
   if (clientDataJSON.origin !== window.location.origin) throw new Error('Invalid origin')
+  const authData = authResponse.getAuthenticatorData?.()
+  if (authData && !hasUserVerificationFlag(authData)) throw new Error('User verification required')
 
   return { password: hex.encode(password), passkeyId: hex.encode(new Uint8Array(credentials.rawId)) }
 }
@@ -86,9 +99,11 @@ export async function authenticateUser(
     challenge: challenge as BufferSource,
     rpId,
     timeout: 60000,
+    userVerification: 'required',
   }
 
-  const credentials = (await navigator.credentials.get({ publicKey: options })) as PublicKeyCredential
+  const credentials = (await navigator.credentials.get({ publicKey: options })) as PublicKeyCredential | null
+  if (!credentials) throw new Error('Biometric authentication cancelled')
   const authResponse = credentials.response as AuthenticatorAssertionResponse
   const clientDataJSON = JSON.parse(decoder.decode(authResponse.clientDataJSON))
   const userHandle = new Uint8Array(authResponse.userHandle ?? new ArrayBuffer(0))
@@ -96,6 +111,8 @@ export async function authenticateUser(
   if (clientDataJSON.type !== 'webauthn.get') throw new Error('Invalid clientDataJSON type')
   if (clientDataJSON.challenge !== arrayToBase64(challenge)) throw new Error('Invalid challenge')
   if (clientDataJSON.origin !== window.location.origin) throw new Error('Invalid origin')
+  if (!hasUserVerificationFlag(authResponse.authenticatorData)) throw new Error('User verification required')
+  if (userHandle.length === 0) throw new Error('Missing user handle')
 
   return hex.encode(userHandle)
 }

@@ -1,6 +1,6 @@
 import { ReactNode, createContext, useEffect, useState } from 'react'
 import { readConfigFromStorage, saveConfigToStorage } from '../lib/storage'
-import { defaultArkServer, devServer } from '../lib/constants'
+import { defaultArkServer, devServer, fromRuntimeEnv } from '../lib/constants'
 import { Config, Currencies, Themes, Unit } from '../lib/types'
 import { normalizeBitcoinUnit } from '../lib/format'
 import { setHapticsEnabled } from '../lib/haptics'
@@ -78,7 +78,7 @@ const updateDefaultConfig = (config: Partial<Config>): Config => {
 }
 
 const shouldUseDevEnvArkServer = (aspUrl: string) =>
-  import.meta.env.DEV && import.meta.env.VITE_ARK_SERVER && aspUrl === devServer
+  import.meta.env.DEV && Boolean(fromRuntimeEnv(import.meta.env.VITE_ARK_SERVER)) && aspUrl === devServer
 
 export const resolveTheme = (theme: Themes): Themes.Dark | Themes.Light => {
   if (theme === Themes.Auto) {
@@ -139,7 +139,7 @@ export const ConfigProvider = ({ children }: { children: ReactNode }) => {
     let config = readConfigFromStorage() ?? { ...defaultConfig }
     // merge with defaults to ensure all fields are present
     config = updateDefaultConfig(config)
-    const devArkServer = import.meta.env.VITE_ARK_SERVER
+    const devArkServer = fromRuntimeEnv(import.meta.env.VITE_ARK_SERVER)
     if (shouldUseDevEnvArkServer(config.aspUrl) && devArkServer) {
       config.aspUrl = devArkServer
     }

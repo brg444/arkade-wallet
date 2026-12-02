@@ -17,8 +17,11 @@ import { AspContext, AspInfo } from '../../providers/asp'
 import { consoleError } from '../../lib/logs'
 import LoadingLogo from '../../components/LoadingLogo'
 import { isMainnet } from '../../lib/constants'
+import { prettyLongText } from '../../lib/format'
 import { useTranslation } from '../../providers/language'
 import { isValidUrl } from '@/lib/validators'
+
+const SERVER_PROBE_DEBOUNCE_MS = 400
 
 export default function Server() {
   const { aspInfo } = useContext(AspContext)
@@ -47,30 +50,58 @@ export default function Server() {
   }, [aspInfo.unreachable, aspInfo.outdated, t])
 
   useEffect(() => {
-    if (!aspUrl || !isValidServerUrl(aspUrl)) return
+    setInfo(undefined)
+    if (!aspUrl || !isValidServerUrl(aspUrl)) {
+      if (aspUrl) setError('')
+      return
+    }
     // don't do anything if same server
-    if (aspUrl === config.aspUrl) return setError(t('settings.sameServer'))
-    // test connection
-    getAspInfo(aspUrl).then((info) => {
-      setError(info.unreachable ? t('settings.unableToConnect') : '')
-      setInfo(info)
-    })
-  }, [aspUrl, t])
+    if (aspUrl === config.aspUrl) {
+      setError(t('settings.sameServer'))
+      return
+    }
+    setError('')
+    let cancelled = false
+    const targetUrl = aspUrl
+    const timer = setTimeout(() => {
+      // test connection
+      getAspInfo(targetUrl).then((resolved) => {
+        if (cancelled) return
+        setError(resolved.unreachable ? t('settings.unableToConnect') : '')
+        setInfo(resolved.unreachable ? undefined : resolved)
+      })
+    }, SERVER_PROBE_DEBOUNCE_MS)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [aspUrl, config.aspUrl, t])
 
   if (!svcWallet) return <LoadingLogo text={t('common.loading')} />
 
   // Mirrors the Advanced menu filter: block direct navigation to this screen too,
   // but still allow recovery if the current mainnet server is unreachable.
   const blocked = isMainnet(aspInfo.network) && !aspInfo.unreachable
+  // Only trust a probe response whose URL still matches the current input.
+  const matchedInfo = info && !info.unreachable && info.url === aspUrl ? info : undefined
+  const serverFoundText = matchedInfo
+    ? [
+        t('settings.serverFound'),
+        matchedInfo.url,
+        matchedInfo.network,
+        matchedInfo.signerPubkey ? prettyLongText(matchedInfo.signerPubkey, 8) : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : ''
 
   const handleConnect = async () => {
-    if (blocked) return
+    if (blocked || !matchedInfo || Boolean(error)) return
     setLoading(true)
     try {
-      if (!info) return
       await resetWallet()
-      updateConfig({ ...config, aspUrl: info.url })
-      await backupConfig({ ...config, aspUrl: info.url })
+      updateConfig({ ...config, aspUrl: matchedInfo.url })
+      await backupConfig({ ...config, aspUrl: matchedInfo.url })
       location.reload() // reload app or else weird things happen
     } catch (err) {
       consoleError(err)
@@ -80,7 +111,7 @@ export default function Server() {
   }
 
   const handleEnter = () => {
-    if (!info || Boolean(error)) return
+    if (!matchedInfo || Boolean(error)) return
     handleConnect()
   }
 
@@ -125,7 +156,7 @@ export default function Server() {
               placeholder={config.aspUrl}
             />
             <ErrorMessage error={Boolean(error)} text={error} />
-            {info && !error ? <WarningBox green text={t('settings.serverFound')} /> : null}
+            {matchedInfo && !error ? <WarningBox green text={serverFoundText} /> : null}
             <WarningBox text={t('settings.serverResetWarning')} />
           </FlexCol>
         </Padded>
@@ -134,7 +165,7 @@ export default function Server() {
         <Button
           onClick={handleConnect}
           label={t('settings.connectToServer')}
-          disabled={!info || Boolean(error)}
+          disabled={!matchedInfo || Boolean(error)}
           loading={loading}
         />
       </ButtonsOnBottom>

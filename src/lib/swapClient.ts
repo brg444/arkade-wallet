@@ -95,11 +95,20 @@ const onchainClaim = (wallet: SwapClientConfig['wallet'], network: NetworkName):
   }
 }
 
+/** Maximum time a send lockup may hold funds before refund becomes spendable (24h). */
+export const SWAP_MAX_REFUND_WINDOW_SECONDS = 24 * 60 * 60
+/** Minimum remaining validity on an accepted solver quote (15s). */
+export const SWAP_QUOTE_TTL_FLOOR_SECONDS = 15
+
 export const makeSwapClient = (wallet: SwapClientConfig['wallet'], network: NetworkName): SwapClient =>
   createSwapClient({
     wallet,
     repository: assetSwapRepository,
     discovery: discoveryOptions(network),
+    policy: {
+      maxRefundWindowSeconds: SWAP_MAX_REFUND_WINDOW_SECONDS,
+      quoteTtlFloorSeconds: SWAP_QUOTE_TTL_FLOOR_SECONDS,
+    },
     corridors: {
       onchain: {
         chain: { provider: electrumProvider(network) },

@@ -10,6 +10,7 @@ import Text, { TextSecondary } from '../../components/Text'
 import FlexCol from '../../components/FlexCol'
 import { getPrivateKey, privateKeyToNsec } from '../../lib/privateKey'
 import { hasMnemonic, getMnemonic } from '../../lib/mnemonic'
+import { extractError } from '../../lib/error'
 import { consoleError } from '../../lib/logs'
 import Shadow from '../../components/Shadow'
 import { defaultPassword, isMainnet } from '../../lib/constants'
@@ -90,7 +91,10 @@ export default function Backup() {
       setSecret(words)
     } else if (!secret) {
       const password = wallet.lockedByBiometrics
-        ? await authenticateUser(wallet.passkeyId, wallet.passkeyRpId).catch(setError)
+        ? await authenticateUser(wallet.passkeyId, wallet.passkeyRpId).catch((err) => {
+            setError(extractError(err))
+            return ''
+          })
         : enteredPassword.current
       if (!password) return
       const result = await verifyPassword(password)
@@ -110,16 +114,20 @@ export default function Backup() {
   }
 
   const toggleNostrBackup = async () => {
+    setError('')
     const newConfig = { ...config, nostrBackup: !config.nostrBackup }
-    updateConfig(newConfig)
     if (newConfig.nostrBackup) {
-      await fullBackup(newConfig).catch((error) => {
-        consoleError(error, 'Backup to Nostr failed')
+      try {
+        await fullBackup(newConfig)
+      } catch (err) {
+        consoleError(err, 'Backup to Nostr failed')
         setError(t('backup.backupFailed'))
         return
-      })
+      }
+      updateConfig(newConfig)
     } else {
-      backupConfig(newConfig, true)
+      updateConfig(newConfig)
+      await backupConfig(newConfig, true).catch((err) => consoleError(err, 'Backup to Nostr failed'))
     }
     toast(t('backup.nostrBackupUpdated'))
   }

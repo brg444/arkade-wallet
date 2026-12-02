@@ -1,4 +1,4 @@
-import { ReactNode, createContext, useContext, useEffect, useRef } from 'react'
+import { ReactNode, createContext, useCallback, useContext, useMemo } from 'react'
 import { WalletContext } from './wallet'
 import { AspContext } from './asp'
 
@@ -21,6 +21,29 @@ type LimitAmounts = {
 
 type LimitTxTypes = Record<TxType, LimitAmounts>
 
+const parseEnvLimit = (value: string | undefined): number | undefined => {
+  if (value === undefined || value === '') return undefined
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+const resolveMinLimit = (
+  envValue: string | undefined,
+  aspMin: bigint | undefined,
+  aspDust: bigint | undefined,
+): number => {
+  const fromEnv = parseEnvLimit(envValue)
+  if (fromEnv !== undefined) return fromEnv
+  return Number(aspMin || aspDust || -1)
+}
+
+const resolveMaxLimit = (envValue: string | undefined, aspMax: bigint | undefined): number => {
+  const fromEnv = parseEnvLimit(envValue)
+  if (fromEnv !== undefined) return fromEnv
+  // Preserve 0n ("disabled") instead of coercing falsy 0n to -1 ("unlimited").
+  return Number(aspMax ?? BigInt(-1))
+}
+
 export const LimitsContext = createContext<LimitsContextProps>({
   amountIsAboveMaxLimit: () => false,
   amountIsBelowMinLimit: () => false,
@@ -32,25 +55,33 @@ export const LimitsProvider = ({ children }: { children: ReactNode }) => {
   const { aspInfo } = useContext(AspContext)
   const { svcWallet } = useContext(WalletContext)
 
-  const limits = useRef<LimitTxTypes>({
-    utxo: { min: 0, max: -1 },
-    vtxo: { min: 0, max: -1 },
-  })
-
-  // update limits when aspInfo or svcWallet changes
-  useEffect(() => {
-    if (!aspInfo.network || !svcWallet) return
-
-    limits.current.utxo = {
-      min: Number(import.meta.env.VITE_UTXO_MIN_AMOUNT || aspInfo.utxoMinAmount || aspInfo.dust || -1),
-      max: Number(import.meta.env.VITE_UTXO_MAX_AMOUNT || aspInfo.utxoMaxAmount || -1),
+  const limits = useMemo<LimitTxTypes>(() => {
+    if (!aspInfo.network || !svcWallet) {
+      return {
+        utxo: { min: 0, max: -1 },
+        vtxo: { min: 0, max: -1 },
+      }
     }
 
-    limits.current.vtxo = {
-      min: Number(import.meta.env.VITE_VTXO_MIN_AMOUNT || aspInfo.vtxoMinAmount || aspInfo.dust || -1),
-      max: Number(import.meta.env.VITE_VTXO_MAX_AMOUNT || aspInfo.vtxoMaxAmount || -1),
+    return {
+      utxo: {
+        min: resolveMinLimit(import.meta.env.VITE_UTXO_MIN_AMOUNT, aspInfo.utxoMinAmount, aspInfo.dust),
+        max: resolveMaxLimit(import.meta.env.VITE_UTXO_MAX_AMOUNT, aspInfo.utxoMaxAmount),
+      },
+      vtxo: {
+        min: resolveMinLimit(import.meta.env.VITE_VTXO_MIN_AMOUNT, aspInfo.vtxoMinAmount, aspInfo.dust),
+        max: resolveMaxLimit(import.meta.env.VITE_VTXO_MAX_AMOUNT, aspInfo.vtxoMaxAmount),
+      },
     }
-  }, [aspInfo.network, svcWallet])
+  }, [
+    aspInfo.network,
+    aspInfo.utxoMinAmount,
+    aspInfo.utxoMaxAmount,
+    aspInfo.vtxoMinAmount,
+    aspInfo.vtxoMaxAmount,
+    aspInfo.dust,
+    svcWallet,
+  ])
 
   /**
    * Calculates the maximum allowed amount based on UTXO and VTXO limits.
@@ -69,13 +100,13 @@ export const LimitsProvider = ({ children }: { children: ReactNode }) => {
    * amount   444 | 444 | 444 | 444 |
    *
    */
-  const getMaxSatsAllowed = (): number => {
-    const { utxo, vtxo } = limits.current
+  const getMaxSatsAllowed = useCallback((): number => {
+    const { utxo, vtxo } = limits
     if (vtxo.max === -1) return utxo.max > 0 ? utxo.max : -1
     if (vtxo.max === 0) return utxo.max
     if (utxo.max <= 0) return vtxo.max
     return utxo.max < vtxo.max ? utxo.max : vtxo.max
-  }
+  }, [limits])
 
   // calculate absolute min sats available to send or receive
   // it should be the maximum between utxo and vtxo min amounts,
@@ -88,43 +119,49 @@ export const LimitsProvider = ({ children }: { children: ReactNode }) => {
   // min        0 |  -1 |   0 |   0 |
   // amount   444 |  -1 |   0 | 333 |
   //
-  const getMinSatsAllowed = (): number => {
-    const { utxo, vtxo } = limits.current
+  const getMinSatsAllowed = useCallback((): number => {
+    const { utxo, vtxo } = limits
     return utxo.min < vtxo.min ? utxo.min : vtxo.min
-  }
+  }, [limits])
 
   /**
    * Checks if the given amount exceeds the maximum allowed limit.
    * @param sats - The amount in satoshis to check
    * @returns true if the amount is above the maximum limit, false otherwise
    */
-  const amountIsAboveMaxLimit = (sats: number): boolean => {
-    const maxAllowed = getMaxSatsAllowed()
-    return maxAllowed === -1 ? false : sats > maxAllowed
-  }
+  const amountIsAboveMaxLimit = useCallback(
+    (sats: number): boolean => {
+      const maxAllowed = getMaxSatsAllowed()
+      return maxAllowed === -1 ? false : sats > maxAllowed
+    },
+    [getMaxSatsAllowed],
+  )
 
   /**
    * Checks if the given amount is below the minimum dust limit.
    * @param sats - The amount in satoshis to check
    * @returns true if the amount is below the minimum limit, false otherwise
    */
-  const amountIsBelowMinLimit = (sats: number) => {
-    return getMinSatsAllowed() < 0 ? false : sats < getMinSatsAllowed()
-  }
-
-  const utxoTxsAllowed = () => limits.current.utxo.max !== 0
-  const vtxoTxsAllowed = () => limits.current.vtxo.max !== 0
-
-  return (
-    <LimitsContext.Provider
-      value={{
-        amountIsAboveMaxLimit,
-        amountIsBelowMinLimit,
-        utxoTxsAllowed,
-        vtxoTxsAllowed,
-      }}
-    >
-      {children}
-    </LimitsContext.Provider>
+  const amountIsBelowMinLimit = useCallback(
+    (sats: number) => {
+      const minAllowed = getMinSatsAllowed()
+      return minAllowed < 0 ? false : sats < minAllowed
+    },
+    [getMinSatsAllowed],
   )
+
+  const utxoTxsAllowed = useCallback(() => limits.utxo.max !== 0, [limits.utxo.max])
+  const vtxoTxsAllowed = useCallback(() => limits.vtxo.max !== 0, [limits.vtxo.max])
+
+  const value = useMemo(
+    () => ({
+      amountIsAboveMaxLimit,
+      amountIsBelowMinLimit,
+      utxoTxsAllowed,
+      vtxoTxsAllowed,
+    }),
+    [amountIsAboveMaxLimit, amountIsBelowMinLimit, utxoTxsAllowed, vtxoTxsAllowed],
+  )
+
+  return <LimitsContext.Provider value={value}>{children}</LimitsContext.Provider>
 }

@@ -86,6 +86,14 @@ describe('the onchain corridor is wired for the trader’s own L1 claim', () => 
     makeSwapClient(wallet, 'regtest')
     expect(typeof captured.config.corridors.lightning.decode).toBe('function')
   })
+
+  it('caps the refund locktime window and quote TTL floor via swap policy', () => {
+    makeSwapClient(wallet, 'bitcoin')
+    expect(captured.config.policy).toEqual({
+      maxRefundWindowSeconds: 24 * 60 * 60,
+      quoteTtlFloorSeconds: 15,
+    })
+  })
 })
 
 describe('the claim itself', () => {

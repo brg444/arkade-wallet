@@ -563,4 +563,29 @@ describe('Receive QR Code screen — copy feedback', () => {
 
     expect(await screen.findByText('Failed to copy')).toBeInTheDocument()
   })
+
+  it('surfaces the payer-pays total and fee when a Lightning swap invoice adds markup', async () => {
+    renderReceiveQrCode({
+      flow: {
+        recvInfo: {
+          ...mockFlowContextValue.recvInfo,
+          satoshis: 10_000,
+          offchainAddr: 'ark1testaddr',
+          boardingAddr: 'bc1testaddr',
+          invoice: 'lnbc100300n1testinvoice',
+          pendingLnReceive: {
+            id: 'swap-ln-1' as never,
+            invoice: 'lnbc100300n1testinvoice',
+            payAmount: 10_030,
+            invoiceExpiresAt: Math.floor(Date.now() / 1000) + 600,
+          },
+        },
+      },
+      wallet: { svcWallet: mockSvcWallet as any },
+    })
+
+    expect(await screen.findByTestId('receive-ln-fee-note')).toHaveTextContent(
+      'Lightning payer pays 10,030 sats (incl. 30 sats fee)',
+    )
+  })
 })

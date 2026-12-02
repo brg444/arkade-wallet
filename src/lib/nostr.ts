@@ -1,5 +1,6 @@
 import { finalizeEvent, getPublicKey, nip44, SimplePool, UnsignedEvent, Event, verifyEvent } from 'nostr-tools'
 import { EncryptedDirectMessage } from 'nostr-tools/kinds'
+import { fromRuntimeEnv } from './constants'
 import { consoleError } from './logs'
 
 /** A loaded event, with the local time it arrived at (seconds). */
@@ -7,7 +8,8 @@ export type BackupEvent = Event & { receivedAt: number }
 
 const nostrAppName = 'arkade_backup'
 const defaultRelays = ['wss://relay.damus.io', 'wss://relay.primal.net', 'wss://nostr.arkade.sh']
-const relays = import.meta.env.VITE_NOSTR_RELAY_URL ? [import.meta.env.VITE_NOSTR_RELAY_URL] : defaultRelays
+const configuredRelay = fromRuntimeEnv(import.meta.env.VITE_NOSTR_RELAY_URL)
+const relays = configuredRelay ? [configuredRelay] : defaultRelays
 
 let sharedPool: SimplePool | undefined
 

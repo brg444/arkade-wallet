@@ -72,6 +72,8 @@ export default function SendDetails() {
 
   const { address, arkAddress, invoice, lnUrl, pendingLnSend, satoshis, saveAsContact } = sendInfo
   const lnurlRoute = Boolean(lnUrl && pendingLnSend && isLnurlRail(pendingLnSend.railId))
+  const utxoAllowed = utxoTxsAllowed()
+  const vtxoAllowed = vtxoTxsAllowed()
   const amountDisplay = buildTransactionAmountDisplay({
     ...displayContext,
     assets: sendInfo.account
@@ -117,13 +119,13 @@ export default function SendDetails() {
     }
     if (!satoshis) return setError(t('send.missingAmount'))
     const destination =
-      lnurlRoute && vtxoTxsAllowed()
+      lnurlRoute && vtxoAllowed
         ? lnUrl!
-        : arkAddress && vtxoTxsAllowed()
+        : arkAddress && vtxoAllowed
           ? arkAddress
-          : invoice && pendingLnSend && vtxoTxsAllowed()
+          : invoice && pendingLnSend && vtxoAllowed
             ? invoice
-            : address && utxoTxsAllowed()
+            : address && utxoAllowed
               ? address
               : ''
     // Routing is a protocol decision; it must never depend on a localized string,
@@ -168,7 +170,7 @@ export default function SendDetails() {
       return setPricing(true)
     }
     offerToSign(total)
-  }, [sendInfo])
+  }, [sendInfo, utxoAllowed, vtxoAllowed])
 
   useEffect(() => {
     if (!pricing || !details?.destination || !details.satoshis) return
@@ -398,27 +400,31 @@ export default function SendDetails() {
 
     if (isAssetSend && arkAddress) {
       if (!signedAssets || signedAssets.length === 0) return handleError(t('send.wrongAccountAsset'))
+      if (details.destination !== arkAddress) return handleError(t('send.missingAddress'))
       payAssets(arkAddress, signedAssets).catch(handleError)
     } else if (lnurlRoute && details.destination === lnUrl) {
       payLnurl(pendingLnSend!, lnUrl!).catch(handleError)
-    } else if (lnurlRoute && !address) {
-      return handleError(t('send.sendingOffchainNotAllowed'))
-    } else if (arkAddress) {
+    } else if (arkAddress && details.destination === arkAddress) {
       if (!details.total) return handleError(t('send.missingTotalAmount'))
       sendOffChain(svcWallet, details.total, arkAddress)
         .then((txId: string) => handleTxid(txId))
         .catch(handleError)
-    } else if (invoice && pendingLnSend) {
+    } else if (invoice && pendingLnSend && details.destination === invoice) {
       // RFQ Lightning send. The address the rail funds is the wallet's OWN
       // derivation of the lockup covenant (the client refuses a mismatched
       // quote), so funding it IS the acceptance — no further message exists.
       payLightning(pendingLnSend, invoice).catch(handleError)
-    } else if (address) {
+    } else if (address && details.destination === address) {
       if (!details.total) return handleError(t('send.missingTotalAmount'))
       if (!details.satoshis) return handleError(t('send.missingSatoshisAmount'))
-      // Blanked by the limit, not by routing: every rail fails `quoteIsForThisSend`.
-      if (!details.destination) return handleError('On-chain sends are not permitted on this account')
       payOnchain(address, details).catch(handleError)
+    } else if ((lnurlRoute || arkAddress || invoice) && !address) {
+      return handleError(t('send.sendingOffchainNotAllowed'))
+    } else if (address) {
+      // Blanked by the limit, not by routing: every rail fails `quoteIsForThisSend`.
+      return handleError('On-chain sends are not permitted on this account')
+    } else {
+      return handleError(t('send.missingAddress'))
     }
   }
 

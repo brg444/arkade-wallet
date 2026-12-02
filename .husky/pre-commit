@@ -2,5 +2,7 @@
 set -e
 pnpm format:check
 pnpm lint
+[ -f src/_gitCommit.ts ] || pnpm git-info
+pnpm typecheck
 pnpm check:arch
 pnpm csp:check

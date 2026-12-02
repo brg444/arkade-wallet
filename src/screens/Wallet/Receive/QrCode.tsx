@@ -506,6 +506,12 @@ export default function ReceiveQRCode() {
 
   const amountLabel = hasAmount ? t('receive.editAmount') : t('receive.addAmount')
   const unitLabel = assetMeta ? assetPresentation.ticker : 'sats'
+  const lnPayAmount =
+    swapRailOn && recvInfo.pendingLnReceive && satoshis > 0 && recvInfo.pendingLnReceive.payAmount > satoshis
+      ? recvInfo.pendingLnReceive.payAmount
+      : undefined
+  const lnFeeSats = lnPayAmount ? lnPayAmount - satoshis : 0
+  const showLnFeeNote = Boolean(lnPayAmount && (activeMethod === 'lightning' || activeMethod === 'unified'))
 
   return (
     <>
@@ -604,9 +610,20 @@ export default function ReceiveQRCode() {
                 {activeToken && tokenQuote ? (
                   <TokenQuoteNote rail={activeToken} quote={tokenQuote} />
                 ) : satoshis > 0 && !generating ? (
-                  <Text small color='neutral-500'>
-                    {t('receive.requestingAmount', { amount: prettyNumber(satoshis, 0), unit: unitLabel })}
-                  </Text>
+                  <FlexCol centered gap='0.15rem'>
+                    <Text small color='neutral-500'>
+                      {t('receive.requestingAmount', { amount: prettyNumber(satoshis, 0), unit: unitLabel })}
+                    </Text>
+                    {showLnFeeNote && lnPayAmount ? (
+                      <Text small centered wrap color='neutral-500' testId='receive-ln-fee-note'>
+                        {t('receive.lightningPayerPays', {
+                          total: prettyNumber(lnPayAmount, 0),
+                          fee: prettyNumber(lnFeeSats, 0),
+                          unit: unitLabel,
+                        })}
+                      </Text>
+                    ) : null}
+                  </FlexCol>
                 ) : null}
               </div>
               <LnurlRailPanel

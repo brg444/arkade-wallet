@@ -3,6 +3,7 @@ import { consoleError } from '../lib/logs'
 import { AspContext } from './asp'
 
 const repo = 'https://raw.githubusercontent.com/ArkLabsHQ/asset-registry/master'
+const MAX_ASSET_REGISTRY_ENTRIES = 10_000
 
 type AssetsContextProps = {
   isRegistered: (assetId: string) => boolean
@@ -15,7 +16,7 @@ export const AssetsContext = createContext<AssetsContextProps>({
 export const AssetsProvider = ({ children }: { children: ReactNode }) => {
   const { aspInfo } = useContext(AspContext)
 
-  const [assetRegistry, setAssetRegistry] = useState<string[]>()
+  const [assetRegistry, setAssetRegistry] = useState<Set<string>>()
 
   const getRegistryUrl = (network: string): string => {
     if (!getRegistryFileName(network)) return ''
@@ -38,9 +39,16 @@ export const AssetsProvider = ({ children }: { children: ReactNode }) => {
     if (!url) return
     let cancelled = false
     fetch(url)
-      .then((response) => response.json())
-      .then((data: string[]) => {
-        if (!cancelled) setAssetRegistry(data)
+      .then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        return response.json()
+      })
+      .then((data: unknown) => {
+        if (cancelled) return
+        if (!Array.isArray(data) || !data.every((id): id is string => typeof id === 'string')) {
+          throw new Error('Invalid asset registry response')
+        }
+        setAssetRegistry(new Set(data.slice(0, MAX_ASSET_REGISTRY_ENTRIES)))
       })
       .catch((error) => consoleError(error, 'Error fetching asset registry data:'))
     return () => {
@@ -49,7 +57,7 @@ export const AssetsProvider = ({ children }: { children: ReactNode }) => {
   }, [aspInfo.network])
 
   const isRegistered = (assetId: string): boolean => {
-    return assetRegistry?.includes(assetId) ?? false
+    return assetRegistry?.has(assetId) ?? false
   }
 
   return <AssetsContext.Provider value={{ isRegistered }}>{children}</AssetsContext.Provider>
