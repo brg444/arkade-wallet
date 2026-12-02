@@ -1,4 +1,5 @@
 import { ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { readAssetRegistrySnapshot, saveAssetRegistrySnapshot } from '../lib/bootCache'
 import { consoleError } from '../lib/logs'
 import { AspContext } from './asp'
 
@@ -31,10 +32,14 @@ export const AssetsContext = createContext<AssetsContextProps>({
 export const AssetsProvider = ({ children }: { children: ReactNode }) => {
   const { aspInfo } = useContext(AspContext)
 
-  const [assetRegistry, setAssetRegistry] = useState<Set<string>>()
+  const [assetRegistry, setAssetRegistry] = useState<Set<string> | undefined>(() => {
+    const cached = readAssetRegistrySnapshot(aspInfo.network)
+    return cached ? new Set(cached.slice(0, MAX_ASSET_REGISTRY_ENTRIES)) : undefined
+  })
 
   useEffect(() => {
-    setAssetRegistry(undefined)
+    const cached = readAssetRegistrySnapshot(aspInfo.network)
+    setAssetRegistry(cached ? new Set(cached.slice(0, MAX_ASSET_REGISTRY_ENTRIES)) : undefined)
     if (!aspInfo.network) return
     const url = getRegistryUrl(aspInfo.network)
     if (!url) return
@@ -49,7 +54,14 @@ export const AssetsProvider = ({ children }: { children: ReactNode }) => {
         if (!Array.isArray(data) || !data.every((id): id is string => typeof id === 'string')) {
           throw new Error('Invalid asset registry response')
         }
-        setAssetRegistry(new Set(data.slice(0, MAX_ASSET_REGISTRY_ENTRIES)))
+        const capped = data.slice(0, MAX_ASSET_REGISTRY_ENTRIES)
+        saveAssetRegistrySnapshot(aspInfo.network, capped)
+        setAssetRegistry((current) => {
+          if (current && current.size === capped.length && capped.every((id) => current.has(id))) {
+            return current
+          }
+          return new Set(capped)
+        })
       })
       .catch((error) => consoleError(error, 'Error fetching asset registry data:'))
     return () => {

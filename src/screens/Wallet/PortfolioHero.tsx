@@ -5,6 +5,7 @@ import { toggleBalanceLead } from '../../lib/balanceLead'
 import { hapticLight } from '../../lib/haptics'
 import { BackupContext } from '../../providers/backup'
 import { ConfigContext } from '../../providers/config'
+import { UsdcContext } from '../../providers/usdc'
 import { WalletContext } from '../../providers/wallet'
 import { useTranslation } from '../../providers/language'
 import Figure from '../../components/Figure'
@@ -22,6 +23,7 @@ const PortfolioHero = forwardRef<HTMLDivElement, PortfolioHeroProps>(function Po
   const { config } = useContext(ConfigContext)
   const { backupAndUpdateConfig } = useContext(BackupContext)
   const { syncing } = useContext(WalletContext)
+  const { syncing: usdcSyncing } = useContext(UsdcContext)
   const { t } = useTranslation()
   const progress = collapseProgress === undefined ? undefined : Math.max(0, Math.min(1, collapseProgress))
 
@@ -114,7 +116,7 @@ const PortfolioHero = forwardRef<HTMLDivElement, PortfolioHeroProps>(function Po
               {secondaryUnit ? <span>{secondaryUnit}</span> : null}
             </span>
           ) : null}
-          {syncing ? <p role='status'>{t('wallet.syncing')}</p> : null}
+          {syncing || usdcSyncing ? <p role='status'>{t('wallet.syncing')}</p> : null}
         </div>
       </div>
     </div>

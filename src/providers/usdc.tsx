@@ -1,4 +1,5 @@
 import { ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { readUsdcBalanceSnapshot, saveUsdcBalanceSnapshot } from '../lib/bootCache'
 import { consoleError } from '../lib/logs'
 import { hasMnemonic } from '../lib/mnemonic'
 import { fetchUsdcTransfers, readUsdcBalance, type UsdcTransfer } from '../lib/usdc/chain'
@@ -32,8 +33,10 @@ interface UsdcContextProps {
   /** Unlocked: the Arbitrum key is in memory. */
   session: UsdcSession | undefined
   address: string | undefined
-  /** Base units; undefined until the first read lands. */
+  /** Base units; falls back to the last stored snapshot while booting/syncing, undefined when locked or unread. */
   balance: bigint | undefined
+  /** Showing the stored snapshot because the live Arbitrum balance read has not landed yet. */
+  syncing?: boolean
   transfers: UsdcTransfer[]
   swaps: UsdcSwapRecord[]
   refresh: () => Promise<void>
@@ -45,6 +48,7 @@ export const UsdcContext = createContext<UsdcContextProps>({
   session: undefined,
   address: undefined,
   balance: undefined,
+  syncing: false,
   transfers: [],
   swaps: [],
   refresh: () => Promise.resolve(),
@@ -54,24 +58,32 @@ export const UsdcContext = createContext<UsdcContextProps>({
 export const UsdcProvider = ({ children }: { children: ReactNode }) => {
   const { aspInfo } = useContext(AspContext)
   const [session, setSession] = useState<UsdcSession | undefined>(getUsdcSession)
-  const [balance, setBalance] = useState<bigint>()
+  const [sessionCleared, setSessionCleared] = useState(false)
+  const [liveState, setLiveState] = useState<{ address: string; network: string; balance: bigint }>()
   const [transfers, setTransfers] = useState<UsdcTransfer[]>([])
   const [swaps, setSwaps] = useState<UsdcSwapRecord[]>(loadUsdcSwaps)
   const advancing = useRef(false)
   const reconciledFor = useRef<string>()
-  const { svcWallet, wallet } = useContext(WalletContext)
+  const { authState, storedHome, svcWallet, wallet } = useContext(WalletContext)
 
   const available = usdcAvailable(aspInfo.network, hasMnemonic() || Boolean(wallet.passkeyPrf))
   const address = available ? session?.address : undefined
   const arkServerUrl = aspInfo.url
 
-  useEffect(() => onUsdcSession(setSession), [])
+  useEffect(
+    () =>
+      onUsdcSession((next) => {
+        setSessionCleared(!next)
+        setSession(next)
+      }),
+    [],
+  )
 
   useEffect(() => {
     if (!session) {
       // locked or reset: nothing of the account stays on screen, and a reset
       // has not emptied storage yet when this runs, so storage is not re-read
-      setBalance(undefined)
+      setLiveState(undefined)
       setTransfers([])
       setSwaps([])
       reconciledFor.current = undefined
@@ -91,6 +103,7 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
 
   const refresh = useCallback(async () => {
     if (!address) return
+    const network = aspInfo.network
     const generation = satoraWipeCount()
     const [balanceResult, transfersResult] = await Promise.allSettled([
       readUsdcBalance(address),
@@ -98,10 +111,38 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
     ])
     // Locked, reset, or switched wallet while the fetch was in flight.
     if (satoraWipeCount() !== generation || getUsdcSession()?.address !== address) return
-    if (balanceResult.status === 'fulfilled') setBalance(balanceResult.value)
+    if (balanceResult.status === 'fulfilled') setLiveState({ address, network, balance: balanceResult.value })
     else consoleError(balanceResult.reason, 'failed to read USDC balance')
     if (transfersResult.status === 'fulfilled') setTransfers(transfersResult.value)
-  }, [address])
+  }, [address, aspInfo.network])
+
+  // Persist the live balance for the next visit, matching HomeSnapshot's pubkey+network scoping.
+  useEffect(() => {
+    if (!liveState || !available || !wallet.pubkey || !aspInfo.network) return
+    if (liveState.address !== address || liveState.network !== aspInfo.network) return
+    saveUsdcBalanceSnapshot({
+      pubkey: wallet.pubkey,
+      network: aspInfo.network,
+      balance: liveState.balance,
+      savedAt: Date.now(),
+    })
+  }, [liveState, available, wallet.pubkey, aspInfo.network, address])
+
+  const liveBalance =
+    liveState && address && liveState.address === address && liveState.network === aspInfo.network
+      ? liveState.balance
+      : undefined
+  // Show the stored USDC balance alongside stored Home (before unlock on a passwordless wallet)
+  // or after unlock while the first live Arbitrum RPC read is in flight. Never show while locked
+  // or right after an explicit lock/reset.
+  const canShowCached =
+    available && authState !== 'locked' && !sessionCleared && (Boolean(session) || Boolean(storedHome))
+  const cachedBalance =
+    liveBalance === undefined && canShowCached
+      ? readUsdcBalanceSnapshot(wallet.pubkey, aspInfo.network)?.balance
+      : undefined
+  const balance = liveBalance !== undefined ? liveBalance : cachedBalance
+  const syncing = liveBalance === undefined && cachedBalance !== undefined
 
   useEffect(() => {
     if (!address) return
@@ -299,12 +340,13 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
       session: available ? session : undefined,
       address,
       balance,
+      syncing,
       transfers,
       swaps,
       refresh,
       recordSwap,
     }),
-    [available, session, address, balance, transfers, swaps, refresh, recordSwap],
+    [available, session, address, balance, syncing, transfers, swaps, refresh, recordSwap],
   )
 
   return <UsdcContext.Provider value={value}>{children}</UsdcContext.Provider>

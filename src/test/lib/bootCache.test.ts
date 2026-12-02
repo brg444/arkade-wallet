@@ -4,11 +4,15 @@ import {
   HOME_SNAPSHOT_TXS,
   loadedCopyOf,
   readAspInfoSnapshot,
+  readAssetRegistrySnapshot,
   readFiatPricesSnapshot,
   readHomeSnapshot,
+  readUsdcBalanceSnapshot,
   saveAspInfoSnapshot,
+  saveAssetRegistrySnapshot,
   saveFiatPricesSnapshot,
   saveHomeSnapshot,
+  saveUsdcBalanceSnapshot,
   sameAspInfo,
   type HomeSnapshot,
 } from '../../lib/bootCache'
@@ -209,5 +213,71 @@ describe('the loaded copy of a stored row', () => {
 
   it('is nothing when the load does not have the payment', () => {
     expect(loadedCopyOf(stored, [tx(2)])).toBeUndefined()
+  })
+})
+
+describe('USDC balance snapshot', () => {
+  it('gives back the saved bigint balance for the same wallet and network, including zero', () => {
+    saveUsdcBalanceSnapshot({ pubkey: 'pubkey-1', network: 'bitcoin', balance: 25_500_000n, savedAt: 100 })
+    expect(readUsdcBalanceSnapshot('pubkey-1', 'bitcoin')).toEqual({
+      pubkey: 'pubkey-1',
+      network: 'bitcoin',
+      balance: 25_500_000n,
+      savedAt: 100,
+    })
+
+    saveUsdcBalanceSnapshot({ pubkey: 'pubkey-1', network: 'bitcoin', balance: 0n, savedAt: 200 })
+    expect(readUsdcBalanceSnapshot('pubkey-1', 'bitcoin')?.balance).toBe(0n)
+  })
+
+  it('has nothing for another wallet, another network, or missing keys', () => {
+    saveUsdcBalanceSnapshot({ pubkey: 'pubkey-1', network: 'bitcoin', balance: 10_000_000n, savedAt: 100 })
+
+    expect(readUsdcBalanceSnapshot('pubkey-2', 'bitcoin')).toBeUndefined()
+    expect(readUsdcBalanceSnapshot('pubkey-1', 'mutinynet')).toBeUndefined()
+    expect(readUsdcBalanceSnapshot(undefined, 'bitcoin')).toBeUndefined()
+    expect(readUsdcBalanceSnapshot('pubkey-1', undefined)).toBeUndefined()
+  })
+
+  it('rejects negative balances or damaged entries and clears on wallet reset', async () => {
+    saveUsdcBalanceSnapshot({ pubkey: 'pubkey-1', network: 'bitcoin', balance: -1n, savedAt: 100 })
+    expect(readUsdcBalanceSnapshot('pubkey-1', 'bitcoin')).toBeUndefined()
+
+    localStorage.setItem(
+      'usdcBalanceSnapshot',
+      JSON.stringify({ pubkey: 'pubkey-1', network: 'bitcoin', balance: 42, savedAt: 100 }),
+    )
+    expect(readUsdcBalanceSnapshot('pubkey-1', 'bitcoin')).toBeUndefined()
+
+    saveUsdcBalanceSnapshot({ pubkey: 'pubkey-1', network: 'bitcoin', balance: 5_000_000n, savedAt: 100 })
+    await clearStorage()
+    expect(readUsdcBalanceSnapshot('pubkey-1', 'bitcoin')).toBeUndefined()
+  })
+})
+
+describe('asset registry snapshot', () => {
+  it('gives back verified ids for the same network and ignores other networks', () => {
+    const ids = ['a'.repeat(68), 'b'.repeat(68)]
+    saveAssetRegistrySnapshot('mutinynet', ids)
+
+    expect(readAssetRegistrySnapshot('mutinynet')).toEqual(ids)
+    expect(readAssetRegistrySnapshot('bitcoin')).toBeUndefined()
+    expect(readAssetRegistrySnapshot(undefined)).toBeUndefined()
+  })
+
+  it('keeps the last good list when handed an empty list and clears on reset', async () => {
+    const ids = ['a'.repeat(68)]
+    saveAssetRegistrySnapshot('bitcoin', ids)
+    saveAssetRegistrySnapshot('bitcoin', [])
+
+    expect(readAssetRegistrySnapshot('bitcoin')).toEqual(ids)
+
+    await clearStorage()
+    expect(readAssetRegistrySnapshot('bitcoin')).toBeUndefined()
+  })
+
+  it('reads a damaged registry entry as nothing', () => {
+    localStorage.setItem('assetRegistrySnapshot', JSON.stringify({ network: 'bitcoin', assetIds: [123] }))
+    expect(readAssetRegistrySnapshot('bitcoin')).toBeUndefined()
   })
 })
