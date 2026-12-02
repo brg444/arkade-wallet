@@ -203,15 +203,43 @@ export const protocolIntentSearch = (hash: string): string | undefined => {
   return `?${params.toString()}`
 }
 
+interface StashedLaunchUrl {
+  search?: string
+  hash?: string
+}
+
+const takeStashedLaunch = (): StashedLaunchUrl | undefined => {
+  const win = window as Window & { __ARKADE_LAUNCH__?: StashedLaunchUrl }
+  const stashed = win.__ARKADE_LAUNCH__
+  if (!stashed) return undefined
+  // Consume search/protocol hash once; preserve arknote hash if not a protocol intent.
+  if (stashed.search) {
+    const search = stashed.search
+    stashed.search = ''
+    if (!stashed.hash) delete win.__ARKADE_LAUNCH__
+    return { search }
+  }
+  if (stashed.hash && protocolIntentSearch(stashed.hash)) {
+    const hash = stashed.hash
+    stashed.hash = ''
+    if (!stashed.search) delete win.__ARKADE_LAUNCH__
+    return { hash }
+  }
+  return undefined
+}
+
 /** Read the launch URL once. Later reads see the stripped query and return nothing. */
 export const readInitialAppIntent = (): AppIntentState | undefined => {
   if (typeof window === 'undefined') return undefined
-  const fromSearch = parseAppIntent(window.location.search)
+  const stashed = takeStashedLaunch()
+  const rawSearch = stashed?.search || window.location.search
+  const fromSearch = parseAppIntent(rawSearch)
   if (fromSearch) {
     stripAppIntentParams()
     return toAppIntentState(fromSearch)
   }
-  const fromProtocol = protocolIntentSearch(window.location.hash)
+  const rawHash = stashed?.hash || window.location.hash
+  const fromProtocol = protocolIntentSearch(rawHash)
   if (!fromProtocol) return undefined
   const parsed = parseAppIntent(fromProtocol)
   if (!parsed) return undefined

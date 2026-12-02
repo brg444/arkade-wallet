@@ -1,6 +1,7 @@
 import type { Breadcrumb, ErrorEvent, EventHint } from '@sentry/react'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { hex, utf8 } from '@scure/base'
+import { wordlist as BIP39_WORDLIST } from '@scure/bip39/wordlists/english'
 
 /**
  * Check if the current environment is production (not localhost)
@@ -30,17 +31,37 @@ const BECH32 = /\b(?:bc|tb|bcrt|ark|tark|nsec)1[02-9ac-hj-np-z]{6,}/gi
 // because \b requires a boundary, and n→b is word-to-word. The amount field
 // ([0-9]*[munp]?) sits between the prefix and the '1' separator.
 const BOLT11 = /\b(?:lnbc|lntb|lntbs|lnbcrt|lnsb)[0-9]*[munp]?1[02-9ac-hj-np-z]{20,}/gi
+// Extended private keys (xprv/yprv/zprv/tprv/uprv/vprv) and Bitcoin WIF keys.
+const EXTENDED_PRV = /\b[xyztuv]prv[1-9A-HJ-NP-Za-km-z]{90,}\b/g
+const WIF_KEY = /\b(?:5[HJK][1-9A-HJ-NP-Za-km-z]{49}|[KLc9][1-9A-HJ-NP-Za-km-z]{50,51})\b/g
+const BIP39_WORD_SET = new Set(BIP39_WORDLIST)
+const WORD_RUN = /\b[a-z]{3,8}(?:\s+[a-z]{3,8}){11,23}\b/gi
 const SENSITIVE_KEY =
   /preimage|secret|seckey|priv|mnemonic|seed|addr|script|pubkey|outpoint|auth|cookie|token|password|passphrase|api[-_]?key|session/i
+
+const scrubBip39Runs = (value: string): string =>
+  value.replace(WORD_RUN, (match) => {
+    const words = match.toLowerCase().trim().split(/\s+/)
+    if (words.length >= 12 && words.every((w) => BIP39_WORD_SET.has(w))) return REDACTED
+    return match
+  })
 
 // BOLT11 first: an invoice can contain a 40+ char [0-9a-f] run, and letting
 // HEX_RUN punch a hole in it would leave the rest of the invoice in the clear.
 const scrubString = (value: string): string =>
-  value.replace(BOLT11, REDACTED).replace(HEX_RUN, REDACTED).replace(BECH32, REDACTED)
+  scrubBip39Runs(
+    value
+      .replace(BOLT11, REDACTED)
+      .replace(EXTENDED_PRV, REDACTED)
+      .replace(WIF_KEY, REDACTED)
+      .replace(HEX_RUN, REDACTED)
+      .replace(BECH32, REDACTED),
+  )
 
 const scrubValue = (value: unknown, seen: WeakSet<object> = new WeakSet()): unknown => {
   if (typeof value === 'string') return scrubString(value)
   if (typeof value !== 'object' || value === null) return value
+  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return REDACTED
   if (seen.has(value)) return REDACTED
   seen.add(value)
   if (Array.isArray(value)) return value.map((item) => scrubValue(item, seen))
@@ -78,6 +99,8 @@ export const scrubBreadcrumb = (breadcrumb: Breadcrumb): Breadcrumb => {
  * and scripts are removed whatever the call site attached.
  */
 export const scrubEvent = (event: ErrorEvent): ErrorEvent => {
+  if (event.message) event.message = scrubString(event.message)
+  if (event.logentry) event.logentry = scrubValue(event.logentry) as ErrorEvent['logentry']
   if (event.contexts) event.contexts = scrubValue(event.contexts) as ErrorEvent['contexts']
   if (event.extra) event.extra = scrubValue(event.extra) as ErrorEvent['extra']
   if (event.tags) event.tags = scrubValue(event.tags) as ErrorEvent['tags']

@@ -8,3 +8,5 @@ dist
 .vscode
 playwright-report
 test-results
+.env*.local
+.env.production*

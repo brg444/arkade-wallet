@@ -226,6 +226,23 @@ describe('Sentry utilities', () => {
 
       expect(scrubEvent(event).exception?.values?.[0].value).toBe('swap failed for [redacted]')
     })
+
+    it('redacts BIP39 recovery phrases, xprv, WIF keys, typed arrays, and event.message (#49)', () => {
+      const phrase = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+      const fakeXprv =
+        'xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi'
+      const fakeWif = 'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn'
+      const event = {
+        message: `failed restoring ${phrase}`,
+        logentry: { formatted: `key=${fakeXprv} wif=${fakeWif}` },
+        extra: { rawBytes: new Uint8Array([1, 2, 3, 4]), buf: new ArrayBuffer(8) },
+      } as unknown as ErrorEvent
+
+      const scrubbed = scrubEvent(event)
+      expect(scrubbed.message).toBe('failed restoring [redacted]')
+      expect((scrubbed.logentry as { formatted: string }).formatted).toBe('key=[redacted] wif=[redacted]')
+      expect(scrubbed.extra).toEqual({ rawBytes: '[redacted]', buf: '[redacted]' })
+    })
   })
 
   describe('walletFingerprint', () => {

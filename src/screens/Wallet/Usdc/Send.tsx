@@ -142,7 +142,9 @@ export default function UsdcSend({ back }: { back: () => void }) {
     setSending(true)
     try {
       const { sendUsdc } = await import('../../../lib/usdc/send')
-      await sendUsdc(session, to, amount, { network, bridgeFee: quote.bridgeFee })
+      const quotedCeiling = feeWithMargin(quote.gasFee)
+      const maxGasFee = quotedCeiling < PAYMASTER_ALLOWANCE ? quotedCeiling : PAYMASTER_ALLOWANCE
+      await sendUsdc(session, to, amount, { network, bridgeFee: quote.bridgeFee, maxGasFee })
       toast(
         crossChain
           ? t('usdc.sentOnNetwork', { amount: formatUsd(amount), network: selectedNetwork.name })

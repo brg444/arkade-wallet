@@ -32,6 +32,33 @@
       } catch (e) {
         if (location.hostname === 'localhost') console.warn('Theme bootstrap failed', e)
       }
+      try {
+        var u = new URL(location.href)
+        var s = ''
+        var h = ''
+        var ch = false
+        if (u.searchParams.has('action') || u.searchParams.has('callback') || u.searchParams.has('request')) {
+          s = u.search
+          u.searchParams.delete('action')
+          u.searchParams.delete('callback')
+          u.searchParams.delete('request')
+          ch = true
+        }
+        var rawH = u.hash.slice(1)
+        var decH = rawH
+        try {
+          decH = decodeURIComponent(rawH)
+        } catch (_) {}
+        if (/^(?:web\+arkade:\/\/)?arknote/i.test(decH) || /^web\+arkade:/i.test(decH)) {
+          h = u.hash
+          u.hash = ''
+          ch = true
+        }
+        if (ch) {
+          window.__ARKADE_LAUNCH__ = { search: s, hash: h }
+          history.replaceState(history.state, '', u.pathname + u.search + u.hash)
+        }
+      } catch (_) {}
     </script>
     <meta
       name="description"

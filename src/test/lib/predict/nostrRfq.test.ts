@@ -27,6 +27,7 @@ import {
   parseNostrPredictPosition,
   parseRfqReply,
   verifyNostrPredictPosition,
+  watchNostrPredictPositions,
 } from '../../../lib/predict/nostrRfq'
 import { upsertPredictPosition, type PredictPosition } from '../../../lib/predict/storage'
 
@@ -536,5 +537,55 @@ describe('predict Nostr RFQ encryption and relay transport', () => {
         timeoutMs: 2_000,
       }),
     ).rejects.toThrow('rate-limited')
+  })
+
+  it('watchNostrPredictPositions scopes REQ filter by allowed authors (#27)', async () => {
+    const sentFrames: unknown[][] = []
+    class CaptureWebSocket {
+      static CONNECTING = 0
+      static OPEN = 1
+      static CLOSING = 2
+      static CLOSED = 3
+      readyState = CaptureWebSocket.CONNECTING
+      private listeners = new Map<string, ((ev: { data?: string }) => void)[]>()
+      constructor() {
+        queueMicrotask(() => {
+          this.readyState = CaptureWebSocket.OPEN
+          for (const fn of this.listeners.get('open') ?? []) fn({})
+        })
+      }
+      addEventListener(type: string, fn: (ev: { data?: string }) => void) {
+        const list = this.listeners.get(type) ?? []
+        list.push(fn)
+        this.listeners.set(type, list)
+      }
+      send(raw: string) {
+        sentFrames.push(JSON.parse(raw) as unknown[])
+      }
+      close() {
+        this.readyState = CaptureWebSocket.CLOSED
+      }
+    }
+
+    vi.stubGlobal('WebSocket', CaptureWebSocket)
+    const holderPk = '11'.repeat(32)
+    const sub = watchNostrPredictPositions({
+      relays: ['wss://relay.example'],
+      holderPkScript: `5120${'22'.repeat(32)}`,
+      allowedWriters: [MAINNET_DESK.pubkey],
+      holderPubkey: holderPk,
+      expectedOraclePubkey: MAINNET_ORACLE_PUBKEY,
+      onPosition: vi.fn(),
+    })
+    await Promise.resolve()
+    sub.close()
+
+    expect(sentFrames).toHaveLength(1)
+    expect(sentFrames[0]![0]).toBe('REQ')
+    expect(sentFrames[0]![2]).toEqual({
+      kinds: [POSITION_KIND],
+      '#t': [POSITION_TAG],
+      authors: [MAINNET_DESK.pubkey.toLowerCase(), holderPk],
+    })
   })
 })

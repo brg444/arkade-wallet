@@ -58,9 +58,9 @@ export default function AppDfx() {
                 src={dfxUrl!}
                 title={t('apps.dfx')}
                 style={{ height: '100%' }}
-                allow='clipboard-write; clipboard-read'
+                allow='clipboard-write'
                 referrerPolicy='strict-origin-when-cross-origin'
-                sandbox='allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-modals'
+                sandbox='allow-scripts allow-forms allow-same-origin allow-popups allow-modals'
               />
             )}
           </FlexCol>

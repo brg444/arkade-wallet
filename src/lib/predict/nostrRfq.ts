@@ -420,11 +420,14 @@ export function acceptNostrPredictPosition(
   if (!isSealedEvent(rawEvent)) return null
   if (rawEvent.kind !== POSITION_KIND) return null
   if (!rawEvent.tags.some((t) => t[0] === 't' && t[1] === POSITION_TAG)) return null
-  try {
-    if (!verifyEvent(rawEvent)) return null
-  } catch {
-    return null
-  }
+
+  // Cheap author and payload filtering BEFORE Schnorr verification so a noisy
+  // or hostile relay cannot burn CPU verifying events for other users.
+  const author = rawEvent.pubkey.toLowerCase()
+  const holder = opts.holderPubkey?.trim().toLowerCase()
+  const writers = new Set(opts.allowedWriters.map((pk) => pk.trim().toLowerCase()).filter(Boolean))
+  if (!writers.has(author) && (!holder || author !== holder)) return null
+
   let parsed: unknown
   try {
     parsed = JSON.parse(rawEvent.content)
@@ -436,14 +439,17 @@ export function acceptNostrPredictPosition(
   if (pos.holder_pk_script !== opts.holderPkScript.toLowerCase()) return null
   if (opts.expectedOraclePubkey && pos.oracle_pubkey !== opts.expectedOraclePubkey.trim().toLowerCase()) return null
 
-  const author = rawEvent.pubkey.toLowerCase()
-  const holder = opts.holderPubkey?.trim().toLowerCase()
-  const writers = new Set(opts.allowedWriters.map((pk) => pk.trim().toLowerCase()).filter(Boolean))
   const isTrustedWriter = pos.writer_pubkey === author && writers.has(author)
   const isHolderSelf = Boolean(
     holder && author === holder && pos.holder_pubkey === holder && writers.has(pos.writer_pubkey),
   )
   if (!isTrustedWriter && !isHolderSelf) return null
+
+  try {
+    if (!verifyEvent(rawEvent)) return null
+  } catch {
+    return null
+  }
   return pos
 }
 
@@ -518,7 +524,26 @@ export function watchNostrPredictPositions(opts: {
 }): { close: () => void } {
   let closed = false
   let ws: WebSocket | null = null
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  let retryDelayMs = 2_000
   const subId = `pos${Math.random().toString(16).slice(2, 10)}`
+  const authors = [
+    ...new Set(
+      [...opts.allowedWriters, ...(opts.holderPubkey ? [opts.holderPubkey] : [])]
+        .map((pk) => pk.trim().toLowerCase())
+        .filter((pk) => HEX64.test(pk)),
+    ),
+  ]
+
+  const scheduleReconnect = () => {
+    if (closed || reconnectTimer) return
+    const delay = retryDelayMs
+    retryDelayMs = Math.min(30_000, retryDelayMs * 2)
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null
+      open()
+    }, delay)
+  }
 
   const open = () => {
     if (closed) return
@@ -535,7 +560,10 @@ export function watchNostrPredictPositions(opts: {
         socket.close()
         return
       }
-      socket.send(JSON.stringify(['REQ', subId, { kinds: [POSITION_KIND], '#t': [POSITION_TAG] }]))
+      retryDelayMs = 2_000
+      const filter: Record<string, unknown> = { kinds: [POSITION_KIND], '#t': [POSITION_TAG] }
+      if (authors.length > 0) filter.authors = authors
+      socket.send(JSON.stringify(['REQ', subId, filter]))
     })
     socket.addEventListener('message', (ev) => {
       let frame: unknown
@@ -548,12 +576,25 @@ export function watchNostrPredictPositions(opts: {
       const pos = acceptNostrPredictPosition(frame[2], opts)
       if (pos) opts.onPosition(pos)
     })
+    socket.addEventListener('close', () => {
+      if (ws === socket) ws = null
+      scheduleReconnect()
+    })
+    socket.addEventListener('error', () => {
+      if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
+        socket.close()
+      }
+    })
   }
 
   open()
   return {
     close: () => {
       closed = true
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer)
+        reconnectTimer = null
+      }
       if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
         ws.close()
       }

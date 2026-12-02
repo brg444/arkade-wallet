@@ -145,6 +145,7 @@ describe('UsdcSend', () => {
     expect(mocks.sendUsdc).toHaveBeenCalledWith(session, recipient, BigInt(10_000_000), {
       network: 'ethereum',
       bridgeFee: BigInt(1_500_000),
+      maxGasFee: BigInt(50_000),
     })
     expect(mocks.toastSuccess).toHaveBeenCalledWith('Sent 10.00 USD to Ethereum')
     expect(refresh).toHaveBeenCalled()

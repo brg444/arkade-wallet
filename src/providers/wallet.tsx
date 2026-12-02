@@ -598,8 +598,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
 
   // wallet is read synchronously in useState initializer above
 
-  const devMnemonic = import.meta.env.VITE_DEV_MNEMONIC as string | undefined
-  const devNsec = import.meta.env.VITE_DEV_NSEC as string | undefined
+  const devMnemonic = import.meta.env.DEV ? (import.meta.env.VITE_DEV_MNEMONIC as string | undefined) : undefined
+  const devNsec = import.meta.env.DEV ? (import.meta.env.VITE_DEV_NSEC as string | undefined) : undefined
   const isDevAutoInit = import.meta.env.DEV && (Boolean(devMnemonic) || Boolean(devNsec))
   const [devAutoInitFailed, setDevAutoInitFailed] = useState(false)
 

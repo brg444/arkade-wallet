@@ -292,4 +292,35 @@ describe('USDC gasless sends (Circle Paymaster v0.7)', () => {
     expect(isDefiniteBundlerRejection(httpErr)).toBe(false)
     expect(isDefiniteBundlerRejection(new Error('internal bundler error'))).toBe(false)
   })
+
+  it('uses a finite EIP-2612 permit deadline and aborts before signing when send-time gas exceeds maxGasFee (#43)', async () => {
+    mocks.readContract.mockImplementation(async ({ functionName }: { functionName: string }) => {
+      if (functionName === 'nonces') return BigInt(3)
+      if (functionName === 'additionalGasCharge') return BigInt(35_000)
+      if (functionName === 'oracle') return '0x639Fe6ab55C921f74e7fac1ee960C0B6293ba612'
+      if (functionName === 'latestRoundData')
+        return [BigInt(1), BigInt(200_000_000_000), BigInt(0), BigInt(0), BigInt(1)]
+      if (functionName === 'decimals') return 8
+      throw new Error(`unexpected readContract: ${functionName}`)
+    })
+
+    // Spiked maxFeePerGas (10x normal) produces a gas fee far above maxGasFee = 50_000 ($0.05).
+    mocks.prepareUserOperation.mockResolvedValueOnce({
+      ...defaultPreparedOp,
+      maxFeePerGas: BigInt(500_000_000),
+    })
+
+    await expect(sendUsdc(session, recipient, BigInt(1_000_000), { maxGasFee: BigInt(50_000) })).rejects.toThrow(
+      'Network fee increased above the reviewed quote',
+    )
+    expect(mocks.signUserOperation).not.toHaveBeenCalled()
+    expect(mocks.sendUserOperation).not.toHaveBeenCalled()
+
+    // Check permit deadline is finite (~10 min from now), not maxUint256.
+    await mocks.lastClientConfig?.paymaster?.getPaymasterData?.()
+    const typedCall = mocks.signTypedData.mock.calls.at(-1)?.[0] as { message: { deadline: bigint } }
+    const nowSec = BigInt(Math.floor(Date.now() / 1000))
+    expect(typedCall.message.deadline).toBeGreaterThan(nowSec)
+    expect(typedCall.message.deadline).toBeLessThan(nowSec + BigInt(3600))
+  })
 })

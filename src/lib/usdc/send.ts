@@ -15,17 +15,7 @@
  */
 import { createKernelAccount, createKernelAccountClient } from '@zerodev/sdk'
 import { KERNEL_7702_DELEGATION_ADDRESS, KERNEL_V3_3, getEntryPoint } from '@zerodev/sdk/constants'
-import {
-  createPublicClient,
-  encodeFunctionData,
-  encodePacked,
-  erc20Abi,
-  getAddress,
-  http,
-  maxUint256,
-  parseAbi,
-  toHex,
-} from 'viem'
+import { createPublicClient, encodeFunctionData, encodePacked, erc20Abi, getAddress, http, parseAbi, toHex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { getUserOperationHash } from 'viem/account-abstraction'
 import { arbitrum } from 'viem/chains'
@@ -71,6 +61,10 @@ const CIRCLE_PAYMASTER_SURCHARGE_DEN = BigInt(100)
  */
 const CIRCLE_POST_OP_GAS_BUFFER = BigInt(15_000)
 const ETH_DECIMALS = 18
+/** Finite EIP-2612 permit lifetime (10 minutes) instead of maxUint256. */
+const PERMIT_DEADLINE_S = 600
+/** Reject bundler gas prices more than 5x the Arbitrum RPC's live estimate. */
+const MAX_BUNDLER_GAS_MULTIPLIER = BigInt(5)
 
 const CIRCLE_PAYMASTER_ABI = parseAbi([
   'function additionalGasCharge() view returns (uint256)',
@@ -187,6 +181,7 @@ const buildClients = async (session: UsdcSession) => {
     // Under EIP-7702 Kernel V3.3, Arbitrum USDC v2.2 verifies permits via
     // ERC-1271 `isValidSignature`; `account.signTypedData` produces Kernel's
     // 66-byte `0x00 || sig` envelope that succeeds on both first and later sends.
+    const deadline = BigInt(Math.floor(Date.now() / 1000) + PERMIT_DEADLINE_S)
     const signature = await account.signTypedData({
       domain: USDC_PERMIT_DOMAIN,
       types: PERMIT_TYPES,
@@ -196,7 +191,7 @@ const buildClients = async (session: UsdcSession) => {
         spender: CIRCLE_PAYMASTER_V07 as `0x${string}`,
         value: PAYMASTER_ALLOWANCE,
         nonce,
-        deadline: maxUint256,
+        deadline,
       },
     })
     return encodePacked(
@@ -211,6 +206,7 @@ const buildClients = async (session: UsdcSession) => {
     bundlerTransport: http(bundlerUrl),
     userOperation: {
       estimateFeesPerGas: async ({ bundlerClient }) => {
+        const rpcFees = await publicClient.estimateFeesPerGas().catch(() => null)
         try {
           const request = bundlerClient.request as (args: {
             method: string
@@ -218,15 +214,20 @@ const buildClients = async (session: UsdcSession) => {
           }) => Promise<PimlicoGasPriceResponse>
           const prices = await request({ method: 'pimlico_getUserOperationGasPrice', params: [] })
           if (prices.fast?.maxFeePerGas && prices.fast?.maxPriorityFeePerGas) {
-            return {
-              maxFeePerGas: BigInt(prices.fast.maxFeePerGas),
-              maxPriorityFeePerGas: BigInt(prices.fast.maxPriorityFeePerGas),
+            const maxFeePerGas = BigInt(prices.fast.maxFeePerGas)
+            const maxPriorityFeePerGas = BigInt(prices.fast.maxPriorityFeePerGas)
+            if (
+              !rpcFees ||
+              rpcFees.maxFeePerGas <= BigInt(0) ||
+              maxFeePerGas <= rpcFees.maxFeePerGas * MAX_BUNDLER_GAS_MULTIPLIER
+            ) {
+              return { maxFeePerGas, maxPriorityFeePerGas }
             }
           }
         } catch {
           // Non-Pimlico bundlers fall back to standard EIP-1559 fee estimation.
         }
-        const fees = await publicClient.estimateFeesPerGas()
+        const fees = rpcFees ?? (await publicClient.estimateFeesPerGas())
         return {
           maxFeePerGas: (fees.maxFeePerGas * BigInt(150)) / BigInt(100),
           maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
@@ -322,21 +323,18 @@ export interface UsdcSendFeeQuote {
  * fast-transfer + Forwarding Service delivery fees. Prepares the full
  * UserOperation (authorization and permit included) without sending it.
  */
-export const estimateUsdcSendFee = async (
-  session: UsdcSession,
-  to: string,
-  amount: bigint,
-  network: UsdcSendNetworkId = 'arbitrum',
-): Promise<UsdcSendFeeQuote> => {
-  const [{ account, kernelClient, publicClient }, bridgeQuote] = await Promise.all([
-    buildClients(session),
-    quoteCctpBridgeFee(network, amount),
-  ])
-  const calls = buildSendCalls(to, amount, network, bridgeQuote.maxFee)
-  const [userOperation, additionalGasCharge, oracleAddress] = await Promise.all([
-    kernelClient.prepareUserOperation({
-      callData: await account.encodeCalls(calls),
-    }),
+const quotePreparedUserOpGasFee = async (
+  publicClient: ReturnType<typeof createPublicClient>,
+  userOperation: {
+    preVerificationGas?: bigint
+    verificationGasLimit?: bigint
+    callGasLimit?: bigint
+    paymasterVerificationGasLimit?: bigint
+    paymasterPostOpGasLimit?: bigint
+    maxFeePerGas?: bigint
+  },
+): Promise<bigint> => {
+  const [additionalGasCharge, oracleAddress] = await Promise.all([
     publicClient.readContract({
       address: CIRCLE_PAYMASTER_V07 as `0x${string}`,
       abi: CIRCLE_PAYMASTER_ABI,
@@ -360,7 +358,7 @@ export const estimateUsdcSendFee = async (
       functionName: 'decimals',
     }),
   ])
-  const gasFee = computeCirclePaymasterMaxFee({
+  return computeCirclePaymasterMaxFee({
     preVerificationGas: userOperation.preVerificationGas ?? BigInt(0),
     verificationGasLimit: userOperation.verificationGasLimit ?? BigInt(0),
     callGasLimit: userOperation.callGasLimit ?? BigInt(0),
@@ -371,6 +369,23 @@ export const estimateUsdcSendFee = async (
     ethUsdPrice: roundData[1],
     oracleDecimals: Number(oracleDecimals),
   })
+}
+
+export const estimateUsdcSendFee = async (
+  session: UsdcSession,
+  to: string,
+  amount: bigint,
+  network: UsdcSendNetworkId = 'arbitrum',
+): Promise<UsdcSendFeeQuote> => {
+  const [{ account, kernelClient, publicClient }, bridgeQuote] = await Promise.all([
+    buildClients(session),
+    quoteCctpBridgeFee(network, amount),
+  ])
+  const calls = buildSendCalls(to, amount, network, bridgeQuote.maxFee)
+  const userOperation = await kernelClient.prepareUserOperation({
+    callData: await account.encodeCalls(calls),
+  })
+  const gasFee = await quotePreparedUserOpGasFee(publicClient, userOperation)
   return {
     gasFee,
     bridgeFee: bridgeQuote.maxFee,
@@ -383,6 +398,8 @@ export interface UsdcSendOptions {
   network?: UsdcSendNetworkId
   /** Explicit CCTP V2 `maxFee` ceiling from the shown quote (used as-is on cross-chain sends). */
   bridgeFee?: bigint
+  /** Maximum Circle Paymaster gas fee (with margin) the user reviewed; send aborts if exceeded. */
+  maxGasFee?: bigint
 }
 
 export interface UsdcSendResult {
@@ -449,12 +466,19 @@ export const sendUsdc = async (
       ? options.bridgeFee
       : (await quoteCctpBridgeFee(network, amount)).maxFee
     : BigInt(0)
-  const { account, kernelClient } = await buildClients(session)
+  const { account, kernelClient, publicClient } = await buildClients(session)
   // Prepare and sign before broadcast so pre-submission errors stay definite
   // failures while any ambiguous `eth_sendUserOperation` error carries the
   // exact UserOp hash in `UsdcSendUncertain`.
   const callData = await account.encodeCalls(buildSendCalls(to, amount, network, bridgeFee))
   const prepared = await kernelClient.prepareUserOperation({ callData })
+  if (options?.maxGasFee !== undefined) {
+    const actualMaxGasFee = await quotePreparedUserOpGasFee(publicClient, prepared)
+    const ceiling = options.maxGasFee < PAYMASTER_ALLOWANCE ? options.maxGasFee : PAYMASTER_ALLOWANCE
+    if (actualMaxGasFee > ceiling) {
+      throw new Error('Network fee increased above the reviewed quote')
+    }
+  }
   const signature = await account.signUserOperation(prepared)
   const expectedUserOpHash = getUserOperationHash({
     chainId: ARBITRUM_CHAIN_ID,

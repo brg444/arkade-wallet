@@ -249,7 +249,10 @@ export function usePredict(): UsePredictResult {
       }
     }
     void poll()
-    const id = setInterval(() => void poll(), 5_000)
+    const id = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      void poll()
+    }, 5_000)
     return () => {
       active = false
       controller.abort()
@@ -417,9 +420,12 @@ export function usePredict(): UsePredictResult {
     void refreshPositions()
   }, [balance, txs.length, refreshKey, refreshPositions])
 
-  // Refresh open/active positions every 6 seconds and when the tab/PWA returns to the foreground.
+  // Refresh open/active positions every 6 seconds while visible and when returning to foreground.
   useEffect(() => {
-    const id = setInterval(() => void refreshPositions(), 6_000)
+    const id = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      void refreshPositions()
+    }, 6_000)
     const onVisible = () => {
       if (document.visibilityState === 'visible') void refreshPositions()
     }

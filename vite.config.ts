@@ -1,10 +1,23 @@
 import path from 'path'
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import eslint from 'vite-plugin-eslint'
 import basicSsl from '@vitejs/plugin-basic-ssl'
 import tailwindcss from '@tailwindcss/vite'
 import basicAuth from './plugins/vite-plugin-basic-auth'
+
+function forbidDevSeedInBuild(): Plugin {
+  return {
+    name: 'forbid-dev-seed-in-build',
+    configResolved(config) {
+      if (config.command !== 'build') return
+      const env = { ...process.env, ...config.env }
+      if (env.VITE_DEV_MNEMONIC || env.VITE_DEV_NSEC) {
+        throw new Error('Refusing production build: VITE_DEV_MNEMONIC and VITE_DEV_NSEC are dev/regtest-only')
+      }
+    },
+  }
+}
 
 // https://vitejs.dev/config/
 export default defineConfig({
@@ -18,6 +31,7 @@ export default defineConfig({
     ],
   },
   plugins: [
+    forbidDevSeedInBuild(),
     basicAuth(),
     react(),
     tailwindcss(),
