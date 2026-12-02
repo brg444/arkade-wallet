@@ -27,6 +27,7 @@ import {
   toHex,
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
+import { getUserOperationHash } from 'viem/account-abstraction'
 import { arbitrum } from 'viem/chains'
 import {
   CCTP_FINALITY_FAST,
@@ -391,6 +392,49 @@ export interface UsdcSendResult {
   bridgeFee: bigint
 }
 
+const ENTRYPOINT_AA_RE = /\bAA[1-5][0-9]\b/
+const TRANSPORT_ERROR_NAMES = new Set(['HttpRequestError', 'TimeoutError', 'AbortError'])
+const TRANSPORT_ERROR_RE = /timeout|timed out|http request failed|failed to fetch|network|socket|econn|502|503|504/i
+
+/**
+ * Distinguishes a clear ERC-4337 EntryPoint validation rejection (AAxx or
+ * bundler validation RPC code `-32500..-32507`) from an ambiguous transport,
+ * timeout, or unknown bundler error after `eth_sendUserOperation` was sent.
+ */
+export const isDefiniteBundlerRejection = (err: unknown): boolean => {
+  const visited: unknown[] = []
+  let current: unknown = err
+  for (let depth = 0; depth < 6 && current && typeof current === 'object'; depth++) {
+    visited.push(current)
+    current = (current as { cause?: unknown }).cause
+  }
+  const fieldsOf = (node: unknown): { name: string; text: string; code?: number } => {
+    const record = node as {
+      name?: unknown
+      message?: unknown
+      shortMessage?: unknown
+      details?: unknown
+      code?: unknown
+    }
+    const name = typeof record.name === 'string' ? record.name : ''
+    const parts = [record.message, record.shortMessage, record.details].filter(
+      (part): part is string => typeof part === 'string',
+    )
+    const code = typeof record.code === 'number' ? record.code : undefined
+    return { name, text: parts.join(' '), code }
+  }
+  for (const node of visited) {
+    const { name, text } = fieldsOf(node)
+    if (TRANSPORT_ERROR_NAMES.has(name) || TRANSPORT_ERROR_RE.test(text)) return false
+  }
+  for (const node of visited) {
+    const { text, code } = fieldsOf(node)
+    if (ENTRYPOINT_AA_RE.test(text)) return true
+    if (code !== undefined && code <= -32500 && code >= -32507) return true
+  }
+  return false
+}
+
 export const sendUsdc = async (
   session: UsdcSession,
   to: string,
@@ -406,9 +450,25 @@ export const sendUsdc = async (
       : (await quoteCctpBridgeFee(network, amount)).maxFee
     : BigInt(0)
   const { account, kernelClient } = await buildClients(session)
-  const userOpHash = await kernelClient.sendUserOperation({
-    callData: await account.encodeCalls(buildSendCalls(to, amount, network, bridgeFee)),
+  // Prepare and sign before broadcast so pre-submission errors stay definite
+  // failures while any ambiguous `eth_sendUserOperation` error carries the
+  // exact UserOp hash in `UsdcSendUncertain`.
+  const callData = await account.encodeCalls(buildSendCalls(to, amount, network, bridgeFee))
+  const prepared = await kernelClient.prepareUserOperation({ callData })
+  const signature = await account.signUserOperation(prepared)
+  const expectedUserOpHash = getUserOperationHash({
+    chainId: ARBITRUM_CHAIN_ID,
+    entryPointAddress: entryPoint.address,
+    entryPointVersion: '0.7',
+    userOperation: prepared,
   })
+  let userOpHash: `0x${string}`
+  try {
+    userOpHash = await kernelClient.sendUserOperation({ ...prepared, signature })
+  } catch (err) {
+    if (isDefiniteBundlerRejection(err)) throw err
+    throw new UsdcSendUncertain(expectedUserOpHash, err)
+  }
   let receipt: Awaited<ReturnType<typeof kernelClient.waitForUserOperationReceipt>>
   try {
     receipt = await kernelClient.waitForUserOperationReceipt({ hash: userOpHash, timeout: 120_000 })

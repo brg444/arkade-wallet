@@ -1013,7 +1013,7 @@ export const translations = {
       scanUnsupported: 'That code asks for a different network or token, so it can’t be paid from your USD balance.',
       selectNetwork: 'Select network',
       send: 'Send',
-      sendFailed: 'The send did not go through, and the money is still in your account.',
+      sendFailed: 'The send did not go through. Check your balance before trying again.',
       sendTitle: 'Send USD',
       sendUnavailable: 'USD sends are not enabled on this deployment yet.',
       sendUncertain: 'This send was submitted and may still go through. Check your USD activity before trying again.',
@@ -2093,7 +2093,7 @@ export const translations = {
       scanUnsupported: 'Ese código pide otra red u otro token, así que no se puede pagar con tu saldo en USD.',
       selectNetwork: 'Seleccionar red',
       send: 'Enviar',
-      sendFailed: 'El envío no se completó y el dinero sigue en tu cuenta.',
+      sendFailed: 'El envío no se completó. Verifica tu saldo antes de intentarlo de nuevo.',
       sendTitle: 'Enviar USD',
       sendUnavailable: 'Los envíos en USD aún no están habilitados en esta instalación.',
       sendUncertain:
@@ -3172,7 +3172,7 @@ export const translations = {
       scanUnsupported: 'Esse código pede outra rede ou outro token, então não pode ser pago com seu saldo em USD.',
       selectNetwork: 'Selecionar rede',
       send: 'Enviar',
-      sendFailed: 'O envio não foi concluído e o dinheiro continua na sua conta.',
+      sendFailed: 'O envio não foi concluído. Verifique seu saldo antes de tentar novamente.',
       sendTitle: 'Enviar USD',
       sendUnavailable: 'Envios em USD ainda não estão habilitados nesta instalação.',
       sendUncertain:

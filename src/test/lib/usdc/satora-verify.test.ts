@@ -10,21 +10,25 @@ import {
 } from '@lendasat/lendaswap-sdk-pure'
 import { ripemd160 } from '@noble/hashes/legacy.js'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { decodeFunctionData } from 'viem'
+import { decodeFunctionData, encodeAbiParameters, encodeFunctionData, erc20Abi, keccak256, maxUint256 } from 'viem'
 import {
   ARBITRUM_CHAIN_ID,
+  SATORA_ARBITRUM_CALL_TARGETS,
   SATORA_ARBITRUM_DEPLOYMENTS,
   SATORA_ARBITRUM_LOCK_TOKENS,
   USDC_ARBITRUM_ADDRESS,
 } from '../../../lib/usdc/config'
 import {
+  USDC_ARBITRUM_DOMAIN_SEPARATOR,
   claimVerifiedToUsdcSwap,
   encodeHtlcIsActiveCallData,
+  fundVerifiedToArkadeSwap,
   verifyAndSnapshotToUsdcEvmTerms,
   verifyArbitrumHtlcActive,
+  verifyToArkadeSwapTerms,
   verifyToUsdcVhtlc,
 } from '../../../lib/usdc/satoraVerify'
-import { createToUsdcSwap } from '../../../lib/usdc/satora'
+import { createToArkadeSwap, createToUsdcSwap } from '../../../lib/usdc/satora'
 import { SatoraSwapRejected, type ToUsdcEvmTerms, type UsdcSwapRecord } from '../../../lib/usdc/swaps'
 import type { UsdcSession } from '../../../lib/usdc/keys'
 
@@ -444,5 +448,271 @@ describe('Satora BTC -> USD verified claim preimage protection (#3)', () => {
     expect(decoded.args[6].toLowerCase()).toBe(USDC_ARBITRUM_ADDRESS.toLowerCase())
     expect(decoded.args[7]).toBe(BigInt(94_000_000))
     expect(decoded.args[8].toLowerCase()).toBe(WALLET_ADDRESS.toLowerCase())
+  })
+})
+
+describe('Satora USD -> BTC Permit2 & creation-term pinning (#15)', () => {
+  const ACCOUNT_KEY = new Uint8Array(32).fill(0x33)
+  const ACCOUNT_ADDRESS = deriveEvmAddress(ACCOUNT_KEY)
+  const SESSION: UsdcSession = {
+    address: ACCOUNT_ADDRESS,
+    privateKey: ACCOUNT_KEY,
+    rootXprv: 'xprv-test',
+  }
+  const ARK_TARGET = 'ark1qwalletreceiveaddress'
+  const SOURCE_AMOUNT = BigInt(100_000_000)
+
+  const computeCallsHash = (calls: { target: `0x${string}`; value: bigint; call_data: `0x${string}` }[]) =>
+    keccak256(
+      encodeAbiParameters(
+        [
+          {
+            type: 'tuple[]',
+            components: [
+              { name: 'target', type: 'address' },
+              { name: 'value', type: 'uint256' },
+              { name: 'data', type: 'bytes' },
+            ],
+          },
+        ],
+        [calls.map((c) => ({ target: c.target, value: c.value, data: c.call_data }))],
+      ),
+    )
+
+  const makeToArkadeCreationResponse = (nowSec = Math.floor(Date.now() / 1000)) => {
+    const deployment = SATORA_ARBITRUM_DEPLOYMENTS[0]
+    return {
+      id: 'swap-usdc-btc-1',
+      status: 'pending',
+      direction: 'evm_to_arkade',
+      created_at: new Date(nowSec * 1000).toISOString(),
+      source_amount: SOURCE_AMOUNT.toString(),
+      target_amount: '95000',
+      evm_chain_id: ARBITRUM_CHAIN_ID,
+      evm_htlc_kind: 'erc20',
+      evm_htlc_version: deployment.htlcVersion,
+      evm_htlc_address: deployment.htlcAddress,
+      evm_coordinator_address: deployment.coordinatorAddress,
+      evm_refund_locktime: nowSec + 12 * 3600,
+      server_evm_address: SERVER_EVM_ADDRESS,
+      target_arkade_address: ARK_TARGET,
+      hash_lock: HASH_LOCK,
+      source_token: {
+        chain: '42161',
+        token_id: USDC_ARBITRUM_ADDRESS,
+        symbol: 'USDC',
+        name: 'USD Coin',
+        decimals: 6,
+      },
+    }
+  }
+
+  const makeFundingPayload = (
+    calls: { target: `0x${string}`; value: bigint; call_data: `0x${string}` }[],
+    nowSec: number,
+    overrides: Record<string, unknown> = {},
+  ) => {
+    const deployment = SATORA_ARBITRUM_DEPLOYMENTS[0]
+    return {
+      coordinator_address: deployment.coordinatorAddress,
+      htlc_address: deployment.htlcAddress,
+      lock_token_address: SATORA_ARBITRUM_LOCK_TOKENS[0],
+      source_token_address: USDC_ARBITRUM_ADDRESS,
+      source_amount: SOURCE_AMOUNT.toString(),
+      preimage_hash: HASH_LOCK,
+      claim_address: SERVER_EVM_ADDRESS,
+      timelock: nowSec + 12 * 3600,
+      calls: calls.map((c) => ({ target: c.target, value: c.value.toString(), call_data: c.call_data })),
+      calls_hash: computeCallsHash(calls),
+      eip2612: {
+        supported: true,
+        already_approved: false,
+        domain_separator: USDC_ARBITRUM_DOMAIN_SEPARATOR,
+        nonce: 3,
+      },
+      ...overrides,
+    }
+  }
+
+  const makeMockExpectationClient = (nowSec: number) => {
+    const deployment = SATORA_ARBITRUM_DEPLOYMENTS[0]
+    return {
+      getEvmFundingExpectation: vi.fn(async () => ({
+        hashLock: HASH_LOCK,
+        terms: {
+          chainId: ARBITRUM_CHAIN_ID,
+          coordinator: deployment.coordinatorAddress.toLowerCase(),
+          htlcAddress: deployment.htlcAddress.toLowerCase(),
+          htlcKind: 'erc20',
+          htlcVersion: deployment.htlcVersion,
+          claimAddress: SERVER_EVM_ADDRESS.toLowerCase(),
+          timelock: nowSec + 12 * 3600,
+          sourceToken: USDC_ARBITRUM_ADDRESS.toLowerCase(),
+          sourceAmount: SOURCE_AMOUNT.toString(),
+        },
+      })),
+    }
+  }
+
+  it('rejects attacker coordinator, wrong chain, or wrong source token on createToArkadeSwap and deletes unfunded swap', async () => {
+    const nowSec = Math.floor(Date.now() / 1000)
+    const base = makeToArkadeCreationResponse(nowSec)
+    const swapParams = { preimageHash: PREIMAGE_HASH }
+    const deleteSwap = vi.fn(async () => {})
+
+    const attackerClient = {
+      createEvmToArkadeSwapGeneric: vi.fn(async () => ({
+        response: { ...base, evm_coordinator_address: ATTACKER_ADDRESS },
+        swapParams,
+      })),
+      deleteSwap,
+    } as unknown as Parameters<typeof createToArkadeSwap>[0]
+
+    await expect(createToArkadeSwap(attackerClient, SESSION, SOURCE_AMOUNT, ARK_TARGET)).rejects.toThrow(
+      SatoraSwapRejected,
+    )
+    expect(deleteSwap).toHaveBeenCalledWith(base.id)
+
+    expect(() =>
+      verifyToArkadeSwapTerms({
+        response: { ...base, evm_chain_id: 1 } as never,
+        swapParams,
+        expectedSourceAmount: SOURCE_AMOUNT,
+        expectedTargetArkAddress: ARK_TARGET,
+        nowSec,
+      }),
+    ).toThrow(SatoraSwapRejected)
+
+    expect(() =>
+      verifyToArkadeSwapTerms({
+        response: { ...base, source_token: { ...base.source_token, token_id: ATTACKER_ADDRESS } } as never,
+        swapParams,
+        expectedSourceAmount: SOURCE_AMOUNT,
+        expectedTargetArkAddress: ARK_TARGET,
+        nowSec,
+      }),
+    ).toThrow(SatoraSwapRejected)
+  })
+
+  it('refuses to sign Permit2 when calls target an unpinned router contract', async () => {
+    const nowSec = Math.floor(Date.now() / 1000)
+    const maliciousCalls = [
+      {
+        target: USDC_ARBITRUM_ADDRESS as `0x${string}`,
+        value: BigInt(0),
+        call_data: encodeFunctionData({
+          abi: erc20Abi,
+          functionName: 'approve',
+          args: [ATTACKER_ADDRESS, SOURCE_AMOUNT],
+        }),
+      },
+      { target: ATTACKER_ADDRESS as `0x${string}`, value: BigInt(0), call_data: '0xdeadbeef' as `0x${string}` },
+    ]
+    const fetcher = vi.fn(async (input: string | URL) => {
+      if (String(input).includes('swap-and-lock-calldata-permit2')) {
+        return new Response(JSON.stringify(makeFundingPayload(maliciousCalls, nowSec)), { status: 200 })
+      }
+      throw new Error(`unexpected fetch ${String(input)}`)
+    })
+
+    await expect(
+      fundVerifiedToArkadeSwap({
+        client: makeMockExpectationClient(nowSec),
+        session: SESSION,
+        swapId: 'swap-usdc-btc-1',
+        maxSourceAmount: SOURCE_AMOUNT,
+        fetcher: fetcher as unknown as typeof fetch,
+        nowSec,
+      }),
+    ).rejects.toThrow(SatoraSwapRejected)
+    // Never posted a signature to /fund-gasless.
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses to sign an EIP-2612 permit with a server-forged domain separator', async () => {
+    const nowSec = Math.floor(Date.now() / 1000)
+    const router = SATORA_ARBITRUM_CALL_TARGETS[0]
+    const validCalls = [
+      {
+        target: USDC_ARBITRUM_ADDRESS as `0x${string}`,
+        value: BigInt(0),
+        call_data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [router, SOURCE_AMOUNT] }),
+      },
+      { target: router, value: BigInt(0), call_data: '0x12345678' as `0x${string}` },
+    ]
+    const forgedDomainPayload = makeFundingPayload(validCalls, nowSec, {
+      eip2612: {
+        supported: true,
+        already_approved: false,
+        domain_separator: `0x${'ff'.repeat(32)}`,
+        nonce: 0,
+      },
+    })
+    const fetcher = vi.fn(async (input: string | URL) => {
+      if (String(input).includes('swap-and-lock-calldata-permit2')) {
+        return new Response(JSON.stringify(forgedDomainPayload), { status: 200 })
+      }
+      if (String(input).includes('arbitrum.io')) {
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x' }), { status: 200 })
+      }
+      throw new Error(`unexpected fetch ${String(input)}`)
+    })
+
+    await expect(
+      fundVerifiedToArkadeSwap({
+        client: makeMockExpectationClient(nowSec),
+        session: SESSION,
+        swapId: 'swap-usdc-btc-1',
+        maxSourceAmount: SOURCE_AMOUNT,
+        fetcher: fetcher as unknown as typeof fetch,
+        nowSec,
+      }),
+    ).rejects.toThrow(/domain separator/i)
+    expect(fetcher.mock.calls.some(([url]) => String(url).includes('/fund-gasless'))).toBe(false)
+  })
+
+  it('signs Permit2 + bounded EIP-2612 permit (never maxUint256) when deployment, router, lock token, and domain all verify', async () => {
+    const nowSec = Math.floor(Date.now() / 1000)
+    const router = SATORA_ARBITRUM_CALL_TARGETS[0]
+    const validCalls = [
+      {
+        target: USDC_ARBITRUM_ADDRESS as `0x${string}`,
+        value: BigInt(0),
+        call_data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [router, SOURCE_AMOUNT] }),
+      },
+      { target: router, value: BigInt(0), call_data: '0x12345678' as `0x${string}` },
+    ]
+    let postedBody: Record<string, unknown> | undefined
+    const fetcher = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      if (String(input).includes('swap-and-lock-calldata-permit2')) {
+        return new Response(JSON.stringify(makeFundingPayload(validCalls, nowSec)), { status: 200 })
+      }
+      if (String(input).includes('arbitrum.io')) {
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x' }), { status: 200 })
+      }
+      if (String(input).includes('/fund-gasless')) {
+        postedBody = JSON.parse(String(init?.body)) as Record<string, unknown>
+        return new Response(JSON.stringify({ id: 'swap-usdc-btc-1', message: 'ok', tx_hash: '0xfund-tx' }), {
+          status: 200,
+        })
+      }
+      throw new Error(`unexpected fetch ${String(input)}`)
+    })
+
+    const res = await fundVerifiedToArkadeSwap({
+      client: makeMockExpectationClient(nowSec),
+      session: SESSION,
+      swapId: 'swap-usdc-btc-1',
+      maxSourceAmount: SOURCE_AMOUNT,
+      fetcher: fetcher as unknown as typeof fetch,
+      nowSec,
+    })
+
+    expect(res.txHash).toBe('0xfund-tx')
+    expect(postedBody?.permit2_signature).toMatch(/^0x[0-9a-f]{130}$/)
+    const permit = postedBody?.eip2612_permit as { value: string; nonce: number }
+    expect(permit.value).toBe(SOURCE_AMOUNT.toString())
+    expect(permit.value).not.toBe(maxUint256.toString())
+    expect(permit.nonce).toBe(3)
   })
 })

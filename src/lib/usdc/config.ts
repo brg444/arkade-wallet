@@ -56,6 +56,29 @@ export const SATORA_ARBITRUM_LOCK_TOKENS: readonly `0x${string}`[] = [
   '0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f', // WBTC
 ] as const
 
+/**
+ * Compiled-in allowlist of Arbitrum One DEX routers that Satora's coordinator
+ * may approve and call when swapping USDC into the HTLC lock token during
+ * gasless Permit2 funding (`evm_to_arkade`). Any other target is rejected
+ * before signing Permit2.
+ */
+export const SATORA_ARBITRUM_CALL_TARGETS: readonly `0x${string}`[] = [
+  '0x111111125421cA6dc452d289314280a0f8842A65', // 1inch Aggregation Router v6
+  '0x1111111254EEB25477B68fb85Ed929f73A960582', // 1inch Aggregation Router v5
+  '0x1231DEB6f5749EF6cE6943a275A1D3E7486F4EaE', // LI.FI Diamond
+  '0xa51afAFe0263b40EdaEf0Df8781eA9aa03E381a3', // Uniswap Universal Router
+  '0x5E325eDA8064b456f4781070C0738d849c824258', // Uniswap Universal Router (v1.2)
+  '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45', // Uniswap SwapRouter02
+  '0x2191718CD32d02B8E60BAdFFeA33E4B5DD9A0A0D', // Curve Router NG
+  '0x6A000F20005980200259B80c5102003040001068', // ParaSwap / Velora Augustus v6.2
+  '0xdef171fe48cf0115b1d80b88dc8eab59176fee57', // ParaSwap Augustus v5
+  '0x0D05a7D3448512B78fa8A9e46c4872C88C4a0D05', // Odos Router V3
+  '0xa669e7A0d4b3e4Fa48af2dE86BD4CD7126Be4e13', // Odos Router V2
+  '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5', // KyberSwap MetaAggregationRouterV2
+  '0x6352a56caadC4F1E25CD6c75970Fa768A3304e64', // OpenOcean Exchange V2
+  '0xDef1C0ded9bec7F1a1670819833240f027b25EfF', // 0x Exchange Proxy
+] as const
+
 export const SATORA_DEFAULT_API_URL = 'https://api.satora.io'
 
 /** Sponsored Arbitrum AA config matching `@lendasat/lendaswap-sdk-pure` defaults. */

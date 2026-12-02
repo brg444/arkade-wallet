@@ -202,7 +202,7 @@ export const executeSatoraSwap = async ({
   let arkadeTxid: string | undefined
   try {
     if ('vhtlcAddress' in created) arkadeTxid = await sendOffChain(wallet, created.fundSats, created.vhtlcAddress)
-    else await satora.fundToArkadeSwap(client, record.id)
+    else await satora.fundToArkadeSwap(client, record.id, session, quote.sourceAmount)
   } catch (err) {
     throw new SatoraFundingUncertain(record.id, err)
   } finally {

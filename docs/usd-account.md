@@ -51,8 +51,13 @@ The Satora and ZeroDev code paths load in their own chunk, only when the USD scr
   within 1%. For Bitcoin to USD swaps, the wallet also reconstructs the Arkade VHTLC address locally from its
   preimage hash, refund key, and trusted Arkade server pubkey, bounds refund locktimes and unilateral delays,
   and checks the Arbitrum HTLC, coordinator, lock token, and payout destination against compiled-in allowlists
-  before snapshotting those terms immutably. Otherwise nothing is sent, the unfunded swap is deleted, and the
-  composer asks for a fresh review.
+  before snapshotting those terms immutably. For USD to Bitcoin swaps, creation terms (Arbitrum chain id,
+  native USDC source token, compiled-in HTLC/coordinator deployment, lock token, Arkade destination, and
+  bounded refund locktime) are checked before funding; gasless Permit2 funding then pins DEX router call
+  targets, `maxRelayFee = 0`, `maxSourceAmount`, and Arbitrum lock tokens, verifies any EIP-2612 domain
+  separator locally against Arbitrum USDC, and signs a bounded permit for the swap's exact amount rather than
+  `maxUint256`. Otherwise nothing is sent, the unfunded swap is deleted, and the composer asks for a fresh
+  review.
 - **Around funding.** The record is saved, marked as attempting funding, before the funding call goes out,
   and the resume loop is held off it until the call returns. `funded` only ever moves forward when two
   writers save the same record. A funding call that fails where the wallet cannot tell whether it landed
@@ -78,9 +83,9 @@ The Satora and ZeroDev code paths load in their own chunk, only when the USD scr
   payment request on any supported network (never the token contract), and a code naming an unsupported
   chain or a non-USDC token is refused. Known USDC contracts, Circle's `TokenMessengerV2`, and the zero
   address are never accepted as recipients. A send is only offered once its fee is quoted, fits the
-  balance, and its Arbitrum paymaster gas fits the 1 USDC paymaster approval. If confirmation fails or
-  times out after the bundler has accepted the UserOperation, Send closes and points at USD activity
-  instead of offering a second Send tap.
+  balance, and its Arbitrum paymaster gas fits the 1 USDC paymaster approval. The UserOperation is prepared,
+  signed, and hashed locally before broadcast; any transport, timeout, or non-AAxx bundler error during
+  submission or receipt polling closes Send and points at USD activity instead of offering a second Send tap.
 - **One driver.** One tab drives swaps and reconcile at a time (`navigator.locks`); the others follow
   through storage.
 

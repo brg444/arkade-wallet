@@ -8,7 +8,13 @@ import {
   clearCctpFeeCache,
   evmAddressToBytes32,
 } from '../../../lib/usdc/cctp'
-import { UsdcSendUncertain, computeCirclePaymasterMaxFee, estimateUsdcSendFee, sendUsdc } from '../../../lib/usdc/send'
+import {
+  UsdcSendUncertain,
+  computeCirclePaymasterMaxFee,
+  estimateUsdcSendFee,
+  isDefiniteBundlerRejection,
+  sendUsdc,
+} from '../../../lib/usdc/send'
 import { CIRCLE_PAYMASTER_V07, PAYMASTER_ALLOWANCE, USDC_ARBITRUM_ADDRESS } from '../../../lib/usdc/config'
 import type { UsdcSession } from '../../../lib/usdc/keys'
 
@@ -22,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   waitForUserOperationReceipt: vi.fn(),
   readContract: vi.fn(),
   signTypedData: vi.fn(),
+  signUserOperation: vi.fn(),
   encodeCalls: vi.fn(),
   lastClientConfig: undefined as
     | {
@@ -53,6 +60,7 @@ vi.mock('@zerodev/sdk', () => ({
     address: '0x9858EfFD232B4033E47d90003D41EC34EcaEda94',
     encodeCalls: mocks.encodeCalls,
     signTypedData: mocks.signTypedData,
+    signUserOperation: mocks.signUserOperation,
   })),
   createKernelAccountClient: vi.fn((config: unknown) => {
     mocks.lastClientConfig = config as typeof mocks.lastClientConfig
@@ -78,11 +86,29 @@ const session: UsdcSession = {
 const recipient = '0x1111111111111111111111111111111111111111'
 
 describe('USDC gasless sends (Circle Paymaster v0.7)', () => {
+  const defaultPreparedOp = {
+    sender: session.address as `0x${string}`,
+    nonce: BigInt(1),
+    callData: '0xdead' as `0x${string}`,
+    callGasLimit: BigInt(36_000),
+    verificationGasLimit: BigInt(60_000),
+    preVerificationGas: BigInt(80_000),
+    maxFeePerGas: BigInt(30_000_000),
+    maxPriorityFeePerGas: BigInt(1_000_000),
+    paymaster: CIRCLE_PAYMASTER_V07 as `0x${string}`,
+    paymasterData: '0x1234' as `0x${string}`,
+    paymasterVerificationGasLimit: BigInt(420_000),
+    paymasterPostOpGasLimit: BigInt(50_000),
+    signature: `0x${'ab'.repeat(65)}` as `0x${string}`,
+  }
+
   beforeEach(() => {
     vi.clearAllMocks()
     clearCctpFeeCache()
     mocks.encodeCalls.mockResolvedValue('0xdead')
     mocks.signTypedData.mockResolvedValue(`0x00${'ab'.repeat(65)}`)
+    mocks.signUserOperation.mockResolvedValue(`0x${'cd'.repeat(65)}`)
+    mocks.prepareUserOperation.mockResolvedValue(defaultPreparedOp)
   })
 
   afterEach(() => {
@@ -160,6 +186,7 @@ describe('USDC gasless sends (Circle Paymaster v0.7)', () => {
       ),
     )
     mocks.prepareUserOperation.mockResolvedValue({
+      ...defaultPreparedOp,
       preVerificationGas: BigInt(80_000),
       verificationGasLimit: BigInt(60_000),
       callGasLimit: BigInt(250_000),
@@ -229,6 +256,10 @@ describe('USDC gasless sends (Circle Paymaster v0.7)', () => {
   })
 
   it('does not classify pre-submission rejection or an on-chain revert as uncertain', async () => {
+    mocks.prepareUserOperation.mockRejectedValueOnce(new Error('paymaster estimation failed'))
+    const prepareErr = await sendUsdc(session, recipient, BigInt(1_000_000)).catch((caught) => caught)
+    expect(prepareErr).not.toBeInstanceOf(UsdcSendUncertain)
+
     mocks.sendUserOperation.mockRejectedValueOnce(new Error('AA21 didnt pay prefund'))
     const preSubmitErr = await sendUsdc(session, recipient, BigInt(1_000_000)).catch((caught) => caught)
     expect(preSubmitErr).not.toBeInstanceOf(UsdcSendUncertain)
@@ -238,5 +269,27 @@ describe('USDC gasless sends (Circle Paymaster v0.7)', () => {
     const revertErr = await sendUsdc(session, recipient, BigInt(1_000_000)).catch((caught) => caught)
     expect(revertErr).not.toBeInstanceOf(UsdcSendUncertain)
     expect(revertErr).toBeInstanceOf(Error)
+  })
+
+  it('classifies transport, timeout, and non-AAxx eth_sendUserOperation failures as UsdcSendUncertain with local hash (#16)', async () => {
+    const timeoutErr = Object.assign(new Error('The request took too long to respond.'), { name: 'TimeoutError' })
+    mocks.sendUserOperation.mockRejectedValueOnce(timeoutErr)
+
+    const caughtTimeout = await sendUsdc(session, recipient, BigInt(1_000_000)).catch((err) => err)
+    expect(caughtTimeout).toBeInstanceOf(UsdcSendUncertain)
+    expect((caughtTimeout as UsdcSendUncertain).userOpHash).toMatch(/^0x[0-9a-f]{64}$/)
+
+    const httpErr = Object.assign(new Error('HTTP request failed (502 Bad Gateway)'), { name: 'HttpRequestError' })
+    mocks.sendUserOperation.mockRejectedValueOnce(httpErr)
+
+    const caughtHttp = await sendUsdc(session, recipient, BigInt(1_000_000)).catch((err) => err)
+    expect(caughtHttp).toBeInstanceOf(UsdcSendUncertain)
+    expect((caughtHttp as UsdcSendUncertain).userOpHash).toBe((caughtTimeout as UsdcSendUncertain).userOpHash)
+
+    expect(isDefiniteBundlerRejection(new Error('AA33 reverted'))).toBe(true)
+    expect(isDefiniteBundlerRejection(Object.assign(new Error('validation failed'), { code: -32500 }))).toBe(true)
+    expect(isDefiniteBundlerRejection(timeoutErr)).toBe(false)
+    expect(isDefiniteBundlerRejection(httpErr)).toBe(false)
+    expect(isDefiniteBundlerRejection(new Error('internal bundler error'))).toBe(false)
   })
 })

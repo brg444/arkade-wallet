@@ -24,7 +24,13 @@ import {
 } from '@lendasat/lendaswap-sdk-pure'
 import { ARBITRUM_CHAIN_ID, USDC_ARBITRUM_ADDRESS, usdcConfig } from './config'
 import type { UsdcSession } from './keys'
-import { claimVerifiedToUsdcSwap, verifyAndSnapshotToUsdcEvmTerms, verifyToUsdcVhtlc } from './satoraVerify'
+import {
+  claimVerifiedToUsdcSwap,
+  fundVerifiedToArkadeSwap,
+  verifyAndSnapshotToUsdcEvmTerms,
+  verifyToArkadeSwapTerms,
+  verifyToUsdcVhtlc,
+} from './satoraVerify'
 import {
   CONTINUATION_WINDOW_MS,
   SatoraSwapRejected,
@@ -233,7 +239,7 @@ export const createToArkadeSwap = async (
   usdc: bigint,
   arkAddress: string,
 ): Promise<UsdcSwapRecord> => {
-  const { response } = await client.createEvmToArkadeSwapGeneric({
+  const { response, swapParams } = await client.createEvmToArkadeSwapGeneric({
     targetAddress: arkAddress,
     tokenAddress: USDC_ARBITRUM_ADDRESS,
     evmChainId: ARBITRUM_CHAIN_ID,
@@ -241,6 +247,17 @@ export const createToArkadeSwap = async (
     sourceAmount: usdc,
     gasless: true,
   })
+  try {
+    verifyToArkadeSwapTerms({
+      response,
+      swapParams,
+      expectedSourceAmount: usdc,
+      expectedTargetArkAddress: arkAddress,
+    })
+  } catch (err) {
+    await forgetUnfundedSwap(client, response.id)
+    throw err
+  }
   const now = Date.now()
   const record: UsdcSwapRecord = {
     id: response.id,
@@ -257,9 +274,14 @@ export const createToArkadeSwap = async (
   return record
 }
 
-/** Funds a USDC → Bitcoin swap through Satora's gasless Permit2 relay. */
-export const fundToArkadeSwap = async (client: Client, swapId: string): Promise<void> => {
-  await client.fundSwapGasless(swapId)
+/** Funds a USDC → Bitcoin swap through Satora's gasless Permit2 relay with pinned targets and bounded permit. */
+export const fundToArkadeSwap = async (
+  client: Client,
+  swapId: string,
+  session: UsdcSession,
+  maxSourceAmount: bigint,
+): Promise<void> => {
+  await fundVerifiedToArkadeSwap({ client, session, swapId, maxSourceAmount })
 }
 
 type AnySwap = Awaited<ReturnType<Client['getSwap']>>
