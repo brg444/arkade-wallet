@@ -8,7 +8,8 @@ interface ButtonsOnBottomProps {
 export default function ButtonsOnBottom({ children }: ButtonsOnBottomProps) {
   return (
     <footer className='buttons-on-bottom'>
-      <FlexCol gap='0.25rem' strech>
+      {/* Stacked buttons get their rhythm from this gap; Button carries no margin. */}
+      <FlexCol gap='0.75rem' strech>
         {children}
       </FlexCol>
     </footer>

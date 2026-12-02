@@ -77,6 +77,21 @@ export default function Button({
     [disabled, loading, onClick],
   )
 
+  const content = fancy ? (
+    <FlexRow between padding='0 0.5rem'>
+      <FlexRow>
+        {icon}
+        {children ?? (label ? <Label label={label} /> : null)}
+      </FlexRow>
+      <ArrowIcon />
+    </FlexRow>
+  ) : (
+    <FlexRow main={main} centered>
+      {icon}
+      {children ?? (label ? <Label label={label} /> : null)}
+    </FlexRow>
+  )
+
   return (
     <button
       aria-label={ariaLabel || label}
@@ -87,34 +102,17 @@ export default function Button({
       aria-disabled={loading || undefined}
       onClick={handleClick}
       data-testid={testId}
-      style={{ margin: '4px 0' }}
     >
-      {loading ? (
-        <FlexRow centered gap='0.75rem'>
-          <span className='pixel-loader' aria-hidden='true' />
-          {children ?? (label ? <Label label={label} /> : null)}
-        </FlexRow>
-      ) : fancy ? (
-        <FlexRow between padding='0 0.5rem'>
-          <FlexRow>
-            {icon}
-            {children ?? (label ? <Label label={label} /> : null)}
-          </FlexRow>
-          <ArrowIcon />
-        </FlexRow>
-      ) : (
-        <FlexRow main={main} centered>
-          {icon}
-          {children ?? (label ? <Label label={label} /> : null)}
-        </FlexRow>
-      )}
+      {/* The label keeps its place while loading (hidden by CSS), so the button never resizes. */}
+      <span className='button__content'>{content}</span>
+      {loading ? <span className='button__spinner' aria-hidden='true' /> : null}
     </button>
   )
 }
 
 export { buttonVariants }
 
-const Label = ({ label }: { label: string }) => <p style={{ lineHeight: '20px' }}>{label}</p>
+const Label = ({ label }: { label: string }) => <p>{label}</p>
 
 interface ButtonOnInputProps {
   ariaLabel?: string
@@ -135,8 +133,7 @@ export function ButtonOnInput({ label, clear, icon, onClick, ariaLabel }: Button
       type='button'
       onClick={handleClick}
       aria-label={ariaLabel || label}
-      className='pill-base'
-      style={clear ? { border: 'none', background: 'none' } : {}}
+      className={cn('pill-base', clear && 'pill-base--clear')}
     >
       {icon}
       {label}
