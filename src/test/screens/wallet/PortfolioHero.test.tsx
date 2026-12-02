@@ -3,6 +3,7 @@ import { useContext, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PortfolioHero, { HOLD_TO_HIDE_MS } from '../../../screens/Wallet/PortfolioHero'
 import { WalletContext } from '../../../providers/wallet'
+import { UsdcContext } from '../../../providers/usdc'
 import { ConfigContext } from '../../../providers/config'
 import { BackupContext } from '../../../providers/backup'
 import { Currencies, Unit } from '../../../lib/types'
@@ -11,6 +12,11 @@ import { mockConfigContextValue } from '../mocks'
 function WithSyncing({ syncing, children }: { syncing: boolean; children: ReactNode }) {
   const wallet = useContext(WalletContext)
   return <WalletContext.Provider value={{ ...wallet, syncing }}>{children}</WalletContext.Provider>
+}
+
+function WithUsdcSyncing({ syncing, children }: { syncing: boolean; children: ReactNode }) {
+  const usdc = useContext(UsdcContext)
+  return <UsdcContext.Provider value={{ ...usdc, syncing }}>{children}</UsdcContext.Provider>
 }
 
 describe('PortfolioHero', () => {
@@ -32,6 +38,18 @@ describe('PortfolioHero', () => {
     )
 
     expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('keeps showing syncing while a stored USDC balance awaits its live Arbitrum read', () => {
+    render(
+      <WithSyncing syncing={false}>
+        <WithUsdcSyncing syncing>
+          <PortfolioHero />
+        </WithUsdcSyncing>
+      </WithSyncing>,
+    )
+
+    expect(screen.getByRole('status').textContent).toBe('Syncing...')
   })
 
   describe('the balance', () => {

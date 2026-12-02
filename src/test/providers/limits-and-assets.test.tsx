@@ -1,6 +1,7 @@
 import { useContext } from 'react'
 import { render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readAssetRegistrySnapshot, saveAssetRegistrySnapshot } from '../../lib/bootCache'
 import { AspContext } from '../../providers/asp'
 import { AssetsContext, AssetsProvider } from '../../providers/assets'
 import { LimitsContext, LimitsProvider } from '../../providers/limits'
@@ -68,6 +69,10 @@ describe('LimitsProvider', () => {
 describe('AssetsProvider', () => {
   const originalFetch = globalThis.fetch
 
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
   afterEach(() => {
     globalThis.fetch = originalFetch
   })
@@ -116,5 +121,54 @@ describe('AssetsProvider', () => {
     )
 
     await waitFor(() => expect(screen.getByTestId('registered')).toHaveTextContent('true'))
+    expect(readAssetRegistrySnapshot('mutinynet')).toEqual([validId])
+  })
+
+  it('starts a returning visit from the stored registry before the network answers and refreshes it', async () => {
+    const cachedId = 'c'.repeat(68)
+    const liveId = 'd'.repeat(68)
+    saveAssetRegistrySnapshot('mutinynet', [cachedId])
+
+    let resolveFetch!: (value: unknown) => void
+    globalThis.fetch = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveFetch = resolve
+        }),
+    ) as unknown as typeof fetch
+
+    const { rerender } = render(
+      <AspContext.Provider
+        value={{
+          ...mockAspContextValue,
+          aspInfo: { ...emptyAspInfo, network: 'mutinynet' },
+        }}
+      >
+        <AssetsProvider>
+          <AssetsProbe assetId={cachedId} />
+        </AssetsProvider>
+      </AspContext.Provider>,
+    )
+
+    // Registered immediately on frame 1 from the boot cache, before fetch resolves.
+    expect(screen.getByTestId('registered')).toHaveTextContent('true')
+
+    resolveFetch({ ok: true, json: async () => [liveId] })
+    await waitFor(() => expect(screen.getByTestId('registered')).toHaveTextContent('false'))
+    expect(readAssetRegistrySnapshot('mutinynet')).toEqual([liveId])
+
+    rerender(
+      <AspContext.Provider
+        value={{
+          ...mockAspContextValue,
+          aspInfo: { ...emptyAspInfo, network: 'mutinynet' },
+        }}
+      >
+        <AssetsProvider>
+          <AssetsProbe assetId={liveId} />
+        </AssetsProvider>
+      </AspContext.Provider>,
+    )
+    expect(screen.getByTestId('registered')).toHaveTextContent('true')
   })
 })

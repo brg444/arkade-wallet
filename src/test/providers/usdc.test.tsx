@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AspContext } from '../../providers/asp'
 import { UsdcContext, UsdcProvider } from '../../providers/usdc'
 import { WalletContext } from '../../providers/wallet'
+import { readUsdcBalanceSnapshot, saveUsdcBalanceSnapshot } from '../../lib/bootCache'
 import { clearUsdcSession, setUsdcSessionFromMnemonic } from '../../lib/usdc/keys'
 import {
   beginCreatingSwap,
@@ -47,7 +48,10 @@ function Capture() {
   return null
 }
 
-const renderProvider = (walletOverrides: Record<string, unknown> = {}) =>
+const renderProvider = (
+  walletOverrides: Record<string, unknown> = {},
+  contextOverrides: Partial<React.ContextType<typeof WalletContext>> = {},
+) =>
   render(
     <AspContext.Provider
       value={{
@@ -58,6 +62,7 @@ const renderProvider = (walletOverrides: Record<string, unknown> = {}) =>
       <WalletContext.Provider
         value={{
           ...mockWalletContextValue,
+          ...contextOverrides,
           wallet: { ...mockWalletContextValue.wallet, ...walletOverrides },
           svcWallet: {} as any,
         }}
@@ -228,5 +233,68 @@ describe('UsdcProvider lifecycle and concurrency', () => {
       else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
       vi.useRealTimers()
     }
+  })
+
+  it('shows the stored USDC balance while booting on stored Home, then takes the live balance and persists it', async () => {
+    const pubkey = '02'.repeat(33)
+    saveUsdcBalanceSnapshot({ pubkey, network: 'bitcoin', balance: 42_500_000n, savedAt: 1 })
+    let resolveBalance!: (v: bigint) => void
+    mocks.readUsdcBalance.mockImplementation(
+      () =>
+        new Promise<bigint>((resolve) => {
+          resolveBalance = resolve
+        }),
+    )
+
+    // Returning passwordless visit: Home is drawing stored figures before unlock completes.
+    renderProvider({ pubkey }, { authState: 'passwordless', storedHome: true })
+    expect(usdc.balance).toBe(42_500_000n)
+    expect(usdc.syncing).toBe(true)
+
+    // Unlock finishes; Arbitrum RPC is still in flight, so the cached balance stays on screen.
+    await act(async () => {
+      setUsdcSessionFromMnemonic(testMnemonic)
+      await Promise.resolve()
+    })
+    expect(usdc.balance).toBe(42_500_000n)
+    expect(usdc.syncing).toBe(true)
+
+    // Live Arbitrum read arrives (including zero), replaces the cached figure, and saves it.
+    await act(async () => {
+      resolveBalance(18_000_000n)
+      await Promise.resolve()
+    })
+    expect(usdc.balance).toBe(18_000_000n)
+    expect(usdc.syncing).toBe(false)
+    expect(readUsdcBalanceSnapshot(pubkey, 'bitcoin')?.balance).toBe(18_000_000n)
+  })
+
+  it('never exposes a stored USDC balance while locked or right after locking', async () => {
+    const pubkey = '02'.repeat(33)
+    saveUsdcBalanceSnapshot({ pubkey, network: 'bitcoin', balance: 42_500_000n, savedAt: 1 })
+    mocks.readUsdcBalance.mockReturnValue(new Promise(() => {}))
+
+    // Locked boot: nothing of the account leaks before unlock.
+    const { unmount } = renderProvider({ pubkey }, { authState: 'locked', storedHome: true })
+    expect(usdc.balance).toBeUndefined()
+    expect(usdc.syncing).toBe(false)
+    unmount()
+
+    // Explicit lock from an unlocked session hides the balance immediately, and re-unlocking restores the snapshot.
+    setUsdcSessionFromMnemonic(testMnemonic)
+    renderProvider({ pubkey }, { authState: 'authenticated', storedHome: true })
+    expect(usdc.balance).toBe(42_500_000n)
+
+    await act(async () => {
+      clearUsdcSession()
+    })
+    expect(usdc.balance).toBeUndefined()
+    expect(usdc.syncing).toBe(false)
+
+    await act(async () => {
+      setUsdcSessionFromMnemonic(testMnemonic)
+    })
+    expect(usdc.balance).toBe(42_500_000n)
+    expect(usdc.syncing).toBe(true)
   })
 })

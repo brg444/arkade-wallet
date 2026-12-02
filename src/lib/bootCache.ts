@@ -17,8 +17,10 @@ import { getStorageItem, setStorageItemSafely } from './storage'
  */
 
 const ASP_INFO_KEY = 'aspInfoSnapshot'
+const ASSET_REGISTRY_KEY = 'assetRegistrySnapshot'
 const FIAT_PRICES_KEY = 'fiatPricesSnapshot'
 const HOME_KEY = 'homeSnapshot'
+const USDC_BALANCE_KEY = 'usdcBalanceSnapshot'
 
 /** How old the last prices may be and still price the first frame. Past a day the figure they give is no longer close. */
 export const FIAT_PRICES_MAX_AGE_MS = 24 * 60 * 60 * 1000
@@ -175,3 +177,68 @@ export const loadedCopyOf = (row: Tx, loaded: Tx[]): Tx | undefined =>
         tx.redeemTxid === row.redeemTxid &&
         tx.boardingTxid === row.boardingTxid,
   )
+
+export type UsdcBalanceSnapshot = {
+  /** The wallet this figure belongs to. A snapshot is only ever shown for its own wallet on its own network. */
+  pubkey: string
+  network: string
+  /** Arbitrum USDC base units (6 decimals). */
+  balance: bigint
+  savedAt: number
+}
+
+/** Keep the last live USDC balance so a returning visit draws the full USD total alongside cached BTC. */
+export const saveUsdcBalanceSnapshot = (snapshot: UsdcBalanceSnapshot): void => {
+  if (!snapshot.pubkey || !snapshot.network || typeof snapshot.balance !== 'bigint' || snapshot.balance < 0n) return
+  if (typeof snapshot.savedAt !== 'number') return
+  setStorageItemSafely(USDC_BALANCE_KEY, encode(snapshot), 'Failed to save USDC balance snapshot')
+}
+
+const isUsdcBalanceSnapshot = (
+  snapshot: unknown,
+  pubkey: string | undefined,
+  network: string | undefined,
+): snapshot is UsdcBalanceSnapshot => {
+  if (!pubkey || !network || !isRecord(snapshot)) return false
+  if (snapshot.pubkey !== pubkey || snapshot.network !== network) return false
+  if (typeof snapshot.balance !== 'bigint' || snapshot.balance < 0n) return false
+  return typeof snapshot.savedAt === 'number'
+}
+
+/** The last live USDC balance for `pubkey` on `network`, if stored. */
+export const readUsdcBalanceSnapshot = (
+  pubkey: string | undefined,
+  network: string | undefined,
+): UsdcBalanceSnapshot | undefined =>
+  getStorageItem<UsdcBalanceSnapshot | undefined>(USDC_BALANCE_KEY, undefined, (text) => {
+    const snapshot = decode(text)
+    return isUsdcBalanceSnapshot(snapshot, pubkey, network) ? snapshot : undefined
+  })
+
+/** Keep the verified asset registry for `network` so designated Arkade fiat accounts classify on frame 1. */
+export const saveAssetRegistrySnapshot = (network: string, assetIds: string[]): void => {
+  if (!network || assetIds.length === 0 || !assetIds.every((id) => typeof id === 'string')) return
+  setStorageItemSafely(
+    ASSET_REGISTRY_KEY,
+    JSON.stringify({ network, assetIds }),
+    'Failed to save asset registry snapshot',
+  )
+}
+
+/** The last verified asset registry for `network`, if stored. */
+export const readAssetRegistrySnapshot = (network: string | undefined): string[] | undefined => {
+  if (!network) return undefined
+  return getStorageItem<string[] | undefined>(ASSET_REGISTRY_KEY, undefined, (text) => {
+    const stored = JSON.parse(text)
+    if (
+      !isRecord(stored) ||
+      stored.network !== network ||
+      !Array.isArray(stored.assetIds) ||
+      stored.assetIds.length === 0 ||
+      !stored.assetIds.every((id): id is string => typeof id === 'string')
+    ) {
+      return undefined
+    }
+    return stored.assetIds
+  })
+}
