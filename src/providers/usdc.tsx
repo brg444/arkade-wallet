@@ -105,9 +105,25 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     if (!address) return
-    refresh()
-    const id = setInterval(refresh, BALANCE_POLL_MS)
-    return () => clearInterval(id)
+    const refreshIfVisible = () => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        void refresh()
+      }
+    }
+    refreshIfVisible()
+    const id = setInterval(refreshIfVisible, BALANCE_POLL_MS)
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') void refresh()
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange)
+    }
+    return () => {
+      clearInterval(id)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+      }
+    }
   }, [address, refresh])
 
   const recordSwap = useCallback((record: UsdcSwapRecord) => {

@@ -200,4 +200,33 @@ describe('UsdcProvider lifecycle and concurrency', () => {
     expect(usdc.available).toBe(true)
     expect(usdc.address).toMatch(/^0x[0-9a-fA-F]{40}$/)
   })
+
+  it('pauses USDC balance polling while hidden and refreshes when visible again', async () => {
+    vi.useFakeTimers()
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    let visibility: DocumentVisibilityState = 'hidden'
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => visibility,
+    })
+    try {
+      setUsdcSessionFromMnemonic(testMnemonic)
+      renderProvider()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(65_000)
+      })
+      expect(mocks.readUsdcBalance).not.toHaveBeenCalled()
+
+      visibility = 'visible'
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+        await Promise.resolve()
+      })
+      expect(mocks.readUsdcBalance).toHaveBeenCalledTimes(1)
+    } finally {
+      if (originalVisibility) Object.defineProperty(document, 'visibilityState', originalVisibility)
+      else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+      vi.useRealTimers()
+    }
+  })
 })

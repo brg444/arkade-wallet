@@ -1,4 +1,4 @@
-import { ReactNode, createContext, useCallback, useEffect, useRef, useState } from 'react'
+import { ReactNode, createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 const DEV_MODE_KEY = 'dev_mode'
 
@@ -54,5 +54,7 @@ export function DevModeProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(tapTimerRef.current)
   }, [])
 
-  return <DevModeContext.Provider value={{ devMode, handleTap }}>{children}</DevModeContext.Provider>
+  const value = useMemo(() => ({ devMode, handleTap }), [devMode, handleTap])
+
+  return <DevModeContext.Provider value={value}>{children}</DevModeContext.Provider>
 }

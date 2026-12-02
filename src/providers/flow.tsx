@@ -1,5 +1,5 @@
 import { readInitialAppIntent, type AppIntentState } from '../lib/appIntent'
-import { ReactNode, SetStateAction, createContext, useState } from 'react'
+import { ReactNode, SetStateAction, createContext, useCallback, useMemo, useState } from 'react'
 import type { Asset, AssetDetails, RouteQuote, ServiceWorkerWalletMode } from '@arkade-os/sdk'
 import { Tx, Wallet } from '../lib/types'
 import type { FiatAccountSend } from '../lib/accountAssets'
@@ -176,7 +176,7 @@ export const FlowProvider = ({ children }: { children: ReactNode }) => {
   const [txInfo, setTxInfo] = useState<TxInfo>()
   const [assetInfo, setAssetInfo] = useState<AssetDetails>(emptyAssetInfo)
 
-  const resetFlow = () => {
+  const resetFlow = useCallback(() => {
     setAppIntent(undefined)
     setAssetInfo(emptyAssetInfo)
     setDeepLinkInfo(undefined)
@@ -187,35 +187,46 @@ export const FlowProvider = ({ children }: { children: ReactNode }) => {
     setSwapFromAssetId(undefined)
     setUsdcEntry(undefined)
     setTxInfo(undefined)
-  }
+  }, [])
 
-  return (
-    <FlowContext.Provider
-      value={{
-        initInfo,
-        noteInfo,
-        deepLinkInfo,
-        appIntent,
-        recvInfo,
-        sendInfo,
-        swapFromAssetId,
-        usdcEntry,
-        txInfo,
-        setInitInfo,
-        setNoteInfo,
-        setDeepLinkInfo,
-        setAppIntent,
-        setRecvInfo,
-        setSendInfo,
-        setSwapFromAssetId,
-        setUsdcEntry,
-        setTxInfo,
-        assetInfo,
-        setAssetInfo,
-        resetFlow,
-      }}
-    >
-      {children}
-    </FlowContext.Provider>
+  const value = useMemo(
+    () => ({
+      initInfo,
+      noteInfo,
+      deepLinkInfo,
+      appIntent,
+      recvInfo,
+      sendInfo,
+      swapFromAssetId,
+      usdcEntry,
+      txInfo,
+      setInitInfo,
+      setNoteInfo,
+      setDeepLinkInfo,
+      setAppIntent,
+      setRecvInfo,
+      setSendInfo,
+      setSwapFromAssetId,
+      setUsdcEntry,
+      setTxInfo,
+      assetInfo,
+      setAssetInfo,
+      resetFlow,
+    }),
+    [
+      initInfo,
+      noteInfo,
+      deepLinkInfo,
+      appIntent,
+      recvInfo,
+      sendInfo,
+      swapFromAssetId,
+      usdcEntry,
+      txInfo,
+      assetInfo,
+      resetFlow,
+    ],
   )
+
+  return <FlowContext.Provider value={value}>{children}</FlowContext.Provider>
 }

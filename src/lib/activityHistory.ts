@@ -96,11 +96,12 @@ const corridorFacts = (record: LnSendView | undefined) => ({
 const corridorSendTx = (
   activity: Activity,
   metadata: Record<string, TransactionActivityMetadata>,
-  lnSends: LnSendView[],
+  lnSendsByRfqId: Map<string, LnSendView>,
 ): Tx | undefined => {
   const leg = activity.txs.find((tx) => tx.type === 'SENT')
   if (!leg) return undefined
-  const record = lnSends.find((view) => view.rfqId === rfqIdOf(activity))
+  const rfqId = rfqIdOf(activity)
+  const record = rfqId ? lnSendsByRfqId.get(rfqId) : undefined
   const fundingTxid = record?.fundingTxid ?? txidOfArkTransaction(leg)
   const base = arkTransactionToTx(leg, metadata[fundingTxid])
   return {
@@ -317,17 +318,68 @@ const buildUsdcSwapActivityTx = (swap: UsdcSwapRecord, primary?: Tx, refund?: Tx
   }
 }
 
+interface PlainBtcIndex {
+  byTxid: Map<string, number[]>
+  sentByAmount: Map<number, number[]>
+  receivedByAmount: Map<number, number[]>
+  receivedIndices: number[]
+}
+
+const pushIndex = <K>(map: Map<K, number[]>, key: K, idx: number) => {
+  const list = map.get(key)
+  if (list) list.push(idx)
+  else map.set(key, [idx])
+}
+
+const indexPlainBtcRows = (rows: Tx[]): PlainBtcIndex => {
+  const byTxid = new Map<string, number[]>()
+  const sentByAmount = new Map<number, number[]>()
+  const receivedByAmount = new Map<number, number[]>()
+  const receivedIndices: number[] = []
+  for (let i = 0; i < rows.length; i++) {
+    const tx = rows[i]
+    if (!isPlainBtcRow(tx)) continue
+    if (tx.type === 'sent') {
+      pushIndex(sentByAmount, tx.amount, i)
+    } else {
+      receivedIndices.push(i)
+      pushIndex(receivedByAmount, tx.amount, i)
+    }
+    for (const id of txIdsOf(tx)) pushIndex(byTxid, id, i)
+  }
+  return { byTxid, sentByAmount, receivedByAmount, receivedIndices }
+}
+
+const findUnclaimedByTxid = (
+  index: PlainBtcIndex,
+  rows: Tx[],
+  claimed: Set<number>,
+  txid: string,
+  expectedType?: 'sent' | 'received',
+): number | undefined => {
+  const candidates = index.byTxid.get(txid)
+  if (!candidates) return undefined
+  for (const idx of candidates) {
+    if (claimed.has(idx)) continue
+    if (expectedType && rows[idx].type !== expectedType) continue
+    return idx
+  }
+  return undefined
+}
+
 const findClosestIndex = (
   rows: Tx[],
+  candidates: number[] | undefined,
   claimed: Set<number>,
   predicate: (tx: Tx) => boolean,
   targetTime: number,
   preferExactAmount?: number,
 ): number | undefined => {
+  if (!candidates || candidates.length === 0) return undefined
   let bestIdx: number | undefined
   let bestExact = false
   let bestDiff = Number.POSITIVE_INFINITY
-  for (let i = 0; i < rows.length; i++) {
+  for (const i of candidates) {
     if (claimed.has(i)) continue
     const tx = rows[i]
     if (!predicate(tx)) continue
@@ -348,21 +400,22 @@ const applyUsdcSwaps = (rows: Tx[], usdcSwaps: UsdcSwapRecord[]): Tx[] => {
   const claimed = new Set<number>()
   const primaryBySwap = new Map<string, number>()
   const refundBySwap = new Map<string, number>()
+  const index = indexPlainBtcRows(rows)
 
   // Pass 1: exact Arkade txid matches.
   for (const swap of usdcSwaps) {
     const primaryId = swap.arkadeTxid?.toLowerCase()
     if (primaryId) {
-      const idx = rows.findIndex((tx, i) => !claimed.has(i) && isPlainBtcRow(tx) && txIdsOf(tx).includes(primaryId))
-      if (idx >= 0) {
+      const idx = findUnclaimedByTxid(index, rows, claimed, primaryId)
+      if (idx !== undefined) {
         claimed.add(idx)
         primaryBySwap.set(swap.id, idx)
       }
     }
     const refundId = swap.arkadeRefundTxid?.toLowerCase()
     if (refundId) {
-      const idx = rows.findIndex((tx, i) => !claimed.has(i) && isPlainBtcRow(tx) && txIdsOf(tx).includes(refundId))
-      if (idx >= 0) {
+      const idx = findUnclaimedByTxid(index, rows, claimed, refundId)
+      if (idx !== undefined) {
         claimed.add(idx)
         refundBySwap.set(swap.id, idx)
       }
@@ -379,13 +432,9 @@ const applyUsdcSwaps = (rows: Tx[], usdcSwaps: UsdcSwapRecord[]): Tx[] => {
       if (!primaryBySwap.has(swap.id) && !swap.arkadeTxid && sourceSats > 0) {
         const idx = findClosestIndex(
           rows,
+          index.sentByAmount.get(sourceSats),
           claimed,
-          (tx) =>
-            isPlainBtcRow(tx) &&
-            tx.type === 'sent' &&
-            tx.amount === sourceSats &&
-            tx.createdAt >= createdSec - 120 &&
-            tx.createdAt <= updatedSec + 600,
+          (tx) => tx.createdAt >= createdSec - 120 && tx.createdAt <= updatedSec + 600,
           createdSec,
         )
         if (idx !== undefined) {
@@ -396,13 +445,9 @@ const applyUsdcSwaps = (rows: Tx[], usdcSwaps: UsdcSwapRecord[]): Tx[] => {
       if (phase === 'refunded' && !refundBySwap.has(swap.id) && !swap.arkadeRefundTxid && sourceSats > 0) {
         const idx = findClosestIndex(
           rows,
+          index.receivedByAmount.get(sourceSats),
           claimed,
-          (tx) =>
-            isPlainBtcRow(tx) &&
-            tx.type === 'received' &&
-            tx.amount === sourceSats &&
-            tx.createdAt >= createdSec - 60 &&
-            tx.createdAt <= updatedSec + 600,
+          (tx) => tx.createdAt >= createdSec - 60 && tx.createdAt <= updatedSec + 600,
           updatedSec,
         )
         if (idx !== undefined) {
@@ -421,10 +466,9 @@ const applyUsdcSwaps = (rows: Tx[], usdcSwaps: UsdcSwapRecord[]): Tx[] => {
         const maxSats = Math.ceil(targetSats * 1.01)
         const idx = findClosestIndex(
           rows,
+          index.receivedIndices,
           claimed,
           (tx) =>
-            isPlainBtcRow(tx) &&
-            tx.type === 'received' &&
             tx.amount >= targetSats &&
             tx.amount <= maxSats &&
             tx.createdAt >= createdSec - 60 &&
@@ -475,6 +519,7 @@ const applyPredictPositions = (rows: Tx[], positions: PredictPosition[]): Tx[] =
   const stakeIndexByPos = new Map<string, number>()
   const matchedPayout = new Set<string>()
   const matchedRefund = new Set<string>()
+  const index = indexPlainBtcRows(out)
 
   const tag = (idx: number, pos: PredictPosition, role: PredictTxActivity['role']) => {
     claimed.add(idx)
@@ -488,24 +533,18 @@ const applyPredictPositions = (rows: Tx[], positions: PredictPosition[]): Tx[] =
   for (const pos of live) {
     const fundingId = pos.fundingTxid?.toLowerCase()
     if (fundingId) {
-      const idx = out.findIndex(
-        (tx, i) => !claimed.has(i) && isPlainBtcRow(tx) && tx.type === 'sent' && txIdsOf(tx).includes(fundingId),
-      )
-      if (idx >= 0) tag(idx, pos, 'stake')
+      const idx = findUnclaimedByTxid(index, out, claimed, fundingId, 'sent')
+      if (idx !== undefined) tag(idx, pos, 'stake')
     }
     const settleId = pos.settleTxid?.toLowerCase()
     if (settleId) {
-      const idx = out.findIndex(
-        (tx, i) => !claimed.has(i) && isPlainBtcRow(tx) && tx.type === 'received' && txIdsOf(tx).includes(settleId),
-      )
-      if (idx >= 0) tag(idx, pos, 'payout')
+      const idx = findUnclaimedByTxid(index, out, claimed, settleId, 'received')
+      if (idx !== undefined) tag(idx, pos, 'payout')
     }
     const closeId = pos.phase === 'refunded' ? pos.closeTxid?.toLowerCase() : undefined
     if (closeId) {
-      const idx = out.findIndex(
-        (tx, i) => !claimed.has(i) && isPlainBtcRow(tx) && tx.type === 'received' && txIdsOf(tx).includes(closeId),
-      )
-      if (idx >= 0) tag(idx, pos, 'refund')
+      const idx = findUnclaimedByTxid(index, out, claimed, closeId, 'received')
+      if (idx !== undefined) tag(idx, pos, 'refund')
     }
   }
 
@@ -516,13 +555,9 @@ const applyPredictPositions = (rows: Tx[], positions: PredictPosition[]): Tx[] =
     if (!stakeIndexByPos.has(pos.id) && !pos.fundingTxid && stakeSats > 0) {
       const idx = findClosestIndex(
         out,
+        index.sentByAmount.get(stakeSats),
         claimed,
-        (tx) =>
-          isPlainBtcRow(tx) &&
-          tx.type === 'sent' &&
-          tx.amount === stakeSats &&
-          tx.createdAt >= pos.expiry - 4200 &&
-          tx.createdAt <= pos.expiry + 60,
+        (tx) => tx.createdAt >= pos.expiry - 4200 && tx.createdAt <= pos.expiry + 60,
         pos.createdAt || pos.expiry - 300,
       )
       if (idx !== undefined) tag(idx, pos, 'stake')
@@ -539,13 +574,9 @@ const applyPredictPositions = (rows: Tx[], positions: PredictPosition[]): Tx[] =
       const expectedSats = Number(wonAmount)
       const idx = findClosestIndex(
         out,
+        index.receivedByAmount.get(expectedSats),
         claimed,
-        (tx) =>
-          isPlainBtcRow(tx) &&
-          tx.type === 'received' &&
-          tx.amount === expectedSats &&
-          tx.createdAt >= pos.expiry - 60 &&
-          tx.createdAt <= pos.expiry + 86_400,
+        (tx) => tx.createdAt >= pos.expiry - 60 && tx.createdAt <= pos.expiry + 86_400,
         pos.expiry + 60,
       )
       if (idx !== undefined) tag(idx, pos, 'payout')
@@ -561,13 +592,9 @@ const applyPredictPositions = (rows: Tx[], positions: PredictPosition[]): Tx[] =
       const refundFloor = pos.phase === 'refunded' ? pos.createdAt - 60 : (pos.deadline || pos.createdAt) - 60
       const idx = findClosestIndex(
         out,
+        index.receivedByAmount.get(stakeSats),
         claimed,
-        (tx) =>
-          isPlainBtcRow(tx) &&
-          tx.type === 'received' &&
-          tx.amount === stakeSats &&
-          tx.createdAt >= refundFloor &&
-          tx.createdAt <= pos.expiry + 90_000,
+        (tx) => tx.createdAt >= refundFloor && tx.createdAt <= pos.expiry + 90_000,
         pos.expiry,
       )
       if (idx !== undefined) tag(idx, pos, 'refund')
@@ -605,6 +632,14 @@ export const activitiesToTxs = (activities: Activity[], options: ActivityHistory
     exits = [],
   } = options
   const rows: Tx[] = []
+  const lnSendsByRfqId = new Map<string, LnSendView>()
+  for (const send of lnSends) {
+    if (!lnSendsByRfqId.has(send.rfqId)) lnSendsByRfqId.set(send.rfqId, send)
+  }
+  const swapsById = new Map<string, WalletAssetSwap>()
+  for (const record of swaps) {
+    if (!swapsById.has(record.id)) swapsById.set(record.id, record)
+  }
   const groupsOf = new Map<string, number>()
   for (const tx of activities.flatMap((activity) => activity.txs)) {
     const txid = txidOfArkTransaction(tx)
@@ -621,7 +656,7 @@ export const activitiesToTxs = (activities: Activity[], options: ActivityHistory
     }
     const swapKind = rfqSwapKindOf(activity)
     if (swapKind === 'lightning_send' || swapKind === 'onchain_send') {
-      const row = corridorSendTx(activity, metadata, lnSends)
+      const row = corridorSendTx(activity, metadata, lnSendsByRfqId)
       if (row) {
         rows.push(row)
         continue
@@ -638,7 +673,7 @@ export const activitiesToTxs = (activities: Activity[], options: ActivityHistory
       }
     }
     const swapId = swapIdOf(activity)
-    const swap = swapId ? swaps.find((record) => record.id === swapId) : undefined
+    const swap = swapId ? swapsById.get(swapId) : undefined
     if (swap) {
       const members = activity.txs.map((tx) => arkTransactionToTx(tx))
       // a grouped row takes its metadata from the tx the group is anchored on

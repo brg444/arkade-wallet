@@ -4,7 +4,7 @@ import { consoleError } from '@/lib/logs'
 import { BackupEvent, NostrStorage } from '@/lib/nostr'
 import { readSolverCards, saveSolverCards } from '@/lib/solverCards'
 import { LocalCardInput } from '@arkade-os/solver-discovery'
-import { ReactNode, createContext, useContext, useEffect, useRef } from 'react'
+import { ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef } from 'react'
 
 /**
  * What this wallet backs up to Nostr. Events written by older versions also
@@ -49,86 +49,66 @@ export const BackupProvider = ({ children }: { children: ReactNode }) => {
     configRef.current = config
   }, [config])
 
-  const initialiseNostrBackup = (seckey: Uint8Array) => {
+  const initialiseNostrBackup = useCallback((seckey: Uint8Array) => {
     try {
       nostrStorage.current?.clear()
       nostrStorage.current = new NostrStorage(seckey)
     } catch (err) {
       consoleError(err, 'Failed to initialize NostrStorage:')
     }
-  }
+  }, [])
 
-  const clearNostrBackup = () => {
+  const clearNostrBackup = useCallback(() => {
     nostrStorage.current?.clear()
     nostrStorage.current = null
-  }
+  }, [])
 
   /**
    * backup config to Nostr
    * @param config Config to backup
    */
-  const backupConfig = async (config: Config, force = false) => {
+  const backupConfig = useCallback(async (config: Config, force = false) => {
     if (!config.nostrBackup && !force) return
     const data: NostrStorageData = { config }
     await nostrStorage.current?.save(JSON.stringify(data))
-  }
+  }, [])
 
   /**
    * backup and update config
    * @param config Config to backup and update
    */
-  const backupAndUpdateConfig = (config: Config) => {
-    backupConfig(config).catch((err) => consoleError(err, 'backupAndUpdateConfig:'))
-    updateConfig(config)
-  }
+  const backupAndUpdateConfig = useCallback(
+    (config: Config) => {
+      backupConfig(config).catch((err) => consoleError(err, 'backupAndUpdateConfig:'))
+      updateConfig(config)
+    },
+    [backupConfig, updateConfig],
+  )
 
   /**
    * backup solver cards to Nostr
    * @param solverCards LocalCardInput[] to backup
    */
-  const backupSolverCards = async (solverCards: LocalCardInput[], configOverride?: Config) => {
-    const effectiveConfig = configOverride ?? config
+  const backupSolverCards = useCallback(async (solverCards: LocalCardInput[], configOverride?: Config) => {
+    const effectiveConfig = configOverride ?? configRef.current
     if (!effectiveConfig.nostrBackup) return
     const data: NostrStorageData = { solverCards }
     await nostrStorage.current?.save(JSON.stringify(data))
-  }
+  }, [])
 
   /**
    * does a full backup of config and solver cards to Nostr
    * @param config
    */
-  const fullBackup = async (config: Config) => {
-    const solverCards = readSolverCards()
-    if (!solverCards.length) return backupConfig(config)
-    await backupConfig(config)
-    await backupSolverCards(solverCards, config)
-  }
-
-  /**
-   * Restore data from Nostr, checking both the dedicated backup key and (if supplied)
-   * the legacy wallet-identity backup key for backward-compatible migration.
-   */
-  const restore = async (seckey: Uint8Array, legacySecKey?: Uint8Array) => {
-    const providers = [new NostrStorage(seckey)]
-    if (legacySecKey && (legacySecKey.length !== seckey.length || legacySecKey.some((b, i) => b !== seckey[i]))) {
-      providers.push(new NostrStorage(legacySecKey))
-    }
-
-    const data = (await loadData(providers)) as NostrStorageData
-
-    // we enforce delegates on restore, and the server stays the locally configured one
-    if (data?.config) updateConfig({ ...data.config, aspUrl: configRef.current.aspUrl, delegate: true })
-
-    // last, and non-fatal: a quota error writing cards must not fail a restore
-    // whose config already landed, and a missing card is re-addable by hand
-    if (data?.solverCards) {
-      try {
-        saveSolverCards(data.solverCards)
-      } catch (err) {
-        consoleError(err, 'failed to restore solver cards')
-      }
-    }
-  }
+  const fullBackup = useCallback(
+    async (config: Config) => {
+      const solverCards = readSolverCards()
+      if (!solverCards.length) return backupConfig(config)
+      await backupConfig(config)
+      await backupSolverCards(solverCards, config)
+    },
+    [backupConfig, backupSolverCards],
+  )
 
   /**
    * Initially data was saved in a unique event, until we reached the size limit.
@@ -137,7 +117,7 @@ export const BackupProvider = ({ children }: { children: ReactNode }) => {
    * The map in swaps is used to avoid duplicates and use the latest data.
    * @returns Data stored on Nostr
    */
-  const loadData = async (providers?: NostrStorage[]): Promise<NostrStorageData> => {
+  const loadData = useCallback(async (providers?: NostrStorage[]): Promise<NostrStorageData> => {
     const nostrProviders = providers ?? (nostrStorage.current ? [nostrStorage.current] : [])
 
     if (nostrProviders.length === 0) return { config: undefined, solverCards: [] }
@@ -173,21 +153,57 @@ export const BackupProvider = ({ children }: { children: ReactNode }) => {
     }
 
     return { config: loaded.config ?? undefined, solverCards: loaded.solverCards }
-  }
+  }, [])
 
-  return (
-    <BackupContext.Provider
-      value={{
-        backupConfig,
-        backupSolverCards,
-        backupAndUpdateConfig,
-        clearNostrBackup,
-        initialiseNostrBackup,
-        fullBackup,
-        restore,
-      }}
-    >
-      {children}
-    </BackupContext.Provider>
+  /**
+   * Restore data from Nostr, checking both the dedicated backup key and (if supplied)
+   * the legacy wallet-identity backup key for backward-compatible migration.
+   */
+  const restore = useCallback(
+    async (seckey: Uint8Array, legacySecKey?: Uint8Array) => {
+      const providers = [new NostrStorage(seckey)]
+      if (legacySecKey && (legacySecKey.length !== seckey.length || legacySecKey.some((b, i) => b !== seckey[i]))) {
+        providers.push(new NostrStorage(legacySecKey))
+      }
+
+      const data = (await loadData(providers)) as NostrStorageData
+
+      // we enforce delegates on restore, and the server stays the locally configured one
+      if (data?.config) updateConfig({ ...data.config, aspUrl: configRef.current.aspUrl, delegate: true })
+
+      // last, and non-fatal: a quota error writing cards must not fail a restore
+      // whose config already landed, and a missing card is re-addable by hand
+      if (data?.solverCards) {
+        try {
+          saveSolverCards(data.solverCards)
+        } catch (err) {
+          consoleError(err, 'failed to restore solver cards')
+        }
+      }
+    },
+    [loadData, updateConfig],
   )
+
+  const value = useMemo(
+    () => ({
+      backupConfig,
+      backupSolverCards,
+      backupAndUpdateConfig,
+      clearNostrBackup,
+      initialiseNostrBackup,
+      fullBackup,
+      restore,
+    }),
+    [
+      backupConfig,
+      backupSolverCards,
+      backupAndUpdateConfig,
+      clearNostrBackup,
+      initialiseNostrBackup,
+      fullBackup,
+      restore,
+    ],
+  )
+
+  return <BackupContext.Provider value={value}>{children}</BackupContext.Provider>
 }

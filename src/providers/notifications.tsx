@@ -1,4 +1,4 @@
-import { ReactNode, createContext, useContext } from 'react'
+import { ReactNode, createContext, useCallback, useContext, useMemo } from 'react'
 import { ConfigContext } from './config'
 import { sendNotification } from '../lib/notifications'
 import { prettyNumber } from '../lib/format'
@@ -19,45 +19,55 @@ export const NotificationsContext = createContext<NotificationsContextProps>({
 
 export const NotificationsProvider = ({ children }: { children: ReactNode }) => {
   const { config } = useContext(ConfigContext)
-  const sendSystemNotification = (title: string, body: string) => {
-    if (!config.notifications) return
-    sendNotification(title, body)
-  }
+  const notificationsEnabled = config.notifications
 
-  const notifyPaymentReceived = (sats: number, assetLabel?: string) => {
-    const body = assetLabel ? `You received ${assetLabel}` : `You received ${prettyNumber(sats)} sats`
-    const title = 'Payment received'
-    sendSystemNotification(title, body)
-  }
+  const sendSystemNotification = useCallback(
+    (title: string, body: string) => {
+      if (!notificationsEnabled) return
+      sendNotification(title, body)
+    },
+    [notificationsEnabled],
+  )
 
-  const notifyPaymentSent = (sats: number) => {
-    const body = `You sent ${prettyNumber(sats)} sats`
-    const title = 'Payment sent'
-    sendSystemNotification(title, body)
-  }
+  const notifyPaymentReceived = useCallback(
+    (sats: number, assetLabel?: string) => {
+      const body = assetLabel ? `You received ${assetLabel}` : `You received ${prettyNumber(sats)} sats`
+      const title = 'Payment received'
+      sendSystemNotification(title, body)
+    },
+    [sendSystemNotification],
+  )
 
-  const notifyTxSettled = () => {
+  const notifyPaymentSent = useCallback(
+    (sats: number) => {
+      const body = `You sent ${prettyNumber(sats)} sats`
+      const title = 'Payment sent'
+      sendSystemNotification(title, body)
+    },
+    [sendSystemNotification],
+  )
+
+  const notifyTxSettled = useCallback(() => {
     const body = `All preconfirmed transactions were settled`
     const title = 'Transactions settled'
     sendSystemNotification(title, body)
-  }
+  }, [sendSystemNotification])
 
-  const notifyVtxosRollover = () => {
+  const notifyVtxosRollover = useCallback(() => {
     const body = 'All VTXOs were rolled over'
     const title = 'Vtxos rolled over'
     sendSystemNotification(title, body)
-  }
+  }, [sendSystemNotification])
 
-  return (
-    <NotificationsContext.Provider
-      value={{
-        notifyPaymentReceived,
-        notifyPaymentSent,
-        notifyVtxosRollover,
-        notifyTxSettled,
-      }}
-    >
-      {children}
-    </NotificationsContext.Provider>
+  const value = useMemo(
+    () => ({
+      notifyPaymentReceived,
+      notifyPaymentSent,
+      notifyVtxosRollover,
+      notifyTxSettled,
+    }),
+    [notifyPaymentReceived, notifyPaymentSent, notifyVtxosRollover, notifyTxSettled],
   )
+
+  return <NotificationsContext.Provider value={value}>{children}</NotificationsContext.Provider>
 }

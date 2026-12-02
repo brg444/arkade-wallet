@@ -1200,4 +1200,70 @@ describe('activitiesToTxs — Satora USDC swaps and Predict positions', () => {
     expect(byId.get('funded-payout-tx')?.predict).toMatchObject({ positionId: 'funded-win', role: 'payout' })
     expect(byId.get('expired-refund-tx')?.predict).toMatchObject({ positionId: 'expired-refund', role: 'refund' })
   })
+
+  it('enriches large histories with indexed lookups for swaps and predict positions', () => {
+    const activities: Activity[] = []
+    const usdcSwaps: UsdcSwapRecord[] = []
+    const predictPositions: PredictPosition[] = []
+
+    for (let i = 0; i < 150; i++) {
+      const swapTxid = `usdc-tx-${i}`
+      activities.push(
+        activity(`act:u:${i}`, [
+          arkTx(swapTxid, {
+            type: 'SENT' as ArkTransaction['type'],
+            amount: 50_000 + i,
+            createdAt: 1_700_000_000_000 + i * 1000,
+          }),
+        ]),
+      )
+      usdcSwaps.push({
+        id: `swap-${i}`,
+        direction: 'toUsdc',
+        createdAt: 1_700_000_000_000 + i * 1000,
+        updatedAt: 1_700_000_010_000 + i * 1000,
+        sourceAmount: String(50_000 + i),
+        targetAmount: '50000000',
+        status: 'serverclaimed',
+        arkAddress: 'ark1test',
+        arkadeTxid: swapTxid,
+        funded: true,
+      })
+    }
+
+    for (let i = 0; i < 150; i++) {
+      const stakeTxid = `pred-stake-${i}`
+      const payoutTxid = `pred-payout-${i}`
+      activities.push(
+        activity(`act:ps:${i}`, [
+          arkTx(stakeTxid, {
+            type: 'SENT' as ArkTransaction['type'],
+            amount: 25_000,
+            createdAt: 1_700_001_000_000 + i * 1000,
+          }),
+        ]),
+        activity(`act:pp:${i}`, [
+          arkTx(payoutTxid, {
+            type: 'RECEIVED' as ArkTransaction['type'],
+            amount: 47_500,
+            createdAt: 1_700_002_000_000 + i * 1000,
+          }),
+        ]),
+      )
+      predictPositions.push(
+        predictPos({
+          id: `pos-${i}`,
+          phase: 'settled',
+          fundingTxid: stakeTxid,
+          settleTxid: payoutTxid,
+        }),
+      )
+    }
+
+    const rows = activitiesToTxs(activities, { ...empty, usdcSwaps, predictPositions })
+    // 150 collapsed USDC swaps + 150 Predict payouts (intermediate stakes superseded)
+    expect(rows).toHaveLength(300)
+    expect(rows.filter((r) => r.type === 'swap')).toHaveLength(150)
+    expect(rows.filter((r) => r.predict?.role === 'payout')).toHaveLength(150)
+  })
 })

@@ -1,4 +1,4 @@
-import { ReactNode, createContext, useEffect, useState } from 'react'
+import { ReactNode, createContext, useCallback, useEffect, useMemo, useState } from 'react'
 import { readConfigFromStorage, saveConfigToStorage } from '../lib/storage'
 import { defaultArkServer, devServer, fromRuntimeEnv } from '../lib/constants'
 import { Config, Currencies, Themes, Unit } from '../lib/types'
@@ -96,9 +96,9 @@ export const ConfigProvider = ({ children }: { children: ReactNode }) => {
   )
   const [systemTheme, setSystemTheme] = useState<Themes.Dark | Themes.Light>(() => resolveTheme(Themes.Auto))
 
-  const toggleShowConfig = () => setShowConfig(!showConfig)
+  const toggleShowConfig = useCallback(() => setShowConfig((prev) => !prev), [])
 
-  const applyTheme = (theme: Themes) => {
+  const applyTheme = useCallback((theme: Themes) => {
     const resolved = resolveTheme(theme)
     setEffectiveTheme(resolved)
     const darkPalette = 'palette-dark'
@@ -108,7 +108,7 @@ export const ConfigProvider = ({ children }: { children: ReactNode }) => {
 
     const themeColor = resolved === Themes.Dark ? '#0e0c12' : '#fff'
     setDocumentThemeColor(themeColor)
-  }
+  }, [])
 
   // TODO: the full-object contract is a stale-closure hazard — a caller that
   // spreads an old `config` (captured before storage loaded) silently reverts
@@ -116,19 +116,22 @@ export const ConfigProvider = ({ children }: { children: ReactNode }) => {
   // exactly this (see configRef in providers/wallet.tsx for the workaround).
   // If it bites again, switch to partial updates deep-merged onto current
   // state (updateConfig({ apps: ... })) so callers never supply a base.
-  const updateConfig = async (incoming: Config, save = true) => {
-    // merge with defaults so newly added fields are always present
-    const config = updateDefaultConfig(incoming)
-    // add protocol to aspUrl if missing
-    if (!config.aspUrl.startsWith('http://') && !config.aspUrl.startsWith('https://')) {
-      const protocol = config.aspUrl.startsWith('localhost') ? 'http://' : 'https://'
-      config.aspUrl = protocol + config.aspUrl
-    }
-    setConfig(config)
-    applyTheme(config.theme)
-    setHapticsEnabled(config.haptics)
-    if (save) saveConfigToStorage(config)
-  }
+  const updateConfig = useCallback(
+    async (incoming: Config, save = true) => {
+      // merge with defaults so newly added fields are always present
+      const config = updateDefaultConfig(incoming)
+      // add protocol to aspUrl if missing
+      if (!config.aspUrl.startsWith('http://') && !config.aspUrl.startsWith('https://')) {
+        const protocol = config.aspUrl.startsWith('localhost') ? 'http://' : 'https://'
+        config.aspUrl = protocol + config.aspUrl
+      }
+      setConfig(config)
+      applyTheme(config.theme)
+      setHapticsEnabled(config.haptics)
+      if (save) saveConfigToStorage(config)
+    },
+    [applyTheme],
+  )
 
   useEffect(() => {
     if (configLoaded) return
@@ -145,7 +148,7 @@ export const ConfigProvider = ({ children }: { children: ReactNode }) => {
     }
     updateConfig(config)
     setConfigLoaded(true)
-  }, [configLoaded])
+  }, [configLoaded, updateConfig])
 
   // always track system theme; apply it when Auto is selected
   useEffect(() => {
@@ -156,24 +159,23 @@ export const ConfigProvider = ({ children }: { children: ReactNode }) => {
     }
     mediaQuery.addEventListener('change', handler)
     return () => mediaQuery.removeEventListener('change', handler)
-  }, [config.theme])
+  }, [config.theme, applyTheme])
 
   const useFiat = config.currency !== Currencies.BTC
 
-  return (
-    <ConfigContext.Provider
-      value={{
-        config,
-        configLoaded,
-        effectiveTheme,
-        showConfig,
-        systemTheme,
-        toggleShowConfig,
-        updateConfig,
-        useFiat,
-      }}
-    >
-      {children}
-    </ConfigContext.Provider>
+  const value = useMemo(
+    () => ({
+      config,
+      configLoaded,
+      effectiveTheme,
+      showConfig,
+      systemTheme,
+      toggleShowConfig,
+      updateConfig,
+      useFiat,
+    }),
+    [config, configLoaded, effectiveTheme, showConfig, systemTheme, toggleShowConfig, updateConfig, useFiat],
   )
+
+  return <ConfigContext.Provider value={value}>{children}</ConfigContext.Provider>
 }

@@ -1,4 +1,4 @@
-import { ReactElement, ReactNode, createContext, useCallback, useEffect, useRef, useState } from 'react'
+import { ReactElement, ReactNode, createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import BackupIcon from '../icons/Backup'
 import CurrencyIcon from '../icons/CurrencyIcon'
 import InfoIcon from '../icons/Info'
@@ -263,22 +263,19 @@ export const OptionsProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [internalGoBack])
 
-  const validOptions = (): SectionResponse[] => {
-    return allOptions
-  }
+  const validOptions = useCallback((): SectionResponse[] => allOptions, [])
 
-  return (
-    <OptionsContext.Provider
-      value={{
-        direction,
-        option,
-        options,
-        goBack,
-        setOption: navigateToOption,
-        validOptions,
-      }}
-    >
-      {children}
-    </OptionsContext.Provider>
+  const value = useMemo(
+    () => ({
+      direction,
+      option,
+      options,
+      goBack,
+      setOption: navigateToOption,
+      validOptions,
+    }),
+    [direction, option, goBack, navigateToOption, validOptions],
   )
+
+  return <OptionsContext.Provider value={value}>{children}</OptionsContext.Provider>
 }

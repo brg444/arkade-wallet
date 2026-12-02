@@ -1,4 +1,4 @@
-import { ReactNode, createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArkNote,
   ServiceWorkerWallet,
@@ -94,6 +94,9 @@ const DEV_INITIAL_DATA_TIMEOUT_MS = 20_000
 const DEV_AUTO_INIT_RELOAD_KEY = 'arkade-dev-auto-init-reload-attempted'
 const ASSET_METADATA_FETCH_CONCURRENCY = 4
 const ASSET_METADATA_FETCH_TIMEOUT_MS = 5_000
+const STATUS_PING_SYNCING_MS = 1_000
+const STATUS_PING_IDLE_MS = 5_000
+const EMPTY_VTXOS: { spendable: Vtxo[]; spent: Vtxo[] } = { spendable: [], spent: [] }
 
 interface InitSvcWorkerWalletParams {
   arkServerUrl: string
@@ -342,17 +345,22 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [wallet.pubkey])
 
+  const usdcSwaps = useMemo(() => {
+    if (!initialized || walletWiped.current) return []
+    return usdcAvailable(aspInfo.network, hasMnemonic() || Boolean(wallet.passkeyPrf)) ? loadUsdcSwaps() : []
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialized, aspInfo.network, wallet.passkeyPrf, externalActivityVersion])
+
+  const predictPositions = useMemo(() => {
+    if (!initialized || walletWiped.current || predictLookupKeys.length === 0) return []
+    return readPredictPositionsForWallet(normalizePredictNetwork(aspInfo.network), predictLookupKeys)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialized, aspInfo.network, predictLookupKeys, externalActivityVersion])
+
   // Derived rather than merged once at load: the swap records are read from
   // IndexedDB, so they can arrive after the first history load — recomputing on
   // either input is what keeps a cold start from flashing bare funding rows.
   const loadedTxs = useMemo(() => {
-    const active = initialized && !walletWiped.current
-    const usdcSwaps =
-      active && usdcAvailable(aspInfo.network, hasMnemonic() || Boolean(wallet.passkeyPrf)) ? loadUsdcSwaps() : []
-    const predictPositions =
-      active && predictLookupKeys.length > 0
-        ? readPredictPositionsForWallet(normalizePredictNetwork(aspInfo.network), predictLookupKeys)
-        : []
     return activitiesToTxs(history.activities, {
       swaps: assetSwaps,
       usdcSwaps,
@@ -364,16 +372,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       assetDisplay: (id) => assetMetadataCache.current.get(id)?.metadata,
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    history,
-    assetSwaps,
-    aspInfo.network,
-    assetDisplayVersion,
-    externalActivityVersion,
-    initialized,
-    predictLookupKeys,
-    wallet.passkeyPrf,
-  ])
+  }, [history, assetSwaps, usdcSwaps, predictPositions, aspInfo.network, assetDisplayVersion])
   // A snapshot is for the server it was taken on. Before the config has loaded there is no
   // server to compare with, and nothing is drawn that early either.
   const storedHome = lastHomeShown && Boolean(lastHome) && (!configLoaded || lastHome?.aspUrl === config.aspUrl)
@@ -423,13 +422,32 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   )
 
   const verifiedAssetsFetched = useRef(false)
-  const statusPingInterval = useRef<ReturnType<typeof setInterval>>()
+  const statusPingCleanupRef = useRef<(() => void) | null>(null)
   const reloadTimerRef = useRef<ReturnType<typeof setTimeout>>()
+  const reloadSeqRef = useRef(0)
+  const reloadQueueRef = useRef<{
+    inFlight: Promise<void>
+    pending?: { wallet: ServiceWorkerWallet; promise: Promise<void>; resolve: () => void }
+  } | null>(null)
   const lnurlResyncRef = useRef<ReturnType<typeof lnurlResyncOnPayment>>()
   const swMessageHandlerRef = useRef<(event: MessageEvent) => void>()
   const reinitInProgress = useRef(false)
   const initAbortRef = useRef<AbortController | null>(null)
   const reinitSvcWalletRef = useRef<((identity: Identity) => Promise<void>) | null>(null)
+
+  useEffect(() => {
+    return () => {
+      statusPingCleanupRef.current?.()
+      statusPingCleanupRef.current = null
+      clearTimeout(reloadTimerRef.current)
+      reloadTimerRef.current = undefined
+      lnurlResyncRef.current?.cancel()
+      if (swMessageHandlerRef.current && typeof navigator !== 'undefined' && navigator.serviceWorker) {
+        navigator.serviceWorker.removeEventListener('message', swMessageHandlerRef.current)
+        swMessageHandlerRef.current = undefined
+      }
+    }
+  }, [])
   // reloadWallet runs from long-lived listeners (service-worker messages, the
   // swap SSE monitor) whose closures captured an early `config` — theme still
   // the default Themes.Auto. Read the live config through a ref so the assets-
@@ -482,32 +500,41 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   // Currency identity (flags, fiat rates, fiat-style formatting) must be pinned to
   // asset IDs present in a curated list — never inferred from self-reported tickers,
   // which anyone can mint.
-  const isVerifiedAsset = (assetId: string): boolean =>
-    Boolean(assetId) && (iconApprovalManager.isVerified(assetId) || isRegistered(assetId))
+  const isVerifiedAsset = useCallback(
+    (assetId: string): boolean =>
+      Boolean(assetId) && (iconApprovalManager.isVerified(assetId) || isRegistered(assetId)),
+    [iconApprovalManager, isRegistered],
+  )
 
-  const cacheAssetDetails = (assetId: string, details: AssetDetails): CachedAssetDetails => {
-    const hasIcon = !!details.metadata?.icon
-    const moderated =
-      hasIcon && (!iconApprovalManager.isApproved(assetId) || !isValidUrl(details.metadata?.icon ?? ''))
-        ? { ...details, metadata: { ...details.metadata, icon: undefined } }
-        : details
-    const entry: CachedAssetDetails = { ...moderated, cachedAt: Date.now(), hasIcon }
-    const previous = assetMetadataCache.current.get(assetId)
-    assetMetadataCache.current.set(assetId, entry)
-    // Only what `assetDisplay` reads is worth a repaint. A TTL refresh rewriting
-    // the same name must not re-derive every row.
-    if (assetNameChanged(previous?.metadata, entry.metadata)) setAssetDisplayVersion((version) => version + 1)
-    return entry
-  }
+  const cacheAssetDetails = useCallback(
+    (assetId: string, details: AssetDetails): CachedAssetDetails => {
+      const hasIcon = !!details.metadata?.icon
+      const moderated =
+        hasIcon && (!iconApprovalManager.isApproved(assetId) || !isValidUrl(details.metadata?.icon ?? ''))
+          ? { ...details, metadata: { ...details.metadata, icon: undefined } }
+          : details
+      const entry: CachedAssetDetails = { ...moderated, cachedAt: Date.now(), hasIcon }
+      const previous = assetMetadataCache.current.get(assetId)
+      assetMetadataCache.current.set(assetId, entry)
+      // Only what `assetDisplay` reads is worth a repaint. A TTL refresh rewriting
+      // the same name must not re-derive every row.
+      if (assetNameChanged(previous?.metadata, entry.metadata)) setAssetDisplayVersion((version) => version + 1)
+      return entry
+    },
+    [iconApprovalManager],
+  )
 
-  const setCacheEntry = (assetId: string, details: AssetDetails): CachedAssetDetails => {
-    const entry = cacheAssetDetails(assetId, details)
-    if (assetMetadataFailures.current.delete(assetId)) {
-      saveAssetMetadataFailuresToStorage(assetMetadataFailures.current)
-    }
-    saveAssetMetadataToStorage(assetMetadataCache.current, referencedAssetIdsRef.current)
-    return entry
-  }
+  const setCacheEntry = useCallback(
+    (assetId: string, details: AssetDetails): CachedAssetDetails => {
+      const entry = cacheAssetDetails(assetId, details)
+      if (assetMetadataFailures.current.delete(assetId)) {
+        saveAssetMetadataFailuresToStorage(assetMetadataFailures.current)
+      }
+      saveAssetMetadataToStorage(assetMetadataCache.current, referencedAssetIdsRef.current)
+      return entry
+    },
+    [cacheAssetDetails],
+  )
 
   const prefetchAssetMetadata = async (swWallet: ServiceWorkerWallet, assetIds: Set<string>) => {
     if (assetMetadataPrefetchRunning.current) {
@@ -732,18 +759,29 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   // calculate thresholdMs and next rollover
   useEffect(() => {
     if (!initialized || !vtxos || !svcWallet) return
+    let cancelled = false
     const computeThresholds = async () => {
       try {
         const allVtxos = await svcWallet.getVtxos({ withRecoverable: true })
+        if (cancelled) return
         const batchLifetimeMs = await calcBatchLifetimeMs(allVtxos, new Indexer(aspInfo))
+        if (cancelled) return
         const thresholdMs = Math.floor((batchLifetimeMs * maxPercentage) / 100)
         const nextRollover = await calcNextRollover(vtxos.spendable, svcWallet, aspInfo)
-        updateWallet((prev) => ({ ...prev, nextRollover, thresholdMs }))
+        if (cancelled) return
+        updateWallet((prev) =>
+          prev.nextRollover === nextRollover && prev.thresholdMs === thresholdMs
+            ? prev
+            : { ...prev, nextRollover, thresholdMs },
+        )
       } catch (err) {
-        consoleError(err, 'Error computing rollover thresholds')
+        if (!cancelled) consoleError(err, 'Error computing rollover thresholds')
       }
     }
     computeThresholds()
+    return () => {
+      cancelled = true
+    }
   }, [initialized, vtxos, svcWallet, aspInfo])
 
   // fetch verified assets list once on startup
@@ -801,109 +839,156 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [initialized, dataReady, noteInfo.satoshis, deepLinkInfo])
 
-  const reloadWallet = async (swWallet = svcWallet) => {
-    if (!swWallet) return
-    const generation = walletGeneration.current
-    const isFirstLoad = !hasLoadedOnce.current
-    if (isFirstLoad) setLoadError(null)
-    try {
-      if (isFirstLoad) setLoadingStatus(t('loading.fetchingCoins'))
-      const vtxos = await getVtxos(swWallet)
-      // Fetched apart from the set above, which must not learn about exits —
-      // see `getUnrolledVtxos`. Cheap: the worker answers both from its local
-      // repo, so this is a postMessage, not a request.
-      const unrolledVtxos = await getUnrolledVtxos(swWallet)
-      if (isFirstLoad) setLoadingStatus(t('loading.fetchingTransactions'))
-      const activities = await getActivities(swWallet)
-      // Before the metadata snapshot below, not after: `resolveExits` persists
-      // what it learns, and the history memo reads a snapshot taken here, so a
-      // write that lands after this line stays invisible until the next reload.
-      const exits = await resolveExits(unrolledVtxos, networkRef.current)
-      const metadata = readAllTransactionActivityMetadata()
-      // Read, never resolved here: the swap client owns a send's outcome and
-      // has already written it (see providers/swaps), so this pass only picks
-      // up what the store says.
-      const lnSends = await lnSendViews()
-      if (isFirstLoad) setLoadingStatus(t('loading.updatingBalance'))
-      const {
-        total,
-        available,
-        assets,
-        availableAssets,
-        unrolled,
-        pendingSettlement = 0,
-        contractLocked = 0,
-        reserved = 0,
-        recoverable = 0,
-        boarding,
-      } = await getBalance(swWallet)
-      // An exited coin is no longer Arkade money: it cannot be spent offchain,
-      // no batch can lift it back, and this wallet has no path that moves it —
-      // the sweep belongs to the exit tool. The SDK's `total` is right for what
-      // it claims (every sat the wallet owns), but this headline means the
-      // narrower thing, so the bucket is netted out at the display boundary and
-      // the exit is explained by a history row instead. `available` already
-      // excludes it, so Send, Swap and coin selection need nothing.
-      const ownedAssets = subtractExitedAssets(assets, unrolledVtxos)
-      // Naming is not a property of the balance sheet. A row names an asset
-      // long after the wallet stops holding it — swap the last of an asset away
-      // and its swap rows still have to say what was traded — so the prefetch
-      // covers every asset the UI can reference, not just the owned ones. Only
-      // the owned list was covered before, which is why such a row fell back to
-      // a truncated asset id with a letter where its logo belongs, and why the
-      // fall happened a day late: the entry survived until the TTL evicted it.
-      const referenced = referencedAssetIds({
-        owned: ownedAssets,
-        rows: activities.flatMap((activity) =>
-          activity.txs.flatMap((tx) => (arkTransactionToTx(tx).assets ?? []).map((asset) => asset.assetId)),
-        ),
-        swaps: await readSwapRecordAssets(),
-      })
-      referencedAssetIdsRef.current = referenced
-      if (isFirstLoad && referenced.size > 0) setLoadingStatus(t('loading.loadingAssetMetadata'))
-      // Locked or wiped while this ran: what it read belongs to a wallet that is no longer here.
-      if (generation !== walletGeneration.current || walletWiped.current) return
-      setBalance(total - unrolled)
-      setAvailableBalance(available)
-      setBalanceBreakdown({
-        pendingSettlement,
-        contractLocked,
-        reserved,
-        recoverable,
-        boarding: boarding?.total ?? 0,
-      })
-      setAssetBalances(ownedAssets)
-      setAvailableAssetBalances(availableAssets)
-      if (ownedAssets.length > 0 && !configRef.current.apps.assets.enabled) {
-        const live = configRef.current
-        updateConfig({ ...live, apps: { ...live.apps, assets: { enabled: true } } })
-      }
-      setVtxos(vtxos)
-      setHistory({ activities, metadata, lnSends, exits })
-      loadCompleted.current = true
-      if (!hasLoadedOnce.current) {
-        hasLoadedOnce.current = true
-        setLastHomeShown(false)
-        setDataReady(true)
-      }
-      prefetchAssetMetadata(swWallet, referenced).catch((err) => consoleError(err, 'Error prefetching asset metadata'))
-    } catch (err) {
-      consoleError(err, 'Error reloading wallet')
-      if (generation !== walletGeneration.current || walletWiped.current) return
-      if (!hasLoadedOnce.current) {
-        setLoadError('Unable to load wallet data. Check your connection and try again.')
-      }
-    }
+  const clearReloadQueue = () => {
+    reloadSeqRef.current++
+    reloadQueueRef.current?.pending?.resolve()
+    reloadQueueRef.current = null
   }
 
-  const dismissLoadError = () => {
+  const reloadWallet = (swWallet = svcWallet): Promise<void> => {
+    if (!swWallet) return Promise.resolve()
+    // Coalesce concurrent reloads: at most one pass runs at a time, and any
+    // overlapping triggers share a single follow-up pass using the latest wallet.
+    if (reloadQueueRef.current) {
+      if (reloadQueueRef.current.pending) {
+        reloadQueueRef.current.pending.wallet = swWallet
+        return reloadQueueRef.current.pending.promise
+      }
+      let resolve!: () => void
+      const promise = new Promise<void>((res) => {
+        resolve = res
+      })
+      reloadQueueRef.current.pending = { wallet: swWallet, promise, resolve }
+      return promise
+    }
+
+    const generation = walletGeneration.current
+    const seq = ++reloadSeqRef.current
+    const entry: {
+      inFlight: Promise<void>
+      pending?: { wallet: ServiceWorkerWallet; promise: Promise<void>; resolve: () => void }
+    } = { inFlight: Promise.resolve() }
+
+    const run = (async () => {
+      const isFirstLoad = !hasLoadedOnce.current
+      if (isFirstLoad) setLoadError(null)
+      try {
+        if (isFirstLoad) setLoadingStatus(t('loading.fetchingCoins'))
+        const vtxos = await getVtxos(swWallet)
+        // Fetched apart from the set above, which must not learn about exits —
+        // see `getUnrolledVtxos`. Cheap: the worker answers both from its local
+        // repo, so this is a postMessage, not a request.
+        const unrolledVtxos = await getUnrolledVtxos(swWallet)
+        if (isFirstLoad) setLoadingStatus(t('loading.fetchingTransactions'))
+        const activities = await getActivities(swWallet)
+        // Before the metadata snapshot below, not after: `resolveExits` persists
+        // what it learns, and the history memo reads a snapshot taken here, so a
+        // write that lands after this line stays invisible until the next reload.
+        const exits = await resolveExits(unrolledVtxos, networkRef.current)
+        const metadata = readAllTransactionActivityMetadata()
+        // Read, never resolved here: the swap client owns a send's outcome and
+        // has already written it (see providers/swaps), so this pass only picks
+        // up what the store says.
+        const lnSends = await lnSendViews()
+        if (isFirstLoad) setLoadingStatus(t('loading.updatingBalance'))
+        const {
+          total,
+          available,
+          assets,
+          availableAssets,
+          unrolled,
+          pendingSettlement = 0,
+          contractLocked = 0,
+          reserved = 0,
+          recoverable = 0,
+          boarding,
+        } = await getBalance(swWallet)
+        // An exited coin is no longer Arkade money: it cannot be spent offchain,
+        // no batch can lift it back, and this wallet has no path that moves it —
+        // the sweep belongs to the exit tool. The SDK's `total` is right for what
+        // it claims (every sat the wallet owns), but this headline means the
+        // narrower thing, so the bucket is netted out at the display boundary and
+        // the exit is explained by a history row instead. `available` already
+        // excludes it, so Send, Swap and coin selection need nothing.
+        const ownedAssets = subtractExitedAssets(assets, unrolledVtxos)
+        // Naming is not a property of the balance sheet. A row names an asset
+        // long after the wallet stops holding it — swap the last of an asset away
+        // and its swap rows still have to say what was traded — so the prefetch
+        // covers every asset the UI can reference, not just the owned ones. Only
+        // the owned list was covered before, which is why such a row fell back to
+        // a truncated asset id with a letter where its logo belongs, and why the
+        // fall happened a day late: the entry survived until the TTL evicted it.
+        const referenced = referencedAssetIds({
+          owned: ownedAssets,
+          rows: activities.flatMap((activity) =>
+            activity.txs.flatMap((tx) => (arkTransactionToTx(tx).assets ?? []).map((asset) => asset.assetId)),
+          ),
+          swaps: await readSwapRecordAssets(),
+        })
+        referencedAssetIdsRef.current = referenced
+        if (isFirstLoad && referenced.size > 0) setLoadingStatus(t('loading.loadingAssetMetadata'))
+        // Locked, wiped, or superseded while this ran: drop stale results.
+        if (generation !== walletGeneration.current || walletWiped.current || seq !== reloadSeqRef.current) return
+        setBalance(total - unrolled)
+        setAvailableBalance(available)
+        setBalanceBreakdown({
+          pendingSettlement,
+          contractLocked,
+          reserved,
+          recoverable,
+          boarding: boarding?.total ?? 0,
+        })
+        setAssetBalances(ownedAssets)
+        setAvailableAssetBalances(availableAssets)
+        if (ownedAssets.length > 0 && !configRef.current.apps.assets.enabled) {
+          const live = configRef.current
+          updateConfig({ ...live, apps: { ...live.apps, assets: { enabled: true } } })
+        }
+        setVtxos(vtxos)
+        setHistory({ activities, metadata, lnSends, exits })
+        loadCompleted.current = true
+        if (!hasLoadedOnce.current) {
+          hasLoadedOnce.current = true
+          setLastHomeShown(false)
+          setDataReady(true)
+        }
+        prefetchAssetMetadata(swWallet, referenced).catch((err) =>
+          consoleError(err, 'Error prefetching asset metadata'),
+        )
+      } catch (err) {
+        consoleError(err, 'Error reloading wallet')
+        if (generation !== walletGeneration.current || walletWiped.current || seq !== reloadSeqRef.current) return
+        if (!hasLoadedOnce.current) {
+          setLoadError('Unable to load wallet data. Check your connection and try again.')
+        }
+      } finally {
+        if (reloadQueueRef.current === entry) {
+          const pending = entry.pending
+          reloadQueueRef.current = null
+          if (pending) {
+            if (generation === walletGeneration.current && !walletWiped.current) {
+              reloadWallet(pending.wallet).finally(pending.resolve)
+            } else {
+              pending.resolve()
+            }
+          }
+        }
+      }
+    })()
+
+    entry.inFlight = run
+    reloadQueueRef.current = entry
+    return run
+  }
+
+  const dismissLoadError = useCallback(() => {
     setLoadError(null)
     hasLoadedOnce.current = true
     // Going on without a load means going on with nothing, as it always has: the stored figures
     // were only ever a stand-in for the load that failed, and they stay stored for the next visit.
     setLastHomeShown(false)
     setDataReady(true)
-  }
+  }, [])
 
   const initSvcWorkerWallet = async (params: InitSvcWorkerWalletParams): Promise<boolean> => {
     const signal = startInitSession()
@@ -1099,34 +1184,83 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       navigator.serviceWorker.addEventListener('message', handleServiceWorkerMessages)
       swMessageHandlerRef.current = handleServiceWorkerMessages
 
-      // ping the service worker wallet status every 1 second
-      if (statusPingInterval.current) clearInterval(statusPingInterval.current)
+      // Poll service worker wallet status: 1s while awaiting first sync, 5s once synced,
+      // and paused while the tab is hidden (with an immediate check upon returning visible).
+      statusPingCleanupRef.current?.()
       let consecutivePingFailures = 0
       let pingInProgress = false
-      statusPingInterval.current = setInterval(async () => {
-        if (pingInProgress) return
+      let pingStopped = false
+      let pingTimer: ReturnType<typeof setTimeout> | undefined
+
+      const scheduleNextPing = () => {
+        if (pingStopped || signal.aborted) return
+        clearTimeout(pingTimer)
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+        const delay = awaitingFirstSync ? STATUS_PING_SYNCING_MS : STATUS_PING_IDLE_MS
+        pingTimer = setTimeout(() => {
+          void runPing()
+        }, delay)
+      }
+
+      const stopPing = () => {
+        pingStopped = true
+        clearTimeout(pingTimer)
+        pingTimer = undefined
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', onVisibilityChange)
+        }
+      }
+
+      const runPing = async () => {
+        if (pingStopped || signal.aborted || pingInProgress) return
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
         pingInProgress = true
         try {
-          const statusTimeout = new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('status ping timed out')), 3_000),
-          )
-          const { walletInitialized } = await Promise.race([svcWallet.getStatus(), statusTimeout])
-          consecutivePingFailures = 0
-          if (!signal.aborted) setInitialized(walletInitialized)
-          if (awaitingFirstSync) await checkFirstSync()
+          let timeoutId: ReturnType<typeof setTimeout> | undefined
+          const statusTimeout = new Promise<never>((_, reject) => {
+            timeoutId = setTimeout(() => reject(new Error('status ping timed out')), 3_000)
+          })
+          try {
+            const { walletInitialized } = await Promise.race([svcWallet.getStatus(), statusTimeout])
+            consecutivePingFailures = 0
+            if (!signal.aborted) setInitialized(walletInitialized)
+            if (awaitingFirstSync) await checkFirstSync()
+          } finally {
+            clearTimeout(timeoutId)
+          }
         } catch (err) {
           consoleError(err, 'Error pinging wallet status')
           consecutivePingFailures++
           // Guard with signal so a stale in-flight ping from a dead session
-          // cannot clear the new session's interval or trigger a reinit.
+          // cannot clear the new session's timer or trigger a reinit.
           if (consecutivePingFailures >= 3 && !signal.aborted) {
-            clearInterval(statusPingInterval.current)
+            stopPing()
             reinitSvcWalletRef.current?.(identity)
+            return
           }
         } finally {
           pingInProgress = false
+          scheduleNextPing()
         }
-      }, 1_000)
+      }
+
+      const onVisibilityChange = () => {
+        if (pingStopped || signal.aborted) return
+        if (document.visibilityState === 'hidden') {
+          clearTimeout(pingTimer)
+          pingTimer = undefined
+        } else {
+          clearTimeout(pingTimer)
+          pingTimer = undefined
+          void runPing()
+        }
+      }
+
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', onVisibilityChange)
+      }
+      statusPingCleanupRef.current = stopPing
+      scheduleNextPing()
 
       // Renew expiring coins on startup (non-delegate mode only).
       // When delegation is enabled, the SDK's VtxoManager auto-delegates
@@ -1353,11 +1487,12 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     abortInitSession()
     // Before anything awaits: a reload finishing while the worker is cleared must not draw this wallet.
     walletGeneration.current++
+    clearReloadQueue()
     clearUsdcSession()
     clearNostrBackup?.()
     if (!svcWallet) throw new Error('Service worker not initialized')
-    if (statusPingInterval.current) clearInterval(statusPingInterval.current)
-    statusPingInterval.current = undefined
+    statusPingCleanupRef.current?.()
+    statusPingCleanupRef.current = null
     clearTimeout(reloadTimerRef.current)
     reloadTimerRef.current = undefined
     lnurlResyncRef.current?.cancel()
@@ -1387,8 +1522,8 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     // previous one's payment history. Rejecting here leaves the wallet intact,
     // and still showing balance updates, as the listeners stop only after it.
     await clearLnurlPaymentsForReset()
-    if (statusPingInterval.current) clearInterval(statusPingInterval.current)
-    statusPingInterval.current = undefined
+    statusPingCleanupRef.current?.()
+    statusPingCleanupRef.current = null
     clearTimeout(reloadTimerRef.current)
     reloadTimerRef.current = undefined
     removeServiceWorkerMessageHandler()
@@ -1397,6 +1532,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     // reload that is already in flight.
     walletGeneration.current++
     walletWiped.current = true
+    clearReloadQueue()
     loadCompleted.current = false
     setLastHomeShown(false)
     // Satora keeps USD swap secrets in its own IndexedDB: emptied through the client's own
@@ -1432,13 +1568,14 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     notifyTxSettled()
   }
 
-  const updateWallet = (data: Wallet | ((prev: Wallet) => Wallet)) => {
+  const updateWallet = useCallback((data: Wallet | ((prev: Wallet) => Wallet)) => {
     setWallet((prev) => {
       const next = typeof data === 'function' ? (data as (prev: Wallet) => Wallet)(prev) : data
+      if (next === prev) return prev
       saveWalletToStorage(next)
       return { ...next }
     })
-  }
+  }, [])
 
   const isLocked = async () => {
     if (!svcWallet) return true
@@ -1450,49 +1587,130 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     }
   }
 
-  return (
-    <WalletContext.Provider
-      value={{
-        authState,
-        initWallet,
-        isLocked,
-        initialized,
-        resetWallet,
-        settlePreconfirmed,
-        unlockWallet,
-        unlockWithPasskey,
-        unlockFailure,
-        updateWallet,
-        wallet,
-        walletLoaded,
-        svcWallet,
-        vtxoManager,
-        lockWallet,
-        restartWallet,
-        txs,
-        ungroupedTxs,
-        setAssetSwaps,
-        balance: shownHome ? shownHome.balance : balance,
-        availableBalance: shownHome ? shownHome.availableBalance : availableBalance,
-        balanceBreakdown: shownHome ? emptyBalanceBreakdown : balanceBreakdown,
-        assetBalances: shownHome ? shownHome.assetBalances : assetBalances,
-        availableAssetBalances: shownHome ? shownHome.availableAssetBalances : availableAssetBalances,
-        assetMetadataCache: assetMetadataCache.current,
-        setCacheEntry,
-        iconApprovalManager,
-        isVerifiedAsset,
-        dataReady,
-        // The stored figures are by definition not synced yet.
-        syncing: syncing || storedHome,
-        storedHome,
-        loadError,
-        dismissLoadError,
-        reloadWallet,
-        devAutoInitFailed,
-        vtxos: vtxos ?? { spendable: [], spent: [] },
-      }}
-    >
-      {children}
-    </WalletContext.Provider>
+  const actionsRef = useRef({
+    initWallet,
+    isLocked,
+    resetWallet,
+    settlePreconfirmed,
+    unlockWallet,
+    unlockWithPasskey,
+    lockWallet,
+    restartWallet,
+    reloadWallet,
+  })
+  actionsRef.current = {
+    initWallet,
+    isLocked,
+    resetWallet,
+    settlePreconfirmed,
+    unlockWallet,
+    unlockWithPasskey,
+    lockWallet,
+    restartWallet,
+    reloadWallet,
+  }
+
+  const stableInitWallet = useCallback((args: InitInfo) => actionsRef.current.initWallet(args), [])
+  const stableIsLocked = useCallback(() => actionsRef.current.isLocked(), [])
+  const stableResetWallet = useCallback(() => actionsRef.current.resetWallet(), [])
+  const stableSettlePreconfirmed = useCallback(() => actionsRef.current.settlePreconfirmed(), [])
+  const stableUnlockWallet = useCallback((password: string) => actionsRef.current.unlockWallet(password), [])
+  const stableUnlockWithPasskey = useCallback(() => actionsRef.current.unlockWithPasskey(), [])
+  const stableLockWallet = useCallback(() => actionsRef.current.lockWallet(), [])
+  const stableRestartWallet = useCallback(
+    (delegateEnabled?: boolean) => actionsRef.current.restartWallet(delegateEnabled),
+    [],
   )
+  const stableReloadWallet = useCallback(
+    (swWallet?: ServiceWorkerWallet) => actionsRef.current.reloadWallet(swWallet),
+    [],
+  )
+
+  const shownBalance = shownHome ? shownHome.balance : balance
+  const shownAvailableBalance = shownHome ? shownHome.availableBalance : availableBalance
+  const shownBalanceBreakdown = shownHome ? emptyBalanceBreakdown : balanceBreakdown
+  const shownAssetBalances = shownHome ? shownHome.assetBalances : assetBalances
+  const shownAvailableAssetBalances = shownHome ? shownHome.availableAssetBalances : availableAssetBalances
+  // The stored figures are by definition not synced yet.
+  const shownSyncing = syncing || storedHome
+  const shownVtxos = vtxos ?? EMPTY_VTXOS
+
+  const value = useMemo<WalletContextProps>(
+    () => ({
+      authState,
+      initWallet: stableInitWallet,
+      isLocked: stableIsLocked,
+      initialized,
+      resetWallet: stableResetWallet,
+      settlePreconfirmed: stableSettlePreconfirmed,
+      unlockWallet: stableUnlockWallet,
+      unlockWithPasskey: stableUnlockWithPasskey,
+      unlockFailure,
+      updateWallet,
+      wallet,
+      walletLoaded,
+      svcWallet,
+      vtxoManager,
+      lockWallet: stableLockWallet,
+      restartWallet: stableRestartWallet,
+      txs,
+      ungroupedTxs,
+      setAssetSwaps,
+      balance: shownBalance,
+      availableBalance: shownAvailableBalance,
+      balanceBreakdown: shownBalanceBreakdown,
+      assetBalances: shownAssetBalances,
+      availableAssetBalances: shownAvailableAssetBalances,
+      assetMetadataCache: assetMetadataCache.current,
+      setCacheEntry,
+      iconApprovalManager,
+      isVerifiedAsset,
+      dataReady,
+      syncing: shownSyncing,
+      storedHome,
+      loadError,
+      dismissLoadError,
+      reloadWallet: stableReloadWallet,
+      devAutoInitFailed,
+      vtxos: shownVtxos,
+    }),
+    [
+      authState,
+      stableInitWallet,
+      stableIsLocked,
+      initialized,
+      stableResetWallet,
+      stableSettlePreconfirmed,
+      stableUnlockWallet,
+      stableUnlockWithPasskey,
+      unlockFailure,
+      updateWallet,
+      wallet,
+      walletLoaded,
+      svcWallet,
+      vtxoManager,
+      stableLockWallet,
+      stableRestartWallet,
+      txs,
+      ungroupedTxs,
+      shownBalance,
+      shownAvailableBalance,
+      shownBalanceBreakdown,
+      shownAssetBalances,
+      shownAvailableAssetBalances,
+      setCacheEntry,
+      iconApprovalManager,
+      isVerifiedAsset,
+      dataReady,
+      shownSyncing,
+      storedHome,
+      loadError,
+      dismissLoadError,
+      stableReloadWallet,
+      devAutoInitFailed,
+      shownVtxos,
+    ],
+  )
+
+  return <WalletContext.Provider value={value}>{children}</WalletContext.Provider>
 }

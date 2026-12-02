@@ -1,4 +1,4 @@
-import { ReactNode, createContext, useContext } from 'react'
+import { ReactNode, createContext, useCallback, useContext, useMemo } from 'react'
 import type { IntentFeeConfig } from '@arkade-os/sdk'
 import { Vtxo } from '../lib/types'
 import { AspContext } from './asp'
@@ -23,55 +23,56 @@ export const FeesContext = createContext<FeesContextProps>({
 export const FeesProvider = ({ children }: { children: ReactNode }) => {
   const { aspInfo } = useContext(AspContext)
 
+  const feeConfig = aspInfo.fees?.intentFee
+
   /**
    * Calculates the offchain input fee for a given vtxo.
    * @returns
    */
-  const calcOffchainInputFee = (): number => {
-    if (!aspInfo.fees?.intentFee?.offchainInput) return 0
-    return parseInt(aspInfo.fees?.intentFee?.offchainInput ?? '0', 10) // TODO
-  }
+  const calcOffchainInputFee = useCallback((): number => {
+    if (!feeConfig?.offchainInput) return 0
+    return parseInt(feeConfig.offchainInput ?? '0', 10) // TODO
+  }, [feeConfig?.offchainInput])
 
   /**
    * Calculates the offchain output fee for a given vtxo.
    * @returns
    */
-  const calcOffchainOutputFee = (): number => {
-    if (!aspInfo.fees?.intentFee?.offchainOutput) return 0
-    return parseInt(aspInfo.fees.intentFee.offchainOutput, 10)
-  }
+  const calcOffchainOutputFee = useCallback((): number => {
+    if (!feeConfig?.offchainOutput) return 0
+    return parseInt(feeConfig.offchainOutput, 10)
+  }, [feeConfig?.offchainOutput])
 
   /**
    * Calculates the onchain input fee for a given vtxo.
    * @returns
    */
-  const calcOnchainInputFee = (): number => {
-    if (!aspInfo.fees?.intentFee?.onchainInput) return 0
-    return parseInt(aspInfo.fees?.intentFee?.onchainInput ?? '0', 10) // TODO
-  }
+  const calcOnchainInputFee = useCallback((): number => {
+    if (!feeConfig?.onchainInput) return 0
+    return parseInt(feeConfig.onchainInput ?? '0', 10) // TODO
+  }, [feeConfig?.onchainInput])
 
   /**
    * Calculates the onchain output fee for a given vtxo.
    * @returns
    */
-  const calcOnchainOutputFee = (): number => {
-    if (!aspInfo.fees?.intentFee?.onchainOutput) return 0
-    return parseInt(aspInfo.fees?.intentFee?.onchainOutput ?? '0', 10) // TODO
-  }
+  const calcOnchainOutputFee = useCallback((): number => {
+    if (!feeConfig?.onchainOutput) return 0
+    return parseInt(feeConfig.onchainOutput ?? '0', 10) // TODO
+  }, [feeConfig?.onchainOutput])
 
-  const intentFee = () => aspInfo.fees?.intentFee
+  const intentFee = useCallback(() => feeConfig, [feeConfig])
 
-  return (
-    <FeesContext.Provider
-      value={{
-        calcOffchainInputFee,
-        calcOffchainOutputFee,
-        calcOnchainInputFee,
-        calcOnchainOutputFee,
-        intentFee,
-      }}
-    >
-      {children}
-    </FeesContext.Provider>
+  const value = useMemo(
+    () => ({
+      calcOffchainInputFee,
+      calcOffchainOutputFee,
+      calcOnchainInputFee,
+      calcOnchainOutputFee,
+      intentFee,
+    }),
+    [calcOffchainInputFee, calcOffchainOutputFee, calcOnchainInputFee, calcOnchainOutputFee, intentFee],
   )
+
+  return <FeesContext.Provider value={value}>{children}</FeesContext.Provider>
 }

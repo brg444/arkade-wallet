@@ -37,14 +37,29 @@ export default function PredictSection() {
   const oraclePricesUrl = getPredictConfig(aspInfo.network, aspInfo.url || undefined).oraclePricesUrl
 
   useEffect(() => {
-    const id = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1_000)
-    return () => clearInterval(id)
+    const syncClock = () => setNowSec(Math.floor(Date.now() / 1000))
+    const id = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') syncClock()
+    }, 1_000)
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') syncClock()
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange)
+    }
+    return () => {
+      clearInterval(id)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+      }
+    }
   }, [])
 
   useEffect(() => {
     let active = true
     const controller = new AbortController()
     const poll = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
       const next = await fetchPredictMarket(oraclePricesUrl, samples.current, controller.signal).catch(() => null)
       if (!active || !next) return
       samples.current = next.samples
@@ -52,15 +67,28 @@ export default function PredictSection() {
     }
     void poll()
     const id = setInterval(() => void poll(), POLL_MS)
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') void poll()
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange)
+    }
     return () => {
       active = false
       controller.abort()
       clearInterval(id)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+      }
     }
   }, [oraclePricesUrl])
 
   useEffect(() => {
-    const id = setInterval(() => setSide((s) => (s === 2 ? 3 : 2)), ROTATE_MS)
+    const id = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        setSide((s) => (s === 2 ? 3 : 2))
+      }
+    }, ROTATE_MS)
     return () => clearInterval(id)
   }, [])
 

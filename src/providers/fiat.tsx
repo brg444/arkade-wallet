@@ -1,4 +1,4 @@
-import { ReactNode, createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { fiatDecimalsFor, FiatPrices, getPriceFeed } from '../lib/fiat'
 import { readFiatPricesSnapshot, saveFiatPricesSnapshot } from '../lib/bootCache'
 import { fromSatoshis, toSatoshis } from '../lib/format'
@@ -31,82 +31,104 @@ export const FiatContext = createContext<FiatContextProps>({
 
 export const FiatProvider = ({ children }: { children: ReactNode }) => {
   const { config, updateConfig } = useContext(ConfigContext)
+  const configRef = useRef(config)
+  configRef.current = config
 
-  const [loading, setLoading] = useState(false)
+  const loadingRef = useRef(false)
+  const [priceVersion, setPriceVersion] = useState(0)
 
   // The last known prices, if recent, until the feed answers: a returning wallet can then show
   // its balance in fiat on the first frame instead of a zero. Read once, not on every render.
   const storedPrices = useMemo(() => readFiatPricesSnapshot() ?? emptyFiatPrices, [])
   const prices = useRef<FiatPrices>(storedPrices)
   const selectedBitcoinUnit = config.unit
+  const selectedCurrency = config.currency
 
-  const fromEUR = (fiat = 0) => (prices.current.eur ? toSatoshis(Decimal.div(fiat, prices.current.eur).toNumber()) : 0)
-  const fromUSD = (fiat = 0) => (prices.current.usd ? toSatoshis(Decimal.div(fiat, prices.current.usd).toNumber()) : 0)
-  const fromCHF = (fiat = 0) => (prices.current.chf ? toSatoshis(Decimal.div(fiat, prices.current.chf).toNumber()) : 0)
-  const fromJPY = (fiat = 0) => (prices.current.jpy ? toSatoshis(Decimal.div(fiat, prices.current.jpy).toNumber()) : 0)
-  const fromGBP = (fiat = 0) => (prices.current.gbp ? toSatoshis(Decimal.div(fiat, prices.current.gbp).toNumber()) : 0)
-  const fromCNY = (fiat = 0) => (prices.current.cny ? toSatoshis(Decimal.div(fiat, prices.current.cny).toNumber()) : 0)
-  const fromBRL = (fiat = 0) => (prices.current.brl ? toSatoshis(Decimal.div(fiat, prices.current.brl).toNumber()) : 0)
-  const fromBTC = (amount = 0) => (selectedBitcoinUnit === Unit.BTC ? toSatoshis(amount) : Math.floor(amount))
-  const toEUR = (sats = 0) => Decimal.mul(fromSatoshis(sats), prices.current.eur).toNumber()
-  const toUSD = (sats = 0) => Decimal.mul(fromSatoshis(sats), prices.current.usd).toNumber()
-  const toCHF = (sats = 0) => Decimal.mul(fromSatoshis(sats), prices.current.chf).toNumber()
-  const toJPY = (sats = 0) => Decimal.mul(fromSatoshis(sats), prices.current.jpy).toNumber()
-  const toGBP = (sats = 0) => Decimal.mul(fromSatoshis(sats), prices.current.gbp).toNumber()
-  const toCNY = (sats = 0) => Decimal.mul(fromSatoshis(sats), prices.current.cny).toNumber()
-  const toBRL = (sats = 0) => Decimal.mul(fromSatoshis(sats), prices.current.brl).toNumber()
-  const toBTC = (sats = 0) => (selectedBitcoinUnit === Unit.BTC ? fromSatoshis(sats) : sats)
+  const fromFiatAmount = useCallback(
+    (amount = 0, currency: Currencies) => {
+      if (currency === Currencies.BTC) {
+        return selectedBitcoinUnit === Unit.BTC ? toSatoshis(amount) : Math.floor(amount)
+      }
+      const rate =
+        currency === Currencies.EUR
+          ? prices.current.eur
+          : currency === Currencies.CHF
+            ? prices.current.chf
+            : currency === Currencies.JPY
+              ? prices.current.jpy
+              : currency === Currencies.GBP
+                ? prices.current.gbp
+                : currency === Currencies.CNY
+                  ? prices.current.cny
+                  : currency === Currencies.BRL
+                    ? prices.current.brl
+                    : prices.current.usd
+      return rate ? toSatoshis(Decimal.div(amount, rate).toNumber()) : 0
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedBitcoinUnit, priceVersion],
+  )
+  const fromFiat = useCallback((fiat = 0) => fromFiatAmount(fiat, selectedCurrency), [fromFiatAmount, selectedCurrency])
 
-  const fromFiatAmount = (amount = 0, currency: Currencies) => {
-    if (currency === Currencies.BTC) return fromBTC(amount)
-    if (currency === Currencies.EUR) return fromEUR(amount)
-    if (currency === Currencies.CHF) return fromCHF(amount)
-    if (currency === Currencies.JPY) return fromJPY(amount)
-    if (currency === Currencies.GBP) return fromGBP(amount)
-    if (currency === Currencies.CNY) return fromCNY(amount)
-    if (currency === Currencies.BRL) return fromBRL(amount)
-    return fromUSD(amount)
-  }
-  const fromFiat = (fiat = 0) => fromFiatAmount(fiat, config.currency)
-  const toFiatAmount = (sats = 0, currency: Currencies) => {
-    if (currency === Currencies.BTC) return toBTC(sats)
-    if (currency === Currencies.EUR) return toEUR(sats)
-    if (currency === Currencies.CHF) return toCHF(sats)
-    if (currency === Currencies.JPY) return toJPY(sats)
-    if (currency === Currencies.GBP) return toGBP(sats)
-    if (currency === Currencies.CNY) return toCNY(sats)
-    if (currency === Currencies.BRL) return toBRL(sats)
-    return toUSD(sats)
-  }
-  const toFiat = (sats = 0) => toFiatAmount(sats, config.currency)
+  const toFiatAmount = useCallback(
+    (sats = 0, currency: Currencies) => {
+      if (currency === Currencies.BTC) {
+        return selectedBitcoinUnit === Unit.BTC ? fromSatoshis(sats) : sats
+      }
+      const rate =
+        currency === Currencies.EUR
+          ? prices.current.eur
+          : currency === Currencies.CHF
+            ? prices.current.chf
+            : currency === Currencies.JPY
+              ? prices.current.jpy
+              : currency === Currencies.GBP
+                ? prices.current.gbp
+                : currency === Currencies.CNY
+                  ? prices.current.cny
+                  : currency === Currencies.BRL
+                    ? prices.current.brl
+                    : prices.current.usd
+      return Decimal.mul(fromSatoshis(sats), rate).toNumber()
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedBitcoinUnit, priceVersion],
+  )
+  const toFiat = useCallback((sats = 0) => toFiatAmount(sats, selectedCurrency), [toFiatAmount, selectedCurrency])
 
-  const fiatDecimals = () => fiatDecimalsFor(config.currency, config.unit)
-  const fiatReady = config.currency === Currencies.BTC || toFiat(100_000_000) > 0
+  const fiatDecimals = useCallback(
+    () => fiatDecimalsFor(selectedCurrency, selectedBitcoinUnit),
+    [selectedCurrency, selectedBitcoinUnit],
+  )
+  const fiatReady = selectedCurrency === Currencies.BTC || toFiat(100_000_000) > 0
 
-  const updateFiatPrices = async () => {
-    if (loading) return
-    setLoading(true)
-    const pf = await getPriceFeed()
-    if (pf) {
-      prices.current = pf
-      saveFiatPricesSnapshot(pf)
-    } else if (!readFiatPricesSnapshot()) {
-      // The feed failed and there are no prices from the last day: fall back to BTC. With recent
-      // prices in hand the currency stays; they are what the wallet already shows.
-      updateConfig({ ...config, currency: Currencies.BTC }, false)
+  const updateFiatPrices = useCallback(async () => {
+    if (loadingRef.current) return
+    loadingRef.current = true
+    try {
+      const pf = await getPriceFeed()
+      if (pf) {
+        prices.current = pf
+        saveFiatPricesSnapshot(pf)
+        setPriceVersion((v) => v + 1)
+      } else if (!readFiatPricesSnapshot()) {
+        // The feed failed and there are no prices from the last day: fall back to BTC. With recent
+        // prices in hand the currency stays; they are what the wallet already shows.
+        updateConfig({ ...configRef.current, currency: Currencies.BTC }, false)
+      }
+    } finally {
+      loadingRef.current = false
     }
-    setLoading(false)
-  }
+  }, [updateConfig])
 
   useEffect(() => {
-    updateFiatPrices()
-  }, [])
+    void updateFiatPrices()
+  }, [updateFiatPrices])
 
-  return (
-    <FiatContext.Provider
-      value={{ fromFiat, fromFiatAmount, toFiat, toFiatAmount, fiatDecimals, fiatReady, updateFiatPrices }}
-    >
-      {children}
-    </FiatContext.Provider>
+  const value = useMemo(
+    () => ({ fromFiat, fromFiatAmount, toFiat, toFiatAmount, fiatDecimals, fiatReady, updateFiatPrices }),
+    [fromFiat, fromFiatAmount, toFiat, toFiatAmount, fiatDecimals, fiatReady, updateFiatPrices],
   )
+
+  return <FiatContext.Provider value={value}>{children}</FiatContext.Provider>
 }

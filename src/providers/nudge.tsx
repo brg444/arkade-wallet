@@ -1,4 +1,4 @@
-import { ReactNode, createContext, useContext, useEffect, useState } from 'react'
+import { ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { WalletContext } from './wallet'
 import { noUserDefinedPassword } from '../lib/privateKey'
 import { minSatsToNudge } from '../lib/constants'
@@ -31,15 +31,15 @@ export const NudgeProvider = ({ children }: { children: ReactNode }) => {
   const [shouldShow, setShouldShow] = useState(false)
   const [checkComplete, setCheckComplete] = useState(false)
 
-  const navigateToSettings = () => {
+  const navigateToSettings = useCallback(() => {
     setOption(SettingsOptions.Password)
     navigate(Pages.Settings)
     setDismissed(true)
-  }
+  }, [setOption, navigate])
 
-  const dismissNudge = () => {
+  const dismissNudge = useCallback(() => {
     setDismissed(true)
-  }
+  }, [])
 
   useEffect(() => {
     if (!wallet || wallet.passkeyPrf || !balance || dismissed) {
@@ -68,20 +68,24 @@ export const NudgeProvider = ({ children }: { children: ReactNode }) => {
 
   const nudgeVisible = Boolean(shouldShow && !dismissed)
 
-  const nudge = (
-    <DismissibleBanner
-      id='password-nudge'
-      icon={<Glyph name='lock' size={18} />}
-      title={t('components.protectWalletWithPassword')}
-      action={{ label: t('settings.setPassword'), onClick: navigateToSettings }}
-      onDismiss={dismissNudge}
-      visible={nudgeVisible}
-    />
+  const nudge = useMemo(
+    () => (
+      <DismissibleBanner
+        id='password-nudge'
+        icon={<Glyph name='lock' size={18} />}
+        title={t('components.protectWalletWithPassword')}
+        action={{ label: t('settings.setPassword'), onClick: navigateToSettings }}
+        onDismiss={dismissNudge}
+        visible={nudgeVisible}
+      />
+    ),
+    [t, navigateToSettings, dismissNudge, nudgeVisible],
   )
 
-  return (
-    <NudgeContext.Provider value={{ nudge, nudgeVisible, nudgeCheckComplete: checkComplete }}>
-      {children}
-    </NudgeContext.Provider>
+  const value = useMemo(
+    () => ({ nudge, nudgeVisible, nudgeCheckComplete: checkComplete }),
+    [nudge, nudgeVisible, checkComplete],
   )
+
+  return <NudgeContext.Provider value={value}>{children}</NudgeContext.Provider>
 }

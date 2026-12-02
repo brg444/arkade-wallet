@@ -1,6 +1,6 @@
 import { ConfigContext } from './config'
 import { BackupContext } from './backup'
-import { ReactNode, createContext, useContext, useEffect, useRef, useState } from 'react'
+import { ReactNode, createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { NostrBackupsAnnouncement } from '../components/Announcement'
 
 interface AnnouncementItem {
@@ -48,5 +48,7 @@ export const AnnouncementProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [config, backupAndUpdateConfig])
 
-  return <AnnouncementContext.Provider value={{ announcement }}>{children}</AnnouncementContext.Provider>
+  const value = useMemo(() => ({ announcement }), [announcement])
+
+  return <AnnouncementContext.Provider value={value}>{children}</AnnouncementContext.Provider>
 }

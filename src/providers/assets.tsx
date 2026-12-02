@@ -1,4 +1,4 @@
-import { ReactNode, createContext, useContext, useEffect, useState } from 'react'
+import { ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { consoleError } from '../lib/logs'
 import { AspContext } from './asp'
 
@@ -56,9 +56,14 @@ export const AssetsProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [aspInfo.network])
 
-  const isRegistered = (assetId: string): boolean => {
-    return assetRegistry?.has(assetId) ?? false
-  }
+  const isRegistered = useCallback(
+    (assetId: string): boolean => {
+      return assetRegistry?.has(assetId) ?? false
+    },
+    [assetRegistry],
+  )
 
-  return <AssetsContext.Provider value={{ isRegistered }}>{children}</AssetsContext.Provider>
+  const value = useMemo(() => ({ isRegistered }), [isRegistered])
+
+  return <AssetsContext.Provider value={value}>{children}</AssetsContext.Provider>
 }

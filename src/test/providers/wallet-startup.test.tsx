@@ -197,3 +197,93 @@ it('exposes the unavailable balance breakdown from getBalance', async () => {
     boarding: 6_000,
   })
 })
+
+it('coalesces overlapping reloadWallet calls into a single follow-up pass', async () => {
+  localStorage.clear()
+  await startWallet()
+
+  let releaseFirst!: () => void
+  let passCount = 0
+  const getVtxos = vi.fn(async (opts?: unknown) => {
+    if (opts === undefined) {
+      passCount++
+      if (passCount === 1) {
+        await new Promise<void>((resolve) => {
+          releaseFirst = resolve
+        })
+      }
+    }
+    return []
+  })
+  const getBalance = vi.fn(async () => ({
+    total: passCount * 1000,
+    available: passCount * 1000,
+    unrolled: 0,
+    assets: [],
+    availableAssets: [],
+  }))
+  const service = {
+    ...mocks.current.service,
+    getVtxos,
+    getActivityHistory: vi.fn().mockResolvedValue([]),
+    getBalance,
+  }
+
+  const p1 = wallet.reloadWallet(service as never)
+  const p2 = wallet.reloadWallet(service as never)
+  const p3 = wallet.reloadWallet(service as never)
+
+  expect(passCount).toBe(1)
+  await act(async () => {
+    releaseFirst()
+    await Promise.all([p1, p2, p3])
+  })
+
+  // One in-flight pass + one coalesced follow-up (not 3 passes).
+  expect(passCount).toBe(2)
+  expect(getBalance).toHaveBeenCalledTimes(2)
+  expect(wallet.balance).toBe(2000)
+})
+
+it('skips localStorage writes when updateWallet returns the previous reference', async () => {
+  localStorage.clear()
+  await startWallet()
+  const setItem = vi.spyOn(Storage.prototype, 'setItem')
+
+  await act(async () => {
+    wallet.updateWallet((prev) => prev)
+  })
+
+  expect(setItem).not.toHaveBeenCalled()
+  setItem.mockRestore()
+})
+
+it('pauses status pings while the document is hidden and checks on return to visible', async () => {
+  vi.useFakeTimers()
+  const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+  let visibility: DocumentVisibilityState = 'hidden'
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    get: () => visibility,
+  })
+  try {
+    await startWallet()
+    mocks.current.service.getStatus.mockClear()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000)
+    })
+    expect(mocks.current.service.getStatus).not.toHaveBeenCalled()
+
+    visibility = 'visible'
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+      await Promise.resolve()
+    })
+    expect(mocks.current.service.getStatus).toHaveBeenCalledTimes(1)
+  } finally {
+    if (originalVisibility) Object.defineProperty(document, 'visibilityState', originalVisibility)
+    else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+    vi.useRealTimers()
+  }
+})
