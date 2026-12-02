@@ -30,9 +30,12 @@
   --scrim-over-bg: #a1a0a3;
 
   /* Buttons. Flat faces, no ledge. Hover and press are a state layer (::after) drawn in
-     --btn-state-layer at the given opacity, so the same values hold on --bg and --sheet-bg.
-     Contrast (verified on rendered pixels): primary ink 11.7:1, face 11.9:1 on white;
-     outline border 3.6:1; disabled ink 4.9:1. */
+     --btn-*-state at the given opacity, so the same values hold on --bg and --sheet-bg.
+     Primary and danger are solid; secondary, outline and copy are a quiet tonal well
+     (identified by their label, not a stroke). Disabled primary and danger keep their hue
+     as a pale tint so they never read like an enabled tonal button.
+     Contrast (rendered pixels): primary ink 11.7:1, face 11.9:1 on white; tonal ink 16:1;
+     disabled ink >= 4.5:1. */
   --btn-height: 52px;
   --btn-height-compact: 44px; /* ghost, copy: the touch-target minimum */
   --btn-radius: 14px;
@@ -43,12 +46,17 @@
   --btn-danger-face: var(--red-700);
   --btn-danger-ink: #fff;
   --btn-danger-state: #000;
-  --btn-outline-border: var(--ink-4);
+  --btn-tonal-face: #efedf4;
+  --btn-tonal-face-raised: #efedf4; /* tonal well on a raised sheet */
   --btn-quiet-ink: var(--fg);
   --btn-disabled-face: var(--surface);
   --btn-disabled-ink: var(--ink-3);
-  --btn-hover-layer: 0.05;
-  --btn-press-layer: 0.08;
+  --btn-primary-disabled-face: var(--brand-tint);
+  --btn-primary-disabled-ink: color-mix(in srgb, var(--brand-text) 70%, var(--brand-tint));
+  --btn-danger-disabled-face: var(--danger-tint);
+  --btn-danger-disabled-ink: color-mix(in srgb, var(--danger) 75%, var(--danger-tint));
+  --btn-hover-layer: 0.06;
+  --btn-press-layer: 0.12;
 
   /* Purple ramp — built from brand primary #391998 (placed at 700) */
   --purple-50: #f5f3ff;
@@ -297,7 +305,12 @@ html.palette-dark {
   --btn-primary-face: #6f4fdb;
   --btn-primary-state: #fff;
   --btn-danger-face: var(--red-500);
+  --btn-tonal-face: #221e2b;
+  --btn-tonal-face-raised: #2c2738;
   --btn-disabled-face: var(--surface-strong);
+  /* Lighter dark-mode layers: the primary face has little headroom above 4.5:1 white ink. */
+  --btn-hover-layer: 0.05;
+  --btn-press-layer: 0.08;
 
   --black: #f3f1f6;
   --cream: #d9d9d9;

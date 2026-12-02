@@ -208,7 +208,7 @@ iframe {
   & svg {
     flex: none;
   }
-  &:active {
+  &:active:not([aria-busy='true']) {
     transform: scale(var(--btn-press-scale));
     transition-duration: var(--press-down);
     &::after {
@@ -220,17 +220,19 @@ iframe {
     outline: 2px solid var(--brand-text);
     outline-offset: 2px;
   }
-  &:disabled {
+  &:disabled:not([aria-busy='true']) {
+    --btn-face: var(--btn-primary-disabled-face);
+    --btn-ink: var(--btn-primary-disabled-ink);
     cursor: default;
     pointer-events: none;
   }
-  &:disabled:not([aria-busy='true']) {
-    --btn-face: var(--btn-disabled-face);
-    --btn-ink: var(--btn-disabled-ink);
-  }
+  /* Busy keeps pointer events so the progress cursor shows; Button.tsx already ignores clicks.
+     It never presses, by pointer or keyboard (this also beats the global button:active scale). */
   &[aria-busy='true'] {
     cursor: progress;
-    pointer-events: none;
+    &:active {
+      transform: none;
+    }
   }
   &.dark {
     --btn-face: var(--btn-primary-face);
@@ -240,19 +242,23 @@ iframe {
   &.secondary,
   &.outline,
   &.copy {
-    --btn-face: transparent;
+    --btn-face: var(--btn-tonal-face);
     --btn-ink: var(--btn-quiet-ink);
-    --btn-border: var(--btn-outline-border);
     --btn-state: var(--fg);
-    /* Disabled outline buttons take the shared neutral fill, so every disabled button reads the same. */
+    /* A disabled tonal button keeps its well and dims its label. */
     &:disabled:not([aria-busy='true']) {
-      --btn-border: transparent;
+      --btn-face: var(--btn-tonal-face);
+      --btn-ink: var(--btn-disabled-ink);
     }
   }
   &.red {
     --btn-face: var(--btn-danger-face);
     --btn-ink: var(--btn-danger-ink);
     --btn-state: var(--btn-danger-state);
+    &:disabled:not([aria-busy='true']) {
+      --btn-face: var(--btn-danger-disabled-face);
+      --btn-ink: var(--btn-danger-disabled-ink);
+    }
   }
   &.clear {
     --btn-face: transparent;
@@ -262,6 +268,7 @@ iframe {
     min-height: var(--btn-height-compact);
     &:disabled:not([aria-busy='true']) {
       --btn-face: transparent;
+      --btn-ink: var(--btn-disabled-ink);
     }
   }
   &.copy {
@@ -310,14 +317,53 @@ iframe {
   }
 }
 
-/* The shadcn primitive (ui/button, used by AlertDialog) presses on the same contract. */
-[data-slot='button']:active {
-  transform: scale(var(--btn-press-scale));
+/* The shadcn primitive (ui/button, used by AlertDialog) follows the same contract: token faces
+   (set per variant in ui/button.tsx), a ::after state layer, scale-only press, one focus ring. */
+[data-slot='button'] {
+  position: relative;
+  &::after {
+    /* Fallback, not a declaration: the variant's Tailwind [--btn-state:...] lives in a layer. */
+    background: var(--btn-state, var(--fg));
+    border-radius: inherit;
+    content: '';
+    inset: -1px;
+    opacity: 0;
+    pointer-events: none;
+    position: absolute;
+    transition: opacity var(--press-up) var(--ease-out);
+  }
+  &:active {
+    transform: scale(var(--btn-press-scale));
+    transition-duration: var(--press-down);
+    &::after {
+      opacity: var(--btn-press-layer);
+      transition-duration: var(--press-down);
+    }
+  }
+  &:focus-visible {
+    outline: 2px solid var(--brand-text);
+    outline-offset: 2px;
+  }
+  /* Disabled faces are set per variant in ui/button.tsx, matching .button. */
+  &:disabled {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='button'],
+  [data-slot='button']::after {
+    transition: none;
+  }
+  [data-slot='button']:active {
+    transform: none;
+  }
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .button:hover:not(:active)::after,
-  .pill-base:hover:not(:active)::after {
+  .button:hover:not(:active, [aria-busy='true'])::after,
+  .pill-base:hover:not(:active)::after,
+  [data-slot='button']:hover:not(:active)::after {
     opacity: var(--btn-hover-layer);
   }
 }
@@ -359,6 +405,10 @@ button {
     &:active {
       transform: none;
     }
+  }
+  /* Same specificity as the press rule, so reduced motion wins for every variant. */
+  .button:active:not([aria-busy='true']) {
+    transform: none;
   }
   /* Feedback stays, motion goes: the state layer still changes, instantly. */
   .button::after,
@@ -2626,20 +2676,7 @@ hr {
   background: var(--surface-strong);
 }
 
-.palette-dark /* 36px face, 44px hit area: the transparent ::before extends the target without moving layout. */
-.pill-base::before {
-  content: '';
-  inset: -4px;
-  position: absolute;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pill-base:active {
-    transform: none;
-  }
-}
-
-.pill-base--clear {
+.palette-dark .pill-base--clear {
   background: none;
 }
 
@@ -4033,6 +4070,7 @@ button.sheet-page__scrim {
 
 .palette-dark .sheet-page__sheet,
 .palette-dark [data-slot='drawer-content'] {
+  --btn-tonal-face: var(--btn-tonal-face-raised);
   --well: var(--surface-strong);
 }
 
