@@ -29,9 +29,15 @@ import {
   saveAssetMetadataFailuresToStorage,
   type TransactionActivityMetadata,
 } from '../lib/storage'
-import { loadedCopyOf, readHomeSnapshot, saveHomeSnapshot, HOME_SNAPSHOT_SHAPE } from '../lib/bootCache'
+import {
+  loadedCopyOf,
+  readHomeSnapshot,
+  saveHomeSnapshot,
+  saveReceiveAddressesSnapshot,
+  HOME_SNAPSHOT_SHAPE,
+} from '../lib/bootCache'
 import { NavigationContext, Pages } from './navigation'
-import { getBalance, getUnrolledVtxos, getVtxos, settleVtxos } from '../lib/asp'
+import { getBalance, getReceivingAddresses, getUnrolledVtxos, getVtxos, settleVtxos } from '../lib/asp'
 import { resolveExits, subtractExitedAssets, type ExitRecord } from '../lib/exitHistory'
 import { AspContext } from './asp'
 import { AssetsContext } from './assets'
@@ -741,6 +747,30 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     if (!svcWallet) return
     if (!aspInfo.url || !aspInfo.network) reloadWallet().catch(consoleError)
   }, [svcWallet, aspInfo.url, aspInfo.network])
+
+  // Cache public receiving addresses once the worker wallet is ready, so the
+  // next visit can open Receive immediately during the post-boot syncing phase.
+  useEffect(() => {
+    const pubkey = wallet.pubkey
+    const aspUrl = aspInfo.url
+    if (!svcWallet || !pubkey || !aspUrl) return
+    let cancelled = false
+    getReceivingAddresses(svcWallet)
+      .then(({ offchainAddr, boardingAddr }) => {
+        if (cancelled || walletWiped.current || !offchainAddr || !boardingAddr) return
+        saveReceiveAddressesSnapshot({
+          pubkey,
+          aspUrl,
+          offchainAddr,
+          boardingAddr,
+          savedAt: Date.now(),
+        })
+      })
+      .catch((err) => consoleError(err, 'Error caching receiving addresses'))
+    return () => {
+      cancelled = true
+    }
+  }, [svcWallet, wallet.pubkey, aspInfo.url])
 
   useEffect(() => {
     if (!import.meta.env.DEV || !isDevAutoInit) return

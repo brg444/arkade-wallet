@@ -7,11 +7,15 @@ import {
   readAssetRegistrySnapshot,
   readFiatPricesSnapshot,
   readHomeSnapshot,
+  readReceiveAddressesSnapshot,
+  readUsdcAddressSnapshot,
   readUsdcBalanceSnapshot,
   saveAspInfoSnapshot,
   saveAssetRegistrySnapshot,
   saveFiatPricesSnapshot,
   saveHomeSnapshot,
+  saveReceiveAddressesSnapshot,
+  saveUsdcAddressSnapshot,
   saveUsdcBalanceSnapshot,
   sameAspInfo,
   type HomeSnapshot,
@@ -279,5 +283,80 @@ describe('asset registry snapshot', () => {
   it('reads a damaged registry entry as nothing', () => {
     localStorage.setItem('assetRegistrySnapshot', JSON.stringify({ network: 'bitcoin', assetIds: [123] }))
     expect(readAssetRegistrySnapshot('bitcoin')).toBeUndefined()
+  })
+})
+
+describe('receive addresses snapshot', () => {
+  it('gives back saved Arkade and Bitcoin addresses for the same wallet and server', () => {
+    saveReceiveAddressesSnapshot({
+      pubkey: 'pubkey-1',
+      aspUrl: URL,
+      offchainAddr: 'ark1cached',
+      boardingAddr: 'bc1cached',
+      savedAt: 100,
+    })
+
+    expect(readReceiveAddressesSnapshot('pubkey-1', URL)).toEqual({
+      pubkey: 'pubkey-1',
+      aspUrl: URL,
+      offchainAddr: 'ark1cached',
+      boardingAddr: 'bc1cached',
+      savedAt: 100,
+    })
+    expect(readReceiveAddressesSnapshot('pubkey-2', URL)).toBeUndefined()
+    expect(readReceiveAddressesSnapshot('pubkey-1', 'https://other.example')).toBeUndefined()
+    expect(readReceiveAddressesSnapshot(undefined, URL)).toBeUndefined()
+  })
+
+  it('ignores incomplete or damaged entries and clears on wallet reset', async () => {
+    saveReceiveAddressesSnapshot({
+      pubkey: 'pubkey-1',
+      aspUrl: URL,
+      offchainAddr: '',
+      boardingAddr: 'bc1x',
+      savedAt: 1,
+    })
+    expect(readReceiveAddressesSnapshot('pubkey-1', URL)).toBeUndefined()
+
+    localStorage.setItem(
+      'receiveAddressesSnapshot',
+      JSON.stringify({ pubkey: 'pubkey-1', aspUrl: URL, offchainAddr: 42 }),
+    )
+    expect(readReceiveAddressesSnapshot('pubkey-1', URL)).toBeUndefined()
+
+    saveReceiveAddressesSnapshot({
+      pubkey: 'pubkey-1',
+      aspUrl: URL,
+      offchainAddr: 'ark1cached',
+      boardingAddr: 'bc1cached',
+      savedAt: 100,
+    })
+    await clearStorage()
+    expect(readReceiveAddressesSnapshot('pubkey-1', URL)).toBeUndefined()
+  })
+})
+
+describe('USDC address snapshot', () => {
+  const evm = '0x9858EfFD232B4033E47d90003D41EC34EcaEda94'
+
+  it('gives back the saved EVM deposit address for the same wallet and network', () => {
+    saveUsdcAddressSnapshot({ pubkey: 'pubkey-1', network: 'bitcoin', address: evm, savedAt: 100 })
+    expect(readUsdcAddressSnapshot('pubkey-1', 'bitcoin')).toEqual({
+      pubkey: 'pubkey-1',
+      network: 'bitcoin',
+      address: evm,
+      savedAt: 100,
+    })
+    expect(readUsdcAddressSnapshot('pubkey-2', 'bitcoin')).toBeUndefined()
+    expect(readUsdcAddressSnapshot('pubkey-1', 'mutinynet')).toBeUndefined()
+  })
+
+  it('rejects non-EVM addresses and clears on wallet reset', async () => {
+    saveUsdcAddressSnapshot({ pubkey: 'pubkey-1', network: 'bitcoin', address: 'not-an-address', savedAt: 100 })
+    expect(readUsdcAddressSnapshot('pubkey-1', 'bitcoin')).toBeUndefined()
+
+    saveUsdcAddressSnapshot({ pubkey: 'pubkey-1', network: 'bitcoin', address: evm, savedAt: 100 })
+    await clearStorage()
+    expect(readUsdcAddressSnapshot('pubkey-1', 'bitcoin')).toBeUndefined()
   })
 })

@@ -64,6 +64,26 @@ describe('LimitsProvider', () => {
     expect(screen.getByTestId('utxo-allowed')).toHaveTextContent('true')
     expect(screen.getByTestId('vtxo-allowed')).toHaveTextContent('false')
   })
+
+  it('applies aspInfo limits even before svcWallet finishes booting', () => {
+    render(
+      <AspContext.Provider
+        value={{
+          ...mockAspContextValue,
+          aspInfo: { ...emptyAspInfo, network: 'mutinynet', utxoMaxAmount: BigInt(0), vtxoMaxAmount: BigInt(1000) },
+        }}
+      >
+        <WalletContext.Provider value={{ ...mockWalletContextValue, svcWallet: undefined }}>
+          <LimitsProvider>
+            <LimitsProbe />
+          </LimitsProvider>
+        </WalletContext.Provider>
+      </AspContext.Provider>,
+    )
+
+    expect(screen.getByTestId('utxo-allowed')).toHaveTextContent('false')
+    expect(screen.getByTestId('vtxo-allowed')).toHaveTextContent('true')
+  })
 })
 
 describe('AssetsProvider', () => {

@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import Content from '../../../components/Content'
 import Figure from '../../../components/Figure'
 import Header from '../../../components/Header'
+import LoadingLogo from '../../../components/LoadingLogo'
 import Padded from '../../../components/Padded'
 import { PrivacyAmount } from '../../../components/PrivacyAmount'
 import TokenLogo from '../../../components/TokenLogo'
@@ -18,6 +19,7 @@ import { FlowContext } from '../../../providers/flow'
 import { USD_ACCOUNT_ID } from '../../../lib/usdc/config'
 import { useTranslation } from '../../../providers/language'
 import { UsdcContext } from '../../../providers/usdc'
+import { WalletContext } from '../../../providers/wallet'
 import HomeQuickActions from '../HomeQuickActions'
 import UsdcActivity from './Activity'
 import UsdcReceive from './Receive'
@@ -26,11 +28,11 @@ import UsdcSend from './Send'
 export type UsdcView = 'overview' | 'receive' | 'send'
 
 export default function Usdc() {
-  const { session, balance, refresh } = useContext(UsdcContext)
+  const { session, address, balance, refresh } = useContext(UsdcContext)
+  const { authState, initialized } = useContext(WalletContext)
   const { config } = useContext(ConfigContext)
   const { fiatDecimals } = useContext(FiatContext)
-  const { setAssetInfo, setSwapFromAssetId, usdcEntry, setUsdcEntry, usdcSendPrefill, setUsdcSendPrefill } =
-    useContext(FlowContext)
+  const { setAssetInfo, setSwapFromAssetId, usdcEntry, usdcSendPrefill, setUsdcSendPrefill } = useContext(FlowContext)
   const { navigate, goBack } = useContext(NavigationContext)
   const { rows } = usePortfolioFiat()
   // the merged row: every dollar the person holds, on whichever rail
@@ -39,10 +41,6 @@ export default function Usdc() {
   // Receive or Send from Home lands straight on that view, and Back returns Home
   const entry = useRef(usdcEntry).current
   const [view, setView] = useState<UsdcView>(entry ?? 'overview')
-
-  useEffect(() => {
-    if (usdcEntry) setUsdcEntry(undefined)
-  }, [usdcEntry, setUsdcEntry])
 
   useEffect(() => {
     if (!session && usdcSendPrefill) setUsdcSendPrefill(undefined)
@@ -58,6 +56,22 @@ export default function Usdc() {
     refresh()
   }, [refresh])
 
+  if (view === 'receive') {
+    if (address) return <UsdcReceive address={address} back={back} />
+    if (authState !== 'locked' && !initialized) {
+      return (
+        <>
+          <Header text={t('usdc.receiveTitle')} back={back} />
+          <Content>
+            <Padded>
+              <LoadingLogo text={t('common.loading')} />
+            </Padded>
+          </Content>
+        </>
+      )
+    }
+  }
+
   if (!session) {
     return (
       <>
@@ -71,7 +85,6 @@ export default function Usdc() {
     )
   }
 
-  if (view === 'receive') return <UsdcReceive address={session.address} back={back} />
   if (view === 'send') return <UsdcSend back={back} />
 
   // sends go out from the account's own USDC; dollars held on Arkade send

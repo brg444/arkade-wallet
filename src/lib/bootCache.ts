@@ -20,6 +20,8 @@ const ASP_INFO_KEY = 'aspInfoSnapshot'
 const ASSET_REGISTRY_KEY = 'assetRegistrySnapshot'
 const FIAT_PRICES_KEY = 'fiatPricesSnapshot'
 const HOME_KEY = 'homeSnapshot'
+const RECEIVE_ADDRESSES_KEY = 'receiveAddressesSnapshot'
+const USDC_ADDRESS_KEY = 'usdcAddressSnapshot'
 const USDC_BALANCE_KEY = 'usdcBalanceSnapshot'
 
 /** How old the last prices may be and still price the first frame. Past a day the figure they give is no longer close. */
@@ -242,3 +244,80 @@ export const readAssetRegistrySnapshot = (network: string | undefined): string[]
     return stored.assetIds
   })
 }
+
+export type ReceiveAddressesSnapshot = {
+  /** The wallet these receiving addresses belong to. */
+  pubkey: string
+  /** The Ark server these addresses were derived for. */
+  aspUrl: string
+  offchainAddr: string
+  boardingAddr: string
+  savedAt: number
+}
+
+/** Keep the wallet's public Arkade and Bitcoin receiving addresses so Receive opens immediately during boot sync. */
+export const saveReceiveAddressesSnapshot = (snapshot: ReceiveAddressesSnapshot): void => {
+  if (!snapshot.pubkey || !snapshot.aspUrl || !snapshot.offchainAddr || !snapshot.boardingAddr) return
+  if (typeof snapshot.savedAt !== 'number') return
+  setStorageItemSafely(RECEIVE_ADDRESSES_KEY, JSON.stringify(snapshot), 'Failed to save receive addresses snapshot')
+}
+
+const isReceiveAddressesSnapshot = (
+  snapshot: unknown,
+  pubkey: string | undefined,
+  aspUrl: string | undefined,
+): snapshot is ReceiveAddressesSnapshot => {
+  if (!pubkey || !aspUrl || !isRecord(snapshot)) return false
+  if (snapshot.pubkey !== pubkey || snapshot.aspUrl !== aspUrl) return false
+  if (typeof snapshot.offchainAddr !== 'string' || !snapshot.offchainAddr) return false
+  if (typeof snapshot.boardingAddr !== 'string' || !snapshot.boardingAddr) return false
+  return typeof snapshot.savedAt === 'number'
+}
+
+/** The wallet's last known Arkade and Bitcoin receiving addresses for `pubkey` on `aspUrl`, if stored. */
+export const readReceiveAddressesSnapshot = (
+  pubkey: string | undefined,
+  aspUrl: string | undefined,
+): ReceiveAddressesSnapshot | undefined =>
+  getStorageItem<ReceiveAddressesSnapshot | undefined>(RECEIVE_ADDRESSES_KEY, undefined, (text) => {
+    const snapshot = JSON.parse(text)
+    return isReceiveAddressesSnapshot(snapshot, pubkey, aspUrl) ? snapshot : undefined
+  })
+
+export type UsdcAddressSnapshot = {
+  /** The wallet this EVM deposit address belongs to. */
+  pubkey: string
+  network: string
+  address: string
+  savedAt: number
+}
+
+const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
+
+/** Keep the wallet's public USD (Arbitrum USDC) deposit address so USD Receive opens immediately during boot sync. */
+export const saveUsdcAddressSnapshot = (snapshot: UsdcAddressSnapshot): void => {
+  if (!snapshot.pubkey || !snapshot.network || !EVM_ADDRESS_RE.test(snapshot.address)) return
+  if (typeof snapshot.savedAt !== 'number') return
+  setStorageItemSafely(USDC_ADDRESS_KEY, JSON.stringify(snapshot), 'Failed to save USDC address snapshot')
+}
+
+const isUsdcAddressSnapshot = (
+  snapshot: unknown,
+  pubkey: string | undefined,
+  network: string | undefined,
+): snapshot is UsdcAddressSnapshot => {
+  if (!pubkey || !network || !isRecord(snapshot)) return false
+  if (snapshot.pubkey !== pubkey || snapshot.network !== network) return false
+  if (typeof snapshot.address !== 'string' || !EVM_ADDRESS_RE.test(snapshot.address)) return false
+  return typeof snapshot.savedAt === 'number'
+}
+
+/** The wallet's last known USD deposit address for `pubkey` on `network`, if stored. */
+export const readUsdcAddressSnapshot = (
+  pubkey: string | undefined,
+  network: string | undefined,
+): UsdcAddressSnapshot | undefined =>
+  getStorageItem<UsdcAddressSnapshot | undefined>(USDC_ADDRESS_KEY, undefined, (text) => {
+    const snapshot = JSON.parse(text)
+    return isUsdcAddressSnapshot(snapshot, pubkey, network) ? snapshot : undefined
+  })

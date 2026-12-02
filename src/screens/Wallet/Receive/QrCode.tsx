@@ -19,6 +19,7 @@ import { encodeBip21, encodeBip21Asset } from '../../../lib/bip21'
 import { unitsToAtomic } from '../../../lib/assets'
 import ErrorMessage from '../../../components/Error'
 import { getReceivingAddresses } from '../../../lib/asp'
+import { readReceiveAddressesSnapshot, saveReceiveAddressesSnapshot } from '../../../lib/bootCache'
 import { extractError } from '../../../lib/error'
 import InputAmount from '../../../components/InputAmount'
 import Keyboard, { KeyboardInputMode } from '../../../components/Keyboard'
@@ -73,7 +74,7 @@ export default function ReceiveQRCode() {
   const { navigate } = useContext(NavigationContext)
   const { recvInfo, setRecvInfo } = useContext(FlowContext)
   const { notifyPaymentReceived } = useContext(NotificationsContext)
-  const { assetMetadataCache, svcWallet } = useContext(WalletContext)
+  const { assetMetadataCache, authState, svcWallet, wallet } = useContext(WalletContext)
   const { utxoTxsAllowed, vtxoTxsAllowed } = useContext(LimitsContext)
   const { t } = useTranslation()
 
@@ -99,13 +100,23 @@ export default function ReceiveQRCode() {
 
   // Receive methods
   const { boardingAddr, offchainAddr, satoshis, assetId, addressError } = recvInfo
+  const cachedAddresses = useMemo(
+    () =>
+      authState !== 'locked' && wallet.pubkey && aspInfo.url
+        ? readReceiveAddressesSnapshot(wallet.pubkey, aspInfo.url)
+        : undefined,
+    [authState, wallet.pubkey, aspInfo.url],
+  )
+  const effectiveOffchainAddr = offchainAddr || cachedAddresses?.offchainAddr || ''
+  const effectiveBoardingAddr = boardingAddr || cachedAddresses?.boardingAddr || ''
+  const hasAddresses = addressesLoaded || Boolean(effectiveOffchainAddr && effectiveBoardingAddr)
   const assetMeta = assetId ? assetMetadataCache.get(assetId) : undefined
   const isAssetReceive = assetId && assetId !== ''
   const hasError = Boolean(addressError)
 
   const [noPaymentMethods, setNoPaymentMethods] = useState(false)
-  const [arkAddress, setArkAddress] = useState(offchainAddr)
-  const [btcAddress, setBtcAddress] = useState(boardingAddr)
+  const [arkAddress, setArkAddress] = useState(effectiveOffchainAddr)
+  const [btcAddress, setBtcAddress] = useState(effectiveBoardingAddr)
   // The user's chosen payment method. This is the source of truth, not the
   // encoded value: an invoice is re-minted on every amount change, so a
   // value-keyed selection would be dropped and never come back. Keying on the
@@ -113,26 +124,46 @@ export default function ReceiveQRCode() {
   const [selectedMethod, setSelectedMethod] = useState('unified')
   const [bip21Uri, setBip21Uri] = useState('')
 
-  // Fetch addresses on mount
+  // Fetch addresses on mount (or once svcWallet finishes booting during Syncing)
   useEffect(() => {
-    if (!svcWallet) return
     if (boardingAddr && offchainAddr) {
       setAddressesLoaded(true)
       return
     }
+    if (!svcWallet) return
+    let cancelled = false
     getReceivingAddresses(svcWallet)
-      .then(({ offchainAddr, boardingAddr }) => {
-        if (!offchainAddr) throw 'Unable to get offchain address'
-        if (!boardingAddr) throw 'Unable to get boarding address'
-        setRecvInfo({ ...recvInfo, boardingAddr, offchainAddr, satoshis: 0, addressError: undefined })
+      .then(({ offchainAddr: nextOffchain, boardingAddr: nextBoarding }) => {
+        if (cancelled) return
+        if (!nextOffchain) throw 'Unable to get offchain address'
+        if (!nextBoarding) throw 'Unable to get boarding address'
+        if (wallet.pubkey && aspInfo.url) {
+          saveReceiveAddressesSnapshot({
+            pubkey: wallet.pubkey,
+            aspUrl: aspInfo.url,
+            offchainAddr: nextOffchain,
+            boardingAddr: nextBoarding,
+            savedAt: Date.now(),
+          })
+        }
+        setRecvInfo((prev) => ({
+          ...prev,
+          boardingAddr: nextBoarding,
+          offchainAddr: nextOffchain,
+          addressError: undefined,
+        }))
         setAddressesLoaded(true)
       })
       .catch((err) => {
+        if (cancelled) return
         const error = extractError(err)
         consoleError(error, 'error getting addresses')
-        setRecvInfo({ ...recvInfo, addressError: error })
+        setRecvInfo((prev) => ({ ...prev, addressError: error }))
         setAddressesLoaded(true)
       })
+    return () => {
+      cancelled = true
+    }
   }, [svcWallet])
 
   // A pending Receive-screen claim must not leave a swap invoice taking the QR's lightning= from the LNURL.
@@ -140,8 +171,8 @@ export default function ReceiveQRCode() {
   const lnurlRail = useLnurlRail({
     enabled: lnurlConfigured && !isAssetReceive,
     identity: svcWallet?.identity,
-    arkadeAddress: recvInfo.offchainAddr,
-    boardingAddress: recvInfo.boardingAddr || undefined,
+    arkadeAddress: effectiveOffchainAddr,
+    boardingAddress: effectiveBoardingAddr || undefined,
     primary: config.lnurlPrimary,
   })
   const swapRailOn =
@@ -154,8 +185,8 @@ export default function ReceiveQRCode() {
   // The payment listener writes the paid amount into `satoshis`; re-quoting it would mint an invoice nobody pays.
   const requestedSats = recvInfo.received ? 0 : satoshis
   const lnurlRails = useLnurlRails(lnurlRail.receiver, requestedSats, false, {
-    arkade: recvInfo.offchainAddr,
-    onchain: recvInfo.boardingAddr,
+    arkade: effectiveOffchainAddr,
+    onchain: effectiveBoardingAddr,
   })
   const tokenRails = useLnurlTokenRails(
     lnurlRail.receiver,
@@ -167,8 +198,8 @@ export default function ReceiveQRCode() {
   const invoice = (swapRailOn ? recvInfo.invoice : undefined) || lnurlRails.targets.lightning || ''
   const generatingInvoice = swapRail.generatingInvoice || lnurlRails.generating
   const createBip21 = (): { ark: string; btc: string; bip21: string } => {
-    const ark = vtxoTxsAllowed() ? recvInfo.offchainAddr : ''
-    const btc = utxoTxsAllowed() ? recvInfo.boardingAddr : ''
+    const ark = vtxoTxsAllowed() ? effectiveOffchainAddr : ''
+    const btc = utxoTxsAllowed() ? effectiveBoardingAddr : ''
     const bip21 = isAssetReceive
       ? encodeBip21Asset(ark, assetId, assetAmount, assetMeta?.metadata?.decimals)
       : encodeBip21(btc, ark, invoice, satoshis, lnurl)
@@ -178,7 +209,7 @@ export default function ReceiveQRCode() {
 
   // Build BIP21 URI
   useEffect(() => {
-    if (!addressesLoaded) return
+    if (!hasAddresses) return
 
     const { ark, btc, bip21 } = createBip21()
 
@@ -188,10 +219,10 @@ export default function ReceiveQRCode() {
     setBip21Uri(bip21)
   }, [
     assetAmount,
-    addressesLoaded,
+    hasAddresses,
     isAssetReceive,
-    recvInfo.offchainAddr,
-    recvInfo.boardingAddr,
+    effectiveOffchainAddr,
+    effectiveBoardingAddr,
     recvInfo.satoshis,
     invoice,
     lnurl,
@@ -520,7 +551,7 @@ export default function ReceiveQRCode() {
         <Padded>
           {hasError ? (
             <ErrorMessage error text={t('receive.failedToGetAddress', { error: addressError ?? '' })} />
-          ) : !addressesLoaded || (!paymentMethods.some((m) => m.value) && !noPaymentMethods) ? (
+          ) : !hasAddresses || (!paymentMethods.some((m) => m.value) && !noPaymentMethods) ? (
             <LoadingLogo text={t('common.loading')} />
           ) : noPaymentMethods ? (
             <p>{t('receive.noPaymentMethods')}</p>

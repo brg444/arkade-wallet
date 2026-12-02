@@ -327,6 +327,51 @@ describe('Home from what it showed last time', () => {
     expect(document.querySelector('[name="send-address"]')).toBeNull()
   })
 
+  it('opens Bitcoin/Arkade Receive immediately while stored Home is still syncing', async () => {
+    renderApp({ ...returning, authState: 'passwordless', screen: Pages.ReceiveQRCode })
+
+    expect(await screen.findByTestId('header-title-receive')).toBeInTheDocument()
+    expect(screen.queryByTestId('home-action-send')).toBeNull()
+    expect(screen.getByTestId('app')).not.toHaveAttribute('aria-busy')
+  })
+
+  it('opens USD Receive immediately while stored Home is still syncing, but holds USD Send on Home', async () => {
+    const first = renderApp({
+      ...returning,
+      authState: 'passwordless',
+      screen: Pages.Usdc,
+      flow: { usdcEntry: 'receive' },
+    })
+    expect(await screen.findByTestId('header-title-receive-usd')).toBeInTheDocument()
+    expect(screen.queryByTestId('home-action-send')).toBeNull()
+    expect(screen.getByTestId('app')).not.toHaveAttribute('aria-busy')
+    expect(first.navigate).not.toHaveBeenCalled()
+  })
+
+  it('holds USD Send on Home while stored Home is still syncing', async () => {
+    renderApp({
+      ...returning,
+      authState: 'authenticated',
+      screen: Pages.Usdc,
+      flow: { usdcEntry: 'send' },
+    })
+
+    expect(await home()).toBeInTheDocument()
+    expect(screen.queryByTestId('usdc-send')).toBeNull()
+  })
+
+  it('clears one-shot usdcEntry once navigation leaves Pages.Usdc', async () => {
+    const setUsdcEntry = vi.fn()
+    renderApp({
+      ...returning,
+      authState: 'authenticated',
+      screen: Pages.Wallet,
+      flow: { usdcEntry: 'receive', setUsdcEntry },
+    })
+
+    await waitFor(() => expect(setUsdcEntry).toHaveBeenCalledWith(undefined))
+  })
+
   it('waits for a price rather than drawing the balance as zero', async () => {
     renderApp({ ...returning, authState: 'authenticated', fiatReady: false })
 

@@ -21,6 +21,7 @@ import { NotificationsContext } from '../../../providers/notifications'
 import { ToastProvider } from '../../../components/Toast'
 import { LanguageContext, translate } from '../../../providers/language'
 import { Currencies, Language, Unit } from '../../../lib/types'
+import { saveReceiveAddressesSnapshot } from '../../../lib/bootCache'
 import ReceiveQRCode from '../../../screens/Wallet/Receive/QrCode'
 
 // Mock qr module used by QrCode component
@@ -587,5 +588,89 @@ describe('Receive QR Code screen — copy feedback', () => {
     expect(await screen.findByTestId('receive-ln-fee-note')).toHaveTextContent(
       'Lightning payer pays 10,030 sats (incl. 30 sats fee)',
     )
+  })
+
+  it('shows cached Arkade and Bitcoin addresses immediately while svcWallet is still booting', async () => {
+    localStorage.clear()
+    const pubkey = '02'.repeat(33)
+    saveReceiveAddressesSnapshot({
+      pubkey,
+      aspUrl: mockAspContextValue.aspInfo.url,
+      offchainAddr: 'ark1cachedaddr',
+      boardingAddr: 'bc1cachedaddr',
+      savedAt: 1,
+    })
+
+    const setRecvInfo = vi.fn()
+    const { rerender } = render(
+      buildTree({
+        flow: { setRecvInfo },
+        wallet: {
+          authState: 'passwordless' as never,
+          svcWallet: undefined,
+          wallet: { nextRollover: 0, pubkey } as never,
+        },
+      }),
+    )
+
+    // QR renders immediately before svcWallet is ready, and copies the cached unified URI.
+    const qrButton = await screen.findByRole('button', { name: 'Copy QR code' })
+    await act(async () => {
+      fireEvent.click(qrButton)
+    })
+    expect(copyToClipboardMock).toHaveBeenCalledWith('bitcoin:bc1cachedaddr?ark=ark1cachedaddr')
+
+    // Once svcWallet finishes booting, live addresses verify and preserve any requested satoshis.
+    const liveWallet = {
+      ...mockSvcWallet,
+      getAddress: () => 'ark1liveaddr',
+      getBoardingAddress: () => Promise.resolve('bc1liveaddr'),
+    }
+    rerender(
+      buildTree({
+        flow: { setRecvInfo },
+        wallet: {
+          authState: 'authenticated',
+          svcWallet: liveWallet as any,
+          wallet: { nextRollover: 0, pubkey } as never,
+        },
+      }),
+    )
+
+    await waitFor(() => expect(setRecvInfo).toHaveBeenCalled())
+    const updater = setRecvInfo.mock.calls[0][0] as (prev: typeof mockFlowContextValue.recvInfo) => unknown
+    expect(updater({ ...mockFlowContextValue.recvInfo, satoshis: 15_000 })).toEqual(
+      expect.objectContaining({
+        offchainAddr: 'ark1liveaddr',
+        boardingAddr: 'bc1liveaddr',
+        satoshis: 15_000,
+        addressError: undefined,
+      }),
+    )
+    localStorage.clear()
+  })
+
+  it('never reads cached receiving addresses while the wallet is locked', async () => {
+    localStorage.clear()
+    const pubkey = '02'.repeat(33)
+    saveReceiveAddressesSnapshot({
+      pubkey,
+      aspUrl: mockAspContextValue.aspInfo.url,
+      offchainAddr: 'ark1cachedaddr',
+      boardingAddr: 'bc1cachedaddr',
+      savedAt: 1,
+    })
+
+    renderReceiveQrCode({
+      wallet: {
+        authState: 'locked' as never,
+        svcWallet: undefined,
+        wallet: { nextRollover: 0, pubkey } as never,
+      },
+    })
+
+    expect(screen.queryByRole('button', { name: 'Copy QR code' })).toBeNull()
+    expect(await screen.findByTestId('loading-logo')).toBeInTheDocument()
+    localStorage.clear()
   })
 })

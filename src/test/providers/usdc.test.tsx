@@ -4,7 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AspContext } from '../../providers/asp'
 import { UsdcContext, UsdcProvider } from '../../providers/usdc'
 import { WalletContext } from '../../providers/wallet'
-import { readUsdcBalanceSnapshot, saveUsdcBalanceSnapshot } from '../../lib/bootCache'
+import {
+  readUsdcAddressSnapshot,
+  readUsdcBalanceSnapshot,
+  saveUsdcAddressSnapshot,
+  saveUsdcBalanceSnapshot,
+} from '../../lib/bootCache'
 import { clearUsdcSession, setUsdcSessionFromMnemonic } from '../../lib/usdc/keys'
 import {
   beginCreatingSwap,
@@ -296,5 +301,33 @@ describe('UsdcProvider lifecycle and concurrency', () => {
     })
     expect(usdc.balance).toBe(42_500_000n)
     expect(usdc.syncing).toBe(true)
+  })
+
+  it('exposes the cached USD deposit address during stored Home without firing RPC reads before unlock', async () => {
+    const pubkey = '02'.repeat(33)
+    const cachedAddr = '0x9858EfFD232B4033E47d90003D41EC34EcaEda94'
+    saveUsdcAddressSnapshot({ pubkey, network: 'bitcoin', address: cachedAddr, savedAt: 1 })
+    mocks.readUsdcBalance.mockReturnValue(new Promise(() => {}))
+
+    // Passwordless boot on stored Home: address is available immediately for Receive, no RPC yet.
+    const { unmount } = renderProvider({ pubkey }, { authState: 'passwordless', storedHome: true })
+    expect(usdc.address).toBe(cachedAddr)
+    expect(mocks.readUsdcBalance).not.toHaveBeenCalled()
+    unmount()
+
+    // Locked boot: cached address never leaks.
+    const locked = renderProvider({ pubkey }, { authState: 'locked', storedHome: true })
+    expect(usdc.address).toBeUndefined()
+    locked.unmount()
+
+    // Once unlocked, live address is persisted for future visits and RPC starts.
+    renderProvider({ pubkey }, { authState: 'authenticated', storedHome: false })
+    await act(async () => {
+      setUsdcSessionFromMnemonic(testMnemonic)
+      await Promise.resolve()
+    })
+    expect(usdc.address).toBe(usdc.session?.address)
+    expect(readUsdcAddressSnapshot(pubkey, 'bitcoin')?.address).toBe(usdc.session?.address)
+    expect(mocks.readUsdcBalance).toHaveBeenCalledTimes(1)
   })
 })
