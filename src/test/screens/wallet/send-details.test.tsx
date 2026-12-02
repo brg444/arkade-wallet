@@ -331,9 +331,9 @@ describe('Send details, a payment that outlives the screen', () => {
           railId: 'onchain',
           quote: vi.fn().mockResolvedValue({
             railId: 'onchain',
-            amount: 9_500,
+            amount: 10_000,
             fee: 500,
-            total: 10_000,
+            total: 10_500,
             send: onchainSend,
           }),
         },

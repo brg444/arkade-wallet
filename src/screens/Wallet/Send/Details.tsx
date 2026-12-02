@@ -153,12 +153,15 @@ export default function SendDetails() {
             ? t('send.payingToMainnet')
             : ''
 
-    // The RFQ lockup carries exactly the invoice amount (exact-out, fee_bps
-    // from the card; 0 today), so total == satoshis on the Lightning path.
-    const total = pendingLnSend ? pendingLnSend.total : satoshis
-    const amount = destinationType === 'mainnet' ? satoshis - calcOnchainOutputFee() : satoshis
+    // On-chain sends are receiver-exact unless the user is sending their whole
+    // available balance, in which case the output fee must come out of the amount.
+    const outputFee = destinationType === 'mainnet' ? calcOnchainOutputFee() : 0
+    const deductOutputFee = destinationType === 'mainnet' && outputFee > 0 && satoshis === availableBalance
+    const amount = deductOutputFee ? satoshis - outputFee : satoshis
+    const total = pendingLnSend ? pendingLnSend.total : deductOutputFee ? satoshis : satoshis + outputFee
     const fees = total - amount > 0 ? total - amount : 0
     const refundLocktime = destinationType === 'lightning' ? quoteRefundLocktime(pendingLnSend) : undefined
+    setNotice(deductOutputFee ? t('send.feesDeductedFromAmount') : '')
     setDetails({
       destination,
       direction,
