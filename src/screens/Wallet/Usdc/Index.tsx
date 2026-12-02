@@ -29,7 +29,8 @@ export default function Usdc() {
   const { session, balance, refresh } = useContext(UsdcContext)
   const { config } = useContext(ConfigContext)
   const { fiatDecimals } = useContext(FiatContext)
-  const { setAssetInfo, setSwapFromAssetId, usdcEntry, setUsdcEntry } = useContext(FlowContext)
+  const { setAssetInfo, setSwapFromAssetId, usdcEntry, setUsdcEntry, usdcSendPrefill, setUsdcSendPrefill } =
+    useContext(FlowContext)
   const { navigate, goBack } = useContext(NavigationContext)
   const { rows } = usePortfolioFiat()
   // the merged row: every dollar the person holds, on whichever rail
@@ -42,6 +43,10 @@ export default function Usdc() {
   useEffect(() => {
     if (usdcEntry) setUsdcEntry(undefined)
   }, [usdcEntry, setUsdcEntry])
+
+  useEffect(() => {
+    if (!session && usdcSendPrefill) setUsdcSendPrefill(undefined)
+  }, [session, usdcSendPrefill, setUsdcSendPrefill])
 
   const back = useCallback(() => (entry && view === entry ? goBack() : setView('overview')), [entry, goBack, view])
 

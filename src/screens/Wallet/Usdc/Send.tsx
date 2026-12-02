@@ -1,4 +1,5 @@
 import { useContext, useEffect, useState } from 'react'
+import { ArkNote } from '@arkade-os/sdk'
 import Button from '../../../components/Button'
 import ButtonsOnBottom from '../../../components/ButtonsOnBottom'
 import ChainLogo from '../../../components/ChainLogo'
@@ -18,9 +19,11 @@ import Table, { type TableData } from '../../../components/Table'
 import Text from '../../../components/Text'
 import { toast } from '../../../components/Toast'
 import ChevronDownIcon from '../../../icons/ChevronDown'
+import { isArkNote } from '../../../lib/arknote'
 import { isMobileBrowser } from '../../../lib/browser'
 import { hapticLight, hapticSubtle } from '../../../lib/haptics'
 import { consoleError } from '../../../lib/logs'
+import { classifySendRecipient } from '../../../lib/sendRecipient'
 import { formatUsd, formatUsdc, parseUsdc } from '../../../lib/usdc/amount'
 import {
   USDC_SEND_NETWORKS,
@@ -29,9 +32,11 @@ import {
   type UsdcSendNetworkId,
 } from '../../../lib/usdc/cctp'
 import { PAYMASTER_ALLOWANCE, usdcConfig } from '../../../lib/usdc/config'
-import { isSendableRecipient, parseScannedRecipient } from '../../../lib/usdc/recipient'
+import { isSendableRecipient, parseEvmRecipientScan } from '../../../lib/usdc/recipient'
 import type { UsdcSendFeeQuote } from '../../../lib/usdc/send'
+import { emptySendInfo, FlowContext } from '../../../providers/flow'
 import { useTranslation } from '../../../providers/language'
+import { NavigationContext, Pages } from '../../../providers/navigation'
 import { UsdcContext } from '../../../providers/usdc'
 
 /** Held back from "max" until the paymaster has quoted the real Arbitrum gas fee. */
@@ -52,17 +57,23 @@ const NETWORK_IDS = USDC_SEND_NETWORKS.map((net) => net.id)
 const NETWORK_LABELS = USDC_SEND_NETWORKS.map((net) => net.name)
 
 export default function UsdcSend({ back }: { back: () => void }) {
+  const { setNoteInfo, setSendInfo, usdcSendPrefill, setUsdcSendPrefill } = useContext(FlowContext)
+  const { replace } = useContext(NavigationContext)
   const { session, balance, refresh } = useContext(UsdcContext)
   const { t } = useTranslation()
 
-  const [network, setNetwork] = useState<UsdcSendNetworkId>('arbitrum')
+  const [network, setNetwork] = useState<UsdcSendNetworkId>(() => usdcSendPrefill?.network ?? 'arbitrum')
   const [networkPickerOpen, setNetworkPickerOpen] = useState(false)
-  const [to, setTo] = useState('')
-  const [amountText, setAmountText] = useState('')
+  const [to, setTo] = useState(() => usdcSendPrefill?.address ?? '')
+  const [amountText, setAmountText] = useState(() => usdcSendPrefill?.amount ?? '')
   const [fee, setFee] = useState<FeeState>({ status: 'idle' })
   const [scan, setScan] = useState(false)
   const [sending, setSending] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState(() => usdcSendPrefill?.error ?? '')
+
+  useEffect(() => {
+    if (usdcSendPrefill) setUsdcSendPrefill(undefined)
+  }, [usdcSendPrefill, setUsdcSendPrefill])
 
   const selectedNetwork = usdcSendNetwork(network)
   const crossChain = isCrossChainNetwork(network)
@@ -176,14 +187,40 @@ export default function UsdcSend({ back }: { back: () => void }) {
         close={() => setScan(false)}
         label={t('usdc.recipient')}
         onData={(data) => {
-          const scanned = parseScannedRecipient(data)
-          if ('address' in scanned) {
-            setError('')
-            setTo(scanned.address)
-            if (scanned.network) setNetwork(scanned.network)
-          } else {
-            setError(t('usdc.scanUnsupported'))
+          const trimmed = data.trim()
+          if (isArkNote(trimmed)) {
+            try {
+              const { value } = ArkNote.fromString(trimmed)
+              setNoteInfo({ note: trimmed, satoshis: value })
+            } catch (err) {
+              consoleError(err, 'error parsing ark note')
+              setNoteInfo({ note: trimmed, satoshis: 0, error: t('receive.invalidNote') })
+            }
+            setScan(false)
+            replace(Pages.NotesRedeem)
+            return
           }
+          const evm = parseEvmRecipientScan(trimmed)
+          if (evm) {
+            if ('address' in evm) {
+              setError('')
+              setTo(evm.address)
+              if (evm.network) setNetwork(evm.network)
+              if (evm.amountUnits !== undefined) setAmountText(formatUsdc(evm.amountUnits, 0).replace(/,/g, ''))
+            } else {
+              setError(t('usdc.scanUnsupported'))
+            }
+            setScan(false)
+            return
+          }
+          const classified = classifySendRecipient(trimmed)
+          if (classified.kind !== 'empty' && classified.kind !== 'invalid') {
+            setScan(false)
+            setSendInfo({ ...emptySendInfo, recipient: trimmed })
+            replace(Pages.SendForm)
+            return
+          }
+          setError(t('usdc.scanUnsupported'))
           setScan(false)
         }}
         onError={setError}

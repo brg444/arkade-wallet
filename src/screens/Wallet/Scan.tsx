@@ -3,21 +3,25 @@ import { ArkNote } from '@arkade-os/sdk'
 import { isArkNote } from '@/lib/arknote'
 import { consoleError } from '@/lib/logs'
 import Scanner from '@/components/Scanner'
+import { parseEvmRecipientScan, usdcPrefillFromScan } from '@/lib/usdc/recipient'
 import { useTranslation } from '@/providers/language'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useReducedMotion } from '@/hooks/useReducedMotion'
 import { emptySendInfo, FlowContext } from '@/providers/flow'
 import { overlaySlideUp, overlayStyle } from '@/lib/animations'
 import { NavigationContext, Pages } from '@/providers/navigation'
+import { UsdcContext } from '@/providers/usdc'
 
 export default function WalletScan() {
-  const { setNoteInfo, setSendInfo } = useContext(FlowContext)
+  const { setNoteInfo, setSendInfo, setUsdcEntry, setUsdcSendPrefill } = useContext(FlowContext)
   const { replace, goBack } = useContext(NavigationContext)
+  const { available: usdcAvailable } = useContext(UsdcContext)
 
   const prefersReducedMotion = useReducedMotion()
   const { t } = useTranslation()
 
-  const handleData = (recipient: string) => {
+  const handleData = (raw: string) => {
+    const recipient = raw.trim()
     if (isArkNote(recipient)) {
       try {
         const { value } = ArkNote.fromString(recipient)
@@ -27,10 +31,15 @@ export default function WalletScan() {
         setNoteInfo({ note: recipient, satoshis: 0, error: t('receive.invalidNote') })
       }
       return replace(Pages.NotesRedeem)
-    } else {
-      setSendInfo({ ...emptySendInfo, recipient })
-      replace(Pages.SendForm)
     }
+    const evm = usdcAvailable ? parseEvmRecipientScan(recipient) : null
+    if (evm) {
+      setUsdcSendPrefill(usdcPrefillFromScan(evm, t('usdc.scanUnsupported')))
+      setUsdcEntry('send')
+      return replace(Pages.Usdc)
+    }
+    setSendInfo({ ...emptySendInfo, recipient })
+    replace(Pages.SendForm)
   }
 
   const sendOverlayStyle = { ...overlayStyle, position: 'fixed' as const, zIndex: 20 }

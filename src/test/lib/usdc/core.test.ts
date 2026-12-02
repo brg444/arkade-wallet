@@ -28,7 +28,12 @@ import {
   toChecksumAddress,
 } from '../../../lib/usdc/keys'
 import { EncryptedSwapStorage } from '../../../lib/usdc/encryptedSwapStorage'
-import { isSendableRecipient, parseScannedRecipient } from '../../../lib/usdc/recipient'
+import {
+  isSendableRecipient,
+  parseEvmRecipientScan,
+  parseScannedRecipient,
+  usdcPrefillFromScan,
+} from '../../../lib/usdc/recipient'
 
 const testMnemonic = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
 const payee = '0x9858EfFD232B4033E47d90003D41EC34EcaEda94'
@@ -163,14 +168,89 @@ describe('USD send recipients', () => {
   it('takes the payee, never the token contract, from a USDC payment request on any supported chain', () => {
     expect(
       parseScannedRecipient(`ethereum:${USDC_ARBITRUM_ADDRESS}@42161/transfer?address=${payee}&uint256=5000000`),
-    ).toEqual({ address: payee, network: 'arbitrum' })
+    ).toEqual({ address: payee, network: 'arbitrum', amountUnits: BigInt(5_000_000) })
     expect(parseScannedRecipient(`ethereum:${baseUsdc}@8453/transfer?address=${payee}&uint256=5000000`)).toEqual({
       address: payee,
       network: 'base',
+      amountUnits: BigInt(5_000_000),
     })
     expect(parseScannedRecipient(`ethereum:${ethUsdc}@1/transfer?address=${payee}`)).toEqual({
       address: payee,
       network: 'ethereum',
+    })
+  })
+
+  it('extracts EIP-681 uint256 amounts (plain and scientific) and ignores invalid amounts', () => {
+    expect(parseScannedRecipient(`ethereum:${baseUsdc}@8453/transfer?ADDRESS=${payee}&UINT256=1.25e6`)).toEqual({
+      address: payee,
+      network: 'base',
+      amountUnits: BigInt(1_250_000),
+    })
+    expect(parseScannedRecipient(`ethereum:${baseUsdc}@8453/transfer?address=${payee}&uint256=5e6`)).toEqual({
+      address: payee,
+      network: 'base',
+      amountUnits: BigInt(5_000_000),
+    })
+    expect(parseScannedRecipient(`ethereum:${baseUsdc}@8453/transfer?address=${payee}&uint256=0`)).toEqual({
+      address: payee,
+      network: 'base',
+    })
+    expect(parseScannedRecipient(`ethereum:${baseUsdc}@8453/transfer?address=${payee}&uint256=1.5`)).toEqual({
+      address: payee,
+      network: 'base',
+    })
+    expect(parseScannedRecipient(`ethereum:${baseUsdc}@8453/transfer?address=${payee}&uint256=1e31`)).toEqual({
+      address: payee,
+      network: 'base',
+    })
+  })
+
+  it('detects chain-prefixed EVM addresses', () => {
+    expect(parseScannedRecipient(`base:${payee}`)).toEqual({ address: payee, network: 'base' })
+    expect(parseScannedRecipient(`ARBITRUM:${payee}`)).toEqual({ address: payee, network: 'arbitrum' })
+    expect(parseScannedRecipient(`polygon:${payee}`)).toEqual({ address: payee, network: 'polygon' })
+  })
+
+  it('classifies EVM / USDC scans separately from Bitcoin, Arkade, Lightning, and ArkNote payloads', () => {
+    expect(parseEvmRecipientScan(payee)).toEqual({ address: payee })
+    expect(parseEvmRecipientScan(`base:${payee}`)).toEqual({ address: payee, network: 'base' })
+    expect(parseEvmRecipientScan(`ethereum:${baseUsdc}@8453/transfer?address=${payee}&uint256=12500000`)).toEqual({
+      address: payee,
+      network: 'base',
+      amountUnits: BigInt(12_500_000),
+    })
+    expect(parseEvmRecipientScan(`ethereum:${payee}@56`)).toEqual({ error: 'network' })
+
+    expect(parseEvmRecipientScan('bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4')).toBeNull()
+    expect(
+      parseEvmRecipientScan(
+        'bitcoin:?ark=tark1qplnj2gett9j483fchy6chaxn4y52c4g7n5djh9xua3ywdxw0ldatc3e9xcj9xpx0r5tmr0dgvu2f4s352muklg0tcxx0scnnkraajy9jgz4xl&assetid=abc&amount=10',
+      ),
+    ).toBeNull()
+    expect(parseEvmRecipientScan('lightning:lnbc10u1p0test')).toBeNull()
+    expect(parseEvmRecipientScan('alice@pay.example')).toBeNull()
+    expect(
+      parseEvmRecipientScan('arknoted5e23929b122982678e8bd8ded4338a4d611a2b7cb7d0f5e0c67c3139d87dec885'),
+    ).toBeNull()
+    expect(parseEvmRecipientScan('')).toBeNull()
+    expect(parseEvmRecipientScan('0x1234')).toBeNull()
+  })
+
+  it('builds Send USD prefill payloads without thousands separators and surfaces scan errors', () => {
+    expect(
+      usdcPrefillFromScan({ address: payee, network: 'base', amountUnits: BigInt(1_250_500_000) }, 'Unsupported code'),
+    ).toEqual({
+      address: payee,
+      network: 'base',
+      amount: '1250.5',
+    })
+    expect(usdcPrefillFromScan({ address: payee }, 'Unsupported code')).toEqual({
+      address: payee,
+      network: undefined,
+      amount: undefined,
+    })
+    expect(usdcPrefillFromScan({ error: 'network' }, 'Unsupported code')).toEqual({
+      error: 'Unsupported code',
     })
   })
 

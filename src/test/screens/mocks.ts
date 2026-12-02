@@ -1,6 +1,7 @@
 import { emptyAspInfo } from '../../lib/asp'
 import { Pages } from '../../providers/navigation'
 import type { AppIntentState } from '../../lib/appIntent'
+import type { UsdcScanPrefill } from '../../lib/usdc/recipient'
 import { emptyInitInfo, emptyNoteInfo, emptyRecvInfo, emptySendInfo } from '../../providers/flow'
 import { AspInfo } from '../../providers/asp'
 import { SingleKey, IVtxoManager } from '@arkade-os/sdk'
@@ -156,6 +157,7 @@ export const mockFlowContextValue = {
   swapInfo: undefined,
   swapFromAssetId: undefined,
   usdcEntry: undefined as 'receive' | 'send' | undefined,
+  usdcSendPrefill: undefined as UsdcScanPrefill | undefined,
   initInfo: emptyInitInfo,
   noteInfo: emptyNoteInfo,
   recvInfo: emptyRecvInfo,
@@ -167,6 +169,7 @@ export const mockFlowContextValue = {
   setSwapInfo: () => {},
   setSwapFromAssetId: () => {},
   setUsdcEntry: () => {},
+  setUsdcSendPrefill: () => {},
   setTxInfo: () => {},
   assetInfo: { assetId: '', supply: BigInt(0) },
   setAssetInfo: () => {},
