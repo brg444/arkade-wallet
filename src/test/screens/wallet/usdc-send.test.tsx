@@ -7,10 +7,17 @@ import { UsdcSendUncertain } from '../../../lib/usdc/send'
 import type { UsdcSession } from '../../../lib/usdc/keys'
 
 const mocks = vi.hoisted(() => ({
+  isMobileBrowser: false,
   estimateUsdcSendFee: vi.fn(),
   sendUsdc: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
+}))
+
+vi.mock('../../../lib/browser', () => ({
+  get isMobileBrowser() {
+    return mocks.isMobileBrowser
+  },
 }))
 
 vi.mock('../../../lib/usdc/send', async (importOriginal) => {
@@ -67,6 +74,7 @@ const renderSend = (balance = BigInt(50_000_000)) => {
 describe('UsdcSend', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.isMobileBrowser = false
     vi.useFakeTimers()
     mocks.estimateUsdcSendFee.mockResolvedValue({
       gasFee: BigInt(10_000),
@@ -158,5 +166,17 @@ describe('UsdcSend', () => {
     fireEvent.click(screen.getByText('Ethereum'))
     fireEvent.click(screen.getByText('Max'))
     expect((screen.getByTestId('usdc-amount') as HTMLInputElement).value).toBe('8.45')
+  })
+
+  it('does not autofocus the recipient field on mobile browsers so the keyboard stays closed on open', () => {
+    mocks.isMobileBrowser = true
+    renderSend()
+    expect(screen.getByPlaceholderText('0x…')).not.toHaveFocus()
+  })
+
+  it('autofocuses the recipient field on desktop browsers', () => {
+    mocks.isMobileBrowser = false
+    renderSend()
+    expect(screen.getByPlaceholderText('0x…')).toHaveFocus()
   })
 })

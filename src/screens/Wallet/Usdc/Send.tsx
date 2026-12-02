@@ -18,6 +18,7 @@ import Table, { type TableData } from '../../../components/Table'
 import Text from '../../../components/Text'
 import { toast } from '../../../components/Toast'
 import ChevronDownIcon from '../../../icons/ChevronDown'
+import { isMobileBrowser } from '../../../lib/browser'
 import { hapticLight, hapticSubtle } from '../../../lib/haptics'
 import { consoleError } from '../../../lib/logs'
 import { formatUsd, formatUsdc, parseUsdc } from '../../../lib/usdc/amount'
@@ -236,7 +237,7 @@ export default function UsdcSend({ back }: { back: () => void }) {
               </button>
             </InputContainer>
             <InputAddress
-              focus
+              focus={!isMobileBrowser}
               label={t('usdc.recipient')}
               name='usdc-recipient'
               onChange={setTo}
