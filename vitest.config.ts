@@ -19,5 +19,11 @@ export default defineConfig({
     // ~2.2 s and ~1.0 s alone and cross 5 s under load. Margin, not masking — a
     // genuinely hung test still fails here.
     testTimeout: 15_000,
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'lcov'],
+      include: ['src/lib/**/*.ts'],
+      exclude: ['src/lib/i18n.ts'],
+    },
   },
 })

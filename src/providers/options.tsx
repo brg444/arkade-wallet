@@ -182,6 +182,19 @@ export const OptionsContext = createContext<OptionsContextProps>({
   validOptions: () => [],
 })
 
+const optionSection = (opt: SettingsOptions): SettingsSections => {
+  return options.find((o) => o.option === opt)?.section || SettingsSections.General
+}
+
+const getParentOption = (current: SettingsOptions): SettingsOptions => {
+  const section = optionSection(current)
+  return section === SettingsSections.Advanced
+    ? SettingsOptions.Advanced
+    : section === SettingsSections.Display
+      ? SettingsOptions.Display
+      : SettingsOptions.Menu
+}
+
 export const OptionsProvider = ({ children }: { children: ReactNode }) => {
   const [option, setOption] = useState(SettingsOptions.Menu)
   const [direction, setDirection] = useState<SettingsDirection>('forward')
@@ -191,19 +204,6 @@ export const OptionsProvider = ({ children }: { children: ReactNode }) => {
   // Like NavigationProvider's backStack, but for options within Settings
   // (e.g. Lock → Password → back lands on Lock)
   const optionBackStack = useRef<SettingsOptions[]>([])
-
-  const optionSection = (opt: SettingsOptions): SettingsSections => {
-    return options.find((o) => o.option === opt)?.section || SettingsSections.General
-  }
-
-  const getParentOption = (current: SettingsOptions): SettingsOptions => {
-    const section = optionSection(current)
-    return section === SettingsSections.Advanced
-      ? SettingsOptions.Advanced
-      : section === SettingsSections.Display
-        ? SettingsOptions.Display
-        : SettingsOptions.Menu
-  }
 
   // Internal goBack — called by popstate handler via subNavHandler, does NOT touch browser history
   const internalGoBack = useCallback((fromButton: boolean) => {

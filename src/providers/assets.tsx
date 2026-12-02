@@ -5,6 +5,21 @@ import { AspContext } from './asp'
 const repo = 'https://raw.githubusercontent.com/ArkLabsHQ/asset-registry/master'
 const MAX_ASSET_REGISTRY_ENTRIES = 10_000
 
+const getRegistryFileName = (network: string): string => {
+  if (network === 'bitcoin') return 'mainnet.json'
+  if (network === 'mutinynet') return 'mutinynet.json'
+  if (network === 'regtest') return 'regtest.json'
+  if (network === 'signet') return 'signet.json'
+  return ''
+}
+
+const getRegistryUrl = (network: string): string => {
+  const fileName = getRegistryFileName(network)
+  if (!fileName) return ''
+  const host = network === 'regtest' ? '/asset-registry' : repo
+  return `${host}/${fileName}`
+}
+
 type AssetsContextProps = {
   isRegistered: (assetId: string) => boolean
 }
@@ -17,20 +32,6 @@ export const AssetsProvider = ({ children }: { children: ReactNode }) => {
   const { aspInfo } = useContext(AspContext)
 
   const [assetRegistry, setAssetRegistry] = useState<Set<string>>()
-
-  const getRegistryUrl = (network: string): string => {
-    if (!getRegistryFileName(network)) return ''
-    const host = network === 'regtest' ? '/asset-registry' : repo
-    return `${host}/${getRegistryFileName(network)}`
-  }
-
-  const getRegistryFileName = (network: string): string => {
-    if (network === 'bitcoin') return 'mainnet.json'
-    if (network === 'mutinynet') return 'mutinynet.json'
-    if (network === 'regtest') return 'regtest.json'
-    if (network === 'signet') return 'signet.json'
-    return ''
-  }
 
   useEffect(() => {
     setAssetRegistry(undefined)

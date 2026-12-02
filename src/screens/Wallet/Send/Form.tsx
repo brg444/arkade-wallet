@@ -1,19 +1,14 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { BrantaEnvironment, BrantaService, VerifyStatus, type Payment, type VerifyResult } from '@branta-ops/branta'
+import { BrantaEnvironment, BrantaService, type Payment } from '@branta-ops/branta'
 import Button from '../../../components/Button'
 import ErrorMessage from '../../../components/Error'
 import ButtonsOnBottom from '../../../components/ButtonsOnBottom'
 import { NavigationContext, Pages } from '../../../providers/navigation'
 import { FlowContext } from '../../../providers/flow'
 import Padded from '../../../components/Padded'
-import {
-  isBTCAddress,
-  isLightningInvoice,
-  isURLWithLightningQueryString,
-  haveSameServerPubKey,
-} from '../../../lib/address'
-import { AspContext } from '../../../providers/asp'
+import { haveSameServerPubKey, isBTCAddress } from '../../../lib/address'
 import { isArkNote } from '../../../lib/arknote'
+import { AspContext } from '../../../providers/asp'
 import InputAmount, { type InputAmountMode } from '../../../components/InputAmount'
 import InputAddress from '../../../components/InputAddress'
 import Header from '../../../components/Header'
@@ -42,19 +37,25 @@ import { aspErrorText, getReceivingAddresses } from '../../../lib/asp'
 import { isMobileBrowser } from '../../../lib/browser'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
-import { ArkNote, AssetDetails, isValidArkAddress, type NetworkName } from '@arkade-os/sdk'
+import { AssetDetails, isValidArkAddress, type NetworkName } from '@arkade-os/sdk'
 import { LimitsContext } from '../../../providers/limits'
-import { createLnurlClient, isValidLnUrl, LnurlError, type PayRequest } from '@arkade-os/lnurl-client'
+import { createLnurlClient, LnurlError, type PayRequest } from '@arkade-os/lnurl-client'
 import { lnurlPayableRanges } from '@arkade-os/lnurl-client/arkade'
 import { fetchArkAddress } from '../../../lib/lnurl'
 import { extractError } from '../../../lib/error'
 import { decodeInvoice } from '../../../lib/bolt11'
 import { appSendNeedsDriver, LIGHTNING_RAIL, lnSendRefusal, lnSendRequest, quoteLnurl } from '../../../lib/sendRouter'
+import {
+  brantaCard,
+  classifySendRecipient,
+  EMPTY_SEND_TARGET as noTarget,
+  isPlainOnchainTypedRecipient,
+} from '../../../lib/sendRecipient'
 import { SwapsContext } from '../../../providers/swaps'
 import { discoverMarkets } from '../../../lib/swapMarkets'
 import { appIntentHandoff, redirectToCallback } from '../../../lib/appIntent'
 import OpenInApp from '../../AppIntent/OpenInApp'
-import { decodeBip21, isBip21 } from '../../../lib/bip21'
+import { decodeBip21 } from '../../../lib/bip21'
 import { InfoLine } from '../../../components/Info'
 import { atomicToUnits, prettyAssetAmount, unitsToAtomic } from '../../../lib/assets'
 import { FeesContext } from '../../../providers/fees'
@@ -99,58 +100,7 @@ type LnUrlConditions = PayRequest & {
   transferAmounts?: { method: string; available: boolean }[]
 }
 
-/** Spread before the one target a recipient sets, so the previous one cannot be paid instead. */
-const noTarget = {
-  address: undefined,
-  arkAddress: undefined,
-  invoice: undefined,
-  lnUrl: undefined,
-  pendingLnSend: undefined,
-}
-
-// decodeBip21 ignores these, but the SDK can verify an on-chain URI that carries both;
-// it matches decoded, lowercased names, so this must too
-const hasBrantaParams = (value: string): boolean => {
-  const query = value.includes('?') ? value.slice(value.indexOf('?') + 1) : ''
-  const names = new Set([...new URLSearchParams(query).keys()].map((name) => name.toLowerCase()))
-  return names.has('branta_id') && names.has('branta_secret')
-}
-
-export const isPlainOnchainTypedRecipient = (value: string): boolean => {
-  if (isBTCAddress(value)) return true
-  if (!isBip21(value.toLowerCase())) return false
-
-  try {
-    const decoded = decodeBip21(value)
-    return Boolean(
-      decoded.address &&
-        isBTCAddress(decoded.address) &&
-        !decoded.arkAddress &&
-        !decoded.invoice &&
-        !decoded.lnUrl &&
-        !decoded.assetId &&
-        !hasBrantaParams(value),
-    )
-  } catch {
-    return false
-  }
-}
-
-const isHttpsUrl = (val: unknown): boolean => typeof val === 'string' && val.startsWith('https://')
-
-// only a match earns the card; unknown, tampered and incomplete all show nothing
-export const brantaCard = (result: VerifyResult): { payment: Payment; verifyUrl?: string } | null => {
-  const payment = result.status === VerifyStatus.Match ? result.payments[0] : undefined
-  if (!payment) return null
-  return {
-    payment: {
-      ...payment,
-      platformLogoUrl: isHttpsUrl(payment.platformLogoUrl) ? payment.platformLogoUrl : undefined,
-      platformLogoLightUrl: isHttpsUrl(payment.platformLogoLightUrl) ? payment.platformLogoLightUrl : undefined,
-    },
-    verifyUrl: isHttpsUrl(result.verifyUrl) ? result.verifyUrl : undefined,
-  }
-}
+export { brantaCard, isPlainOnchainTypedRecipient }
 
 function AssetIcon({ asset }: { asset: AssetOption | null }) {
   const { aspInfo } = useContext(AspContext)
@@ -403,16 +353,13 @@ export default function SendForm() {
     let cancelled = false
     setRecipientError('')
     const parseRecipient = async () => {
-      if (!recipient) return
-      const trimmedRecipient = recipient.trim()
-      const cleanedRecipient = trimmedRecipient.replace(/^lightning:/i, '')
-      const lowerCaseData = cleanedRecipient.toLowerCase()
-      if (isURLWithLightningQueryString(recipient)) {
-        const url = new URL(recipient)
-        return setRecipient(url.searchParams.get('lightning')!)
+      const classified = classifySendRecipient(recipient)
+      if (classified.kind === 'empty') return
+      if (classified.kind === 'lightning_url') {
+        return setRecipient(classified.lightning)
       }
-      if (isBip21(lowerCaseData)) {
-        const { address, arkAddress, invoice, lnUrl, satoshis, assetId, assetAmount } = decodeBip21(cleanedRecipient)
+      if (classified.kind === 'bip21') {
+        const { address, arkAddress, invoice, lnUrl, satoshis, assetId, assetAmount } = decodeBip21(classified.cleaned)
         if (!address && !arkAddress && !invoice && !lnUrl) return setRecipientError(t('send.unableToParseBip21'))
         if (assetId) {
           const currentAccount = sendInfoRef.current.account
@@ -500,29 +447,29 @@ export default function SendForm() {
         if (satoshis && !isAssetSend) setAmountTextValue(getTextValue(satoshis))
         return
       }
-      if (isValidArkAddress(lowerCaseData)) {
-        return setSendInfo((prev) => ({ ...prev, ...noTarget, recipient, arkAddress: lowerCaseData }))
+      if (classified.kind === 'ark') {
+        return setSendInfo((prev) => ({ ...prev, ...noTarget, recipient, arkAddress: classified.arkAddress }))
       }
-      if (isLightningInvoice(lowerCaseData)) {
+      if (classified.kind === 'error') {
+        if (isAssetSend) return setRecipientError(t('send.assetsOnlyToArkade'))
+        return setRecipientError(
+          classified.errorKey === 'send.invoiceMustHaveAmount'
+            ? t('send.invoiceMustHaveAmount')
+            : t('send.unableToDecodeInvoice'),
+        )
+      }
+      if (classified.kind === 'lightning_invoice') {
         if (isAssetSend) {
           return setRecipientError(t('send.assetsOnlyToArkade'))
         }
-        // Amount from the wallet's own decoder; expiry and chain are re-checked
-        // by the RFQ client before any solver sees the invoice.
-        let satoshis = 0
-        try {
-          satoshis = decodeInvoice(lowerCaseData).amountSats
-        } catch {
-          return setRecipientError(t('send.unableToDecodeInvoice'))
-        }
-        if (!satoshis) return setRecipientError(t('send.invoiceMustHaveAmount'))
+        const { invoice, satoshis } = classified
         setSendInfo((prev) => ({
           ...prev,
           ...noTarget,
           recipient,
-          invoice: lowerCaseData,
+          invoice,
           satoshis,
-          pendingLnSend: lowerCaseData === prev.invoice ? prev.pendingLnSend : undefined,
+          pendingLnSend: invoice === prev.invoice ? prev.pendingLnSend : undefined,
         }))
         setAmountTextValue(getTextValue(satoshis))
         // The field text may be fiat, and cents cannot round-trip sats; this is
@@ -531,23 +478,18 @@ export default function SendForm() {
         setAmountIsReadOnly(true)
         return
       }
-      if (isBTCAddress(recipient)) {
+      if (classified.kind === 'btc_address') {
         if (isAssetSend) {
           return setRecipientError(t('send.assetsOnlyToArkade'))
         }
-        return setSendInfo((prev) => ({ ...prev, ...noTarget, recipient, address: recipient }))
+        return setSendInfo((prev) => ({ ...prev, ...noTarget, recipient, address: classified.address }))
       }
-      if (isArkNote(lowerCaseData)) {
-        try {
-          const { value } = ArkNote.fromString(recipient)
-          setNoteInfo({ note: recipient, satoshis: value })
-          return navigate(Pages.NotesRedeem)
-        } catch (err) {
-          consoleError(err, 'error parsing ark note')
-        }
+      if (classified.kind === 'arknote') {
+        setNoteInfo({ note: classified.note, satoshis: classified.satoshis })
+        return navigate(Pages.NotesRedeem)
       }
-      if (isValidLnUrl(lowerCaseData)) {
-        return setSendInfo((prev) => ({ ...prev, ...noTarget, recipient, lnUrl: lowerCaseData }))
+      if (classified.kind === 'lnurl') {
+        return setSendInfo((prev) => ({ ...prev, ...noTarget, recipient, lnUrl: classified.lnUrl }))
       }
       setRecipientError(t('send.invalidRecipient'))
       setReadyToParse(false)

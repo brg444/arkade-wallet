@@ -34,6 +34,7 @@ import {
   verifiedSignerKey,
   type PredictTerms,
 } from './contracts'
+import { consoleError } from '../logs'
 import { bytesToHex, hexToBytes, xOnly } from './hex'
 import { holderPayoff, settlementOutputs } from './pricing'
 import type { PredictPosition, PredictPositionPhase } from './storage'
@@ -473,7 +474,8 @@ export async function refreshLivePosition(
             const exit = BigInt(pos.exit || Number(profile.exit))
             deskScript = bytesToHex(payoutVtxo(hexToBytes(pos.deskPkHex), serverKey, exit).pkScript)
           }
-        } catch {
+        } catch (err) {
+          consoleError(err, 'Failed to derive Predict desk payout script')
           deskScript = undefined
         }
 
@@ -509,8 +511,9 @@ export async function refreshLivePosition(
                 break
               }
             }
-          } catch {
+          } catch (err) {
             // keep settled phase even if virtual tx fetch fails transiently
+            consoleError(err, 'Failed to fetch Predict settlement virtual transactions')
           }
         }
 
@@ -543,8 +546,9 @@ export async function refreshLivePosition(
                 }
               }
             }
-          } catch {
+          } catch (err) {
             // keep settled phase even if oracle fixing fetch fails transiently
+            consoleError(err, 'Failed to fetch Predict oracle fixing for settled position')
           }
         }
       } else if (

@@ -27,6 +27,7 @@
     "@typescript-eslint/no-explicit-any": ["error", { "ignoreRestArgs": false }],
     "@typescript-eslint/no-unused-vars": ["warn", {}],
     "react-hooks/rules-of-hooks": "error",
+    "react-hooks/exhaustive-deps": "warn",
     "react/hook-use-state": ["error"],
     "react/no-array-index-key": ["error"],
     "react/jsx-boolean-value": ["error"],
@@ -70,15 +71,47 @@
         "src/lib/usdc/**/*.{ts,tsx}",
         "src/hooks/usePredict.ts",
         "src/hooks/useSatoraQuote.ts",
+        "src/providers/announcements.tsx",
+        "src/providers/asp.tsx",
+        "src/providers/assets.tsx",
+        "src/providers/backup.tsx",
+        "src/providers/config.tsx",
+        "src/providers/devMode.tsx",
+        "src/providers/fees.tsx",
+        "src/providers/fiat.tsx",
+        "src/providers/flow.tsx",
+        "src/providers/language.tsx",
+        "src/providers/limits.tsx",
+        "src/providers/navigation.tsx",
+        "src/providers/notifications.tsx",
+        "src/providers/nudge.tsx",
+        "src/providers/options.tsx",
         "src/providers/usdc.tsx",
+        "src/screens/Apps/Dfx/Index.tsx",
         "src/screens/Wallet/Predict/**/*.{ts,tsx}",
         "src/screens/Wallet/PredictSection.tsx",
+        "src/screens/Wallet/Swap/Index.tsx",
         "src/screens/Wallet/Usdc/**/*.{ts,tsx}",
         "src/screens/Wallet/AccountPickerSheet.tsx",
         "src/screens/Wallet/accountSend.ts"
       ],
       "rules": {
         "react-hooks/exhaustive-deps": "error"
+      }
+    },
+    {
+      "files": [
+        "src/lib/passwordCrypto.ts",
+        "src/lib/sendRecipient.ts",
+        "src/lib/sendRouter.ts",
+        "src/lib/predict/**/*.ts",
+        "src/lib/usdc/**/*.ts"
+      ],
+      "parserOptions": {
+        "project": "./tsconfig.json"
+      },
+      "rules": {
+        "@typescript-eslint/no-floating-promises": "error"
       }
     },
     {

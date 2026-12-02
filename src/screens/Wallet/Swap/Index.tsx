@@ -191,7 +191,6 @@ export default function WalletSwap() {
     })
   }, [
     assetMetadataCache,
-    aspInfo.dust,
     aspInfo.network,
     availableAssetBalances,
     availableBalance,
@@ -220,28 +219,40 @@ export default function WalletSwap() {
           .filter((source) => source.rail === 'arbitrum' || source.assetId === arkadeUsdAsset?.assetId)
           .reduce((sum, source) => sum + source.fiatAmount, 0)
       : usdRow?.fiatAmount
-  const usdAsset: SwapAsset | undefined = usdc.available
-    ? {
-        assetId: USD_ACCOUNT_ID,
-        name: Currencies.USD,
-        ticker: Currencies.USD,
-        currency: Currencies.USD,
-        // entered and shown in cents like any USD account; every dollar the
-        // account holds, on whichever rail
-        decimals: 2,
-        balance:
-          normalizeAssetMinorUnits(usdc.balance ?? BigInt(0), USDC_DECIMALS, 2) +
-          (arkadeUsdAsset
-            ? normalizeAssetMinorUnits(assetBalanceAtomic(arkadeUsdAsset), arkadeUsdAsset.decimals, 2)
-            : BigInt(0)),
-        fiatText:
-          usdRow?.hasFiatPrice && usdSwappableFiat !== undefined
-            ? prettyFiatAmount(usdSwappableFiat, config.currency, { bitcoinUnit: config.unit })
-            : undefined,
-        usdPrice: 1,
-        verified: true,
-      }
-    : undefined
+  const usdAsset = useMemo<SwapAsset | undefined>(
+    () =>
+      usdc.available
+        ? {
+            assetId: USD_ACCOUNT_ID,
+            name: Currencies.USD,
+            ticker: Currencies.USD,
+            currency: Currencies.USD,
+            // entered and shown in cents like any USD account; every dollar the
+            // account holds, on whichever rail
+            decimals: 2,
+            balance:
+              normalizeAssetMinorUnits(usdc.balance ?? BigInt(0), USDC_DECIMALS, 2) +
+              (arkadeUsdAsset
+                ? normalizeAssetMinorUnits(assetBalanceAtomic(arkadeUsdAsset), arkadeUsdAsset.decimals, 2)
+                : BigInt(0)),
+            fiatText:
+              usdRow?.hasFiatPrice && usdSwappableFiat !== undefined
+                ? prettyFiatAmount(usdSwappableFiat, config.currency, { bitcoinUnit: config.unit })
+                : undefined,
+            usdPrice: 1,
+            verified: true,
+          }
+        : undefined,
+    [
+      usdc.available,
+      usdc.balance,
+      arkadeUsdAsset,
+      usdRow?.hasFiatPrice,
+      usdSwappableFiat,
+      config.currency,
+      config.unit,
+    ],
+  )
   // the USD account's own USDC alone: what the Satora rail can spend
   const usdArbitrumAsset: SwapAsset | undefined = usdAsset
     ? { ...usdAsset, balance: normalizeAssetMinorUnits(usdc.balance ?? BigInt(0), USDC_DECIMALS, 2) }
@@ -264,9 +275,10 @@ export default function WalletSwap() {
   // an Arkade dollar asked for by its own screen opens as the USD account
   const requestedFromAssetId =
     usdAsset && arkadeUsdAsset && swapFromAssetId === arkadeUsdAsset.assetId ? USD_ACCOUNT_ID : swapFromAssetId
-  const allAssets = usdAsset
-    ? [...swapAssets.filter((asset) => asset.currency !== Currencies.USD), usdAsset]
-    : swapAssets
+  const allAssets = useMemo(
+    () => (usdAsset ? [...swapAssets.filter((asset) => asset.currency !== Currencies.USD), usdAsset] : swapAssets),
+    [swapAssets, usdAsset],
+  )
   const initialFromAssetId = resolveInitialFromAssetId(allAssets, requestedFromAssetId)
   const openedWithPreselectedAsset = useRef(Boolean(swapFromAssetId))
   const [step, setStep] = useState<SwapStep>(swapFromAssetId && initialFromAssetId ? 'compose' : 'select-from')
