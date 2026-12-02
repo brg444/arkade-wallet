@@ -82,7 +82,8 @@ export default function App() {
   const { aspInfo } = useContext(AspContext)
   const { configLoaded } = useContext(ConfigContext)
   const { cover, direction, navigate, screen } = useContext(NavigationContext)
-  const { appIntent, initInfo, resetFlow, sendInfo, setAppIntent, setSendInfo } = useContext(FlowContext)
+  const { appIntent, initInfo, resetFlow, sendInfo, setAppIntent, setSendInfo, usdcEntry, setUsdcEntry } =
+    useContext(FlowContext)
   const { option } = useContext(OptionsContext)
   const {
     authState,
@@ -311,14 +312,28 @@ export default function App() {
     navigate(Pages.AppIntent)
   }, [appIntent, intentReady, navigate, screen, setAppIntent, setSendInfo])
 
+  // Clear one-shot USD entry view once navigation leaves Pages.Usdc rather than on
+  // Usdc mount, so showStoredHome continues to recognize Pages.Usdc + usdcEntry === 'receive'.
+  useEffect(() => {
+    if (screen !== Pages.Usdc && usdcEntry) setUsdcEntry(undefined)
+  }, [screen, usdcEntry, setUsdcEntry])
+
   // `screen` starts at `Init` and Init is what bounces an existing wallet on,
   // so onboarding mounted every boot — invisible, but focusable and read aloud.
   const onboardingIsMoot = hasStoredWallet && authState === 'authenticated' && screen === Pages.Init
+  // Receiving only needs the wallet's public addresses, not live balances or sync completion,
+  // so Receive opens right away even while Home is still syncing from stored figures.
+  const receiveDuringStoredHome =
+    screen === Pages.ReceiveQRCode ||
+    screen === Pages.ReceiveSuccess ||
+    (screen === Pages.Usdc && usdcEntry === 'receive')
   const page =
     isDevAutoInitializing || !(allChecksReady || isNewUser)
       ? Pages.Loading
       : showStoredHome
-        ? Pages.Wallet
+        ? receiveDuringStoredHome
+          ? screen
+          : Pages.Wallet
         : shouldHoldOnLoading
           ? Pages.Loading
           : shouldShowUnlock
@@ -388,7 +403,7 @@ export default function App() {
 
   return (
     // Busy while Home shows the stored figures: what is on screen is not yet the loaded wallet.
-    <div className='page' data-testid='app' aria-busy={showStoredHome || undefined}>
+    <div className='page' data-testid='app' aria-busy={(showStoredHome && !receiveDuringStoredHome) || undefined}>
       {usesDesktopWalletShell ? (
         <>
           <DesktopWalletShell page={page} logoVisible={!bootAnimActive} />

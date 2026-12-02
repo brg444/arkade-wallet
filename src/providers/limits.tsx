@@ -1,5 +1,4 @@
 import { ReactNode, createContext, useCallback, useContext, useMemo } from 'react'
-import { WalletContext } from './wallet'
 import { AspContext } from './asp'
 
 enum TxType {
@@ -53,10 +52,9 @@ export const LimitsContext = createContext<LimitsContextProps>({
 
 export const LimitsProvider = ({ children }: { children: ReactNode }) => {
   const { aspInfo } = useContext(AspContext)
-  const { svcWallet } = useContext(WalletContext)
 
   const limits = useMemo<LimitTxTypes>(() => {
-    if (!aspInfo.network || !svcWallet) {
+    if (!aspInfo.network) {
       return {
         utxo: { min: 0, max: -1 },
         vtxo: { min: 0, max: -1 },
@@ -80,7 +78,6 @@ export const LimitsProvider = ({ children }: { children: ReactNode }) => {
     aspInfo.vtxoMinAmount,
     aspInfo.vtxoMaxAmount,
     aspInfo.dust,
-    svcWallet,
   ])
 
   /**
