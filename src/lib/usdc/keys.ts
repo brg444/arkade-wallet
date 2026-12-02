@@ -19,8 +19,16 @@ export interface UsdcSession {
   address: string
   /** 32-byte secp256k1 key at {@link EVM_DERIVATION_PATH}. */
   privateKey: Uint8Array
-  /** BIP-32 root as xprv, handed to Satora, which never persists it. */
-  rootXprv: string
+  /** 64-byte BIP-39 master seed kept as wipeable bytes; xprv is derived lazily on demand. */
+  masterSeed: Uint8Array
+}
+
+/** Derives the BIP-32 root xprv lazily for Satora without keeping an unwipeable string on the session. */
+export const deriveSessionRootXprv = (session: UsdcSession): string => {
+  if (session.masterSeed.length === 0 || session.masterSeed.every((byte) => byte === 0)) {
+    throw new Error('USDC session seed is unavailable')
+  }
+  return HDKey.fromMasterSeed(session.masterSeed).privateExtendedKey
 }
 
 export const toChecksumAddress = (address: string): string => {
@@ -53,10 +61,15 @@ export const isValidEvmAddress = (value: string): boolean => {
 
 export const deriveUsdcSession = (mnemonic: string): UsdcSession => {
   if (!validateMnemonic(mnemonic, wordlist)) throw new Error('Invalid mnemonic phrase')
-  const root = HDKey.fromMasterSeed(mnemonicToSeedSync(mnemonic))
-  const privateKey = root.derive(EVM_DERIVATION_PATH).privateKey
-  if (!privateKey) throw new Error('BIP32 derivation yielded no private key')
-  return { address: evmAddressFromPrivateKey(privateKey), privateKey, rootXprv: root.privateExtendedKey }
+  const masterSeed = new Uint8Array(mnemonicToSeedSync(mnemonic))
+  const root = HDKey.fromMasterSeed(masterSeed)
+  const derivedKey = root.derive(EVM_DERIVATION_PATH).privateKey
+  if (!derivedKey) {
+    masterSeed.fill(0)
+    throw new Error('BIP32 derivation yielded no private key')
+  }
+  const privateKey = new Uint8Array(derivedKey)
+  return { address: evmAddressFromPrivateKey(privateKey), privateKey, masterSeed }
 }
 
 // Memory only, like the Nostr backup key: set on unlock, dropped on lock and
@@ -64,16 +77,22 @@ export const deriveUsdcSession = (mnemonic: string): UsdcSession => {
 let session: UsdcSession | undefined
 const listeners = new Set<(session: UsdcSession | undefined) => void>()
 
+const wipeSession = (target: UsdcSession | undefined): void => {
+  if (!target) return
+  target.privateKey.fill(0)
+  target.masterSeed.fill(0)
+}
+
 export const setUsdcSessionFromMnemonic = (mnemonic: string): void => {
   const next = deriveUsdcSession(mnemonic)
   // a session being replaced is wiped like one being cleared
-  if (session) session.privateKey.fill(0)
+  wipeSession(session)
   session = next
   listeners.forEach((listener) => listener(session))
 }
 
 export const clearUsdcSession = (): void => {
-  if (session) session.privateKey.fill(0)
+  wipeSession(session)
   session = undefined
   // the Satora client holds the same root; it goes with the session
   forgetSatoraSession()

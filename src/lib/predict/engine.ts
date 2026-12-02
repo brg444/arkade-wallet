@@ -234,8 +234,10 @@ export function createLivePredictEngine(config: PredictConfig, svcWallet: IWalle
         throw new Error('Wallet address belongs to a different Arkade server')
       }
 
-      const payoutKey = xOnly(decoded.vtxoTaprootKey)
       const signerKey = verifiedSignerKey(input.holderAddress, input.holderPubkey, client.serverKey, profile.exit)
+      if (!signerKey) {
+        throw new Error('Wallet address does not match expected Predict signer key')
+      }
       const rfqId = randomRfqId()
       const request: PredictRfqRequest = {
         v: 1,
@@ -248,7 +250,7 @@ export function createLivePredictEngine(config: PredictConfig, svcWallet: IWalle
           kind: input.kind,
           strike: input.lineCents,
           expiry: input.expiry,
-          holder_pubkey: bytesToHex(signerKey ?? payoutKey),
+          holder_pubkey: bytesToHex(signerKey),
           holder_pk_script: bytesToHex(decoded.pkScript),
         },
       }
@@ -329,8 +331,7 @@ export function createLivePredictEngine(config: PredictConfig, svcWallet: IWalle
             deadline: BigInt(q.profile.deadline),
             exit: profile.exit,
             writerPk: hexToBytes(q.profile.writer_pubkey),
-            holderPk: signerKey ?? payoutKey,
-            holderPayoutKey: signerKey ? undefined : payoutKey,
+            holderPk: signerKey,
             oraclePk: hexToBytes(q.profile.oracle_pubkey),
             backupPk: hexToBytes(q.profile.backup_pubkey),
             voidAfter: BigInt(q.profile.void_after),
@@ -413,9 +414,8 @@ export function createLivePredictEngine(config: PredictConfig, svcWallet: IWalle
             (async () => {
               const { client } = await connectPredictClient(config.profile)
               if (!client.emulatorKey) return
-              const decoded = ArkAddress.decode(holderAddress)
-              const payoutKey = xOnly(decoded.vtxoTaprootKey)
               const signerKey = verifiedSignerKey(holderAddress, holderPubkey, client.serverKey, BigInt(quote.exit))
+              if (!signerKey) return
               const bound = bindPredictContracts({
                 kind: quote.kind,
                 strike: BigInt(quote.lineCents),
@@ -425,8 +425,7 @@ export function createLivePredictEngine(config: PredictConfig, svcWallet: IWalle
                 deadline: BigInt(quote.deadline),
                 exit: BigInt(quote.exit),
                 writerPk: hexToBytes(quote.deskPkHex),
-                holderPk: signerKey ?? payoutKey,
-                holderPayoutKey: signerKey ? undefined : payoutKey,
+                holderPk: signerKey,
                 oraclePk: hexToBytes(quote.oraclePkHex),
                 backupPk: hexToBytes(quote.backupPkHex),
                 voidAfter: BigInt(quote.voidAfter),

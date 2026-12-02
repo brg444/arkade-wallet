@@ -72,6 +72,11 @@ export const translations = {
     apps: {
       dfx: 'DFX',
       dfxConnectionFailed: 'Failed to connect to DFX. Please go back and try again.',
+      dfxConsentAddress: 'Address to verify: {address}',
+      dfxConsentBody:
+        'DFX (app.dfx.swiss) asks you to sign an ownership message with your Arkade address before opening. Only continue if you trust DFX with this login proof.',
+      dfxConsentContinue: 'Sign and open DFX',
+      dfxConsentTitle: 'Connect to DFX',
     },
     backup: {
       backupFailed: 'Backup to Nostr failed',
@@ -930,6 +935,8 @@ export const translations = {
       insufficientSettling: 'Only {available} sats available right now ({amount} sats settling).',
       insufficientSwapLocked: 'Only {available} sats available right now ({amount} sats in a swap).',
       introBody: 'Pick a 5-minute close and call whether Bitcoin finishes above or below the current price.',
+      introCustodyNote:
+        'Filled vaults settle cooperatively via the Arkade server and emulator. If both stay unavailable past the fallback delay, a pinned recovery backup key can sweep unrolled vaults.',
       introPaid: 'It settles on its own. Call it wrong and the desk keeps your stake.',
       introPaidTitle: 'Get paid at the close',
       introPick: 'Higher or lower than the price to beat.',
@@ -1163,6 +1170,11 @@ export const translations = {
     apps: {
       dfx: 'DFX',
       dfxConnectionFailed: 'No se pudo conectar con DFX. Vuelve atrás e inténtalo de nuevo.',
+      dfxConsentAddress: 'Dirección a verificar: {address}',
+      dfxConsentBody:
+        'DFX (app.dfx.swiss) pide firmar un mensaje de propiedad con tu dirección de Arkade antes de abrir. Continúa solo si confías en DFX con esta prueba de acceso.',
+      dfxConsentContinue: 'Firmar y abrir DFX',
+      dfxConsentTitle: 'Conectar con DFX',
     },
     backup: {
       backupFailed: 'El respaldo a Nostr falló',
@@ -2028,6 +2040,8 @@ export const translations = {
       insufficientSettling: 'Solo tienes {available} sats disponibles ahora ({amount} sats liquidándose).',
       insufficientSwapLocked: 'Solo tienes {available} sats disponibles ahora ({amount} sats en un intercambio).',
       introBody: 'Elige un cierre de 5 minutos y predice si Bitcoin termina por encima o por debajo del precio actual.',
+      introCustodyNote:
+        'Las bóvedas completadas se liquidan cooperativamente mediante el servidor Arkade y el emulador. Si ambos permanecen no disponibles tras el plazo de respaldo, una clave de recuperación fijada puede retirar las bóvedas desplegadas.',
       introPaid: 'Se liquida sola. Si fallas, la mesa se queda con tu apuesta.',
       introPaidTitle: 'Cobra al cierre',
       introPick: 'Por encima o por debajo del precio a superar.',
@@ -2264,6 +2278,11 @@ export const translations = {
     apps: {
       dfx: 'DFX',
       dfxConnectionFailed: 'Não foi possível conectar à DFX. Volte e tente novamente.',
+      dfxConsentAddress: 'Endereço a verificar: {address}',
+      dfxConsentBody:
+        'A DFX (app.dfx.swiss) solicita a assinatura de uma mensagem de propriedade com seu endereço Arkade antes de abrir. Continue apenas se confiar na DFX com esta prova de acesso.',
+      dfxConsentContinue: 'Assinar e abrir DFX',
+      dfxConsentTitle: 'Conectar à DFX',
     },
     backup: {
       backupFailed: 'Falha no backup do Nostr',
@@ -3125,6 +3144,8 @@ export const translations = {
       insufficientSettling: 'Apenas {available} sats disponíveis agora ({amount} sats liquidando).',
       insufficientSwapLocked: 'Apenas {available} sats disponíveis agora ({amount} sats em um swap).',
       introBody: 'Escolha um fechamento de 5 minutos e preveja se o Bitcoin termina acima ou abaixo do preço atual.',
+      introCustodyNote:
+        'Os cofres preenchidos são liquidados cooperativamente pelo servidor Arkade e pelo emulador. Se ambos ficarem indisponíveis após o prazo de contingência, uma chave de recuperação fixada pode resgatar cofres desenrolados.',
       introPaid: 'Liquida sozinha. Se errar, a mesa fica com a sua aposta.',
       introPaidTitle: 'Receba no fechamento',
       introPick: 'Acima ou abaixo do preço a superar.',

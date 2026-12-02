@@ -15,7 +15,8 @@ import Text, { TextSecondary } from '../../components/Text'
 import SegmentedControl from '../../components/SegmentedControl'
 import { DevModeContext } from '../../providers/devMode'
 import { OnboardStaggerContainer, OnboardStaggerChild } from '../../components/OnboardLoadIn'
-import { deriveNostrKeyFromMnemonic } from '../../lib/mnemonic'
+import { deriveNostrBackupKeyFromMnemonic, deriveNostrKeyFromMnemonic } from '../../lib/mnemonic'
+import { deriveNostrBackupKeyFromPrivateKey } from '../../lib/privateKey'
 import { AspContext } from '../../providers/asp'
 import InputNsec from '../../components/InputNsec'
 import { getRecoveryWord, parseRecoveryInput } from '../../lib/recoveryInput'
@@ -89,6 +90,7 @@ export default function InitRestore() {
     if ((!mnemonic && !privateKey) || restoring) return
     setRestoring(true)
     let seckey: Uint8Array
+    let legacySeckey: Uint8Array
     if (mnemonic) {
       setInitInfo({
         mnemonic,
@@ -101,12 +103,14 @@ export default function InitRestore() {
         aspInfo.network !== 'mutinynet' &&
         aspInfo.network !== 'signet' &&
         aspInfo.network !== 'regtest'
-      seckey = deriveNostrKeyFromMnemonic(mnemonic, isNet)
+      seckey = deriveNostrBackupKeyFromMnemonic(mnemonic, isNet)
+      legacySeckey = deriveNostrKeyFromMnemonic(mnemonic, isNet)
     } else {
       setInitInfo({ privateKey, password: defaultPassword, restoring: true })
-      seckey = privateKey!
+      seckey = deriveNostrBackupKeyFromPrivateKey(privateKey!)
+      legacySeckey = privateKey!
     }
-    restore(seckey)
+    restore(seckey, legacySeckey)
       .catch((err) => consoleError(err, 'Error restoring from nostr'))
       .finally(() => setRestoreDone(true))
   }

@@ -1,6 +1,14 @@
 import { describe, expect, it, beforeEach } from 'vitest'
-import { setMnemonic, getMnemonic, hasMnemonic, deriveNostrKeyFromMnemonic } from '../../lib/mnemonic'
-import { NSEC_STORAGE_KEY } from '@/lib/storageKeys'
+import {
+  setMnemonic,
+  getMnemonic,
+  hasMnemonic,
+  deriveNostrKeyFromMnemonic,
+  deriveNostrBackupKeyFromMnemonic,
+  needsMnemonicKdfUpgrade,
+} from '../../lib/mnemonic'
+import { PASSWORD_KDF_V2_PREFIX } from '../../lib/passwordCrypto'
+import { MNEMONIC_STORAGE_KEY, NSEC_STORAGE_KEY } from '@/lib/storageKeys'
 import { MnemonicIdentity, toXOnlySignerHex } from '@arkade-os/sdk'
 import { getPublicKey } from 'nostr-tools'
 import { hex } from '@scure/base'
@@ -76,6 +84,50 @@ describe('mnemonic storage', () => {
       const identity = MnemonicIdentity.fromMnemonic(testMnemonic, { isMainnet })
       const identityPubkey = toXOnlySignerHex(hex.encode(await identity.compressedPublicKey()))
       expect(getPublicKey(deriveNostrKeyFromMnemonic(testMnemonic, isMainnet))).toBe(identityPubkey)
+    })
+  })
+
+  describe('deriveNostrBackupKeyFromMnemonic (#21) & PBKDF2 v2 (#20)', () => {
+    it.each([true, false])(
+      'derives a dedicated backup pubkey distinct from the wallet identity (mainnet: %s)',
+      async (isMainnet) => {
+        const identity = MnemonicIdentity.fromMnemonic(testMnemonic, { isMainnet })
+        const identityPubkey = toXOnlySignerHex(hex.encode(await identity.compressedPublicKey()))
+        const backupKey = deriveNostrBackupKeyFromMnemonic(testMnemonic, isMainnet)
+        expect(backupKey).toHaveLength(32)
+        expect(getPublicKey(backupKey)).not.toBe(identityPubkey)
+      },
+    )
+
+    it('stores new password-encrypted mnemonics with the 600k pbkdf2v2 prefix and still decrypts legacy 100k blobs', async () => {
+      await setMnemonic(testMnemonic, testPassword)
+      expect(localStorage.getItem(MNEMONIC_STORAGE_KEY)?.startsWith(PASSWORD_KDF_V2_PREFIX)).toBe(true)
+      expect(needsMnemonicKdfUpgrade()).toBe(false)
+
+      // Synthesize a legacy 100,000-iteration raw base64 blob and verify backward-compatible decryption.
+      const salt = crypto.getRandomValues(new Uint8Array(16))
+      const iv = crypto.getRandomValues(new Uint8Array(12))
+      const keyMat = await crypto.subtle.importKey('raw', new TextEncoder().encode(testPassword), 'PBKDF2', false, [
+        'deriveKey',
+      ])
+      const key = await crypto.subtle.deriveKey(
+        { name: 'PBKDF2', salt, iterations: 100_000, hash: 'SHA-256' },
+        keyMat,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt'],
+      )
+      const encrypted = new Uint8Array(
+        await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(testMnemonic)),
+      )
+      const combined = new Uint8Array(salt.length + iv.length + encrypted.length)
+      combined.set(salt, 0)
+      combined.set(iv, 16)
+      combined.set(encrypted, 28)
+      localStorage.setItem(MNEMONIC_STORAGE_KEY, btoa(String.fromCharCode(...combined)))
+
+      expect(needsMnemonicKdfUpgrade()).toBe(true)
+      await expect(getMnemonic(testPassword)).resolves.toBe(testMnemonic)
     })
   })
 })

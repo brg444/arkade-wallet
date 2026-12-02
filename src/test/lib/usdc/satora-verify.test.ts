@@ -457,7 +457,7 @@ describe('Satora USD -> BTC Permit2 & creation-term pinning (#15)', () => {
   const SESSION: UsdcSession = {
     address: ACCOUNT_ADDRESS,
     privateKey: ACCOUNT_KEY,
-    rootXprv: 'xprv-test',
+    masterSeed: new Uint8Array(64).fill(0x44),
   }
   const ARK_TARGET = 'ark1qwalletreceiveaddress'
   const SOURCE_AMOUNT = BigInt(100_000_000)

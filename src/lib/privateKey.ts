@@ -1,7 +1,19 @@
+import { hkdf } from '@noble/hashes/hkdf.js'
+import { sha256 } from '@noble/hashes/sha2.js'
 import { getPublicKey, nip19 } from 'nostr-tools'
 import { defaultPassword } from './constants'
 import { decryptWithDeviceKey, encryptWithDeviceKey, isDeviceKeyCiphertext } from './deviceKey'
+import { decryptWithPassword, encryptWithPassword, isLegacyPbkdf2Ciphertext } from './passwordCrypto'
 import { MNEMONIC_STORAGE_KEY, NSEC_STORAGE_KEY } from './storageKeys'
+
+const NOSTR_BACKUP_HKDF_SALT = Uint8Array.from(new TextEncoder().encode('arkade-nostr-backup-v1'))
+const NOSTR_BACKUP_HKDF_INFO = Uint8Array.from(new TextEncoder().encode('nsec'))
+
+/** Derives a dedicated Nostr backup key from an nsec private key via HKDF-SHA256. */
+export const deriveNostrBackupKeyFromPrivateKey = (privateKey: Uint8Array): Uint8Array => {
+  if (invalidPrivateKey(privateKey)) throw new Error('Invalid private key')
+  return hkdf(sha256, Uint8Array.from(privateKey), NOSTR_BACKUP_HKDF_SALT, NOSTR_BACKUP_HKDF_INFO, 32)
+}
 
 export const invalidPrivateKey = (key: Uint8Array): string => {
   if (key.length === 0) return ''
@@ -42,6 +54,10 @@ export const isLegacyEncryptedPrivateKey = (): boolean => {
   return stored !== null && !isDeviceKeyCiphertext(stored)
 }
 
+export const needsPrivateKeyKdfUpgrade = (): boolean => {
+  return isLegacyPbkdf2Ciphertext(getEncryptedPrivateKey())
+}
+
 export const getPrivateKey = async (password: string): Promise<Uint8Array> => {
   const encryptedPrivateKey = getEncryptedPrivateKey()
   if (!encryptedPrivateKey) throw new Error('No encrypted private key found')
@@ -49,7 +65,7 @@ export const getPrivateKey = async (password: string): Promise<Uint8Array> => {
     if (password !== defaultPassword) throw new Error('Invalid password')
     return decryptWithDeviceKey(encryptedPrivateKey)
   }
-  return decryptPrivateKey(encryptedPrivateKey, password)
+  return decryptWithPassword(encryptedPrivateKey, password)
 }
 
 export const setPrivateKey = async (privateKey: Uint8Array, password: string): Promise<void> => {
@@ -57,7 +73,7 @@ export const setPrivateKey = async (privateKey: Uint8Array, password: string): P
     const encryptedPrivateKey =
       password === defaultPassword
         ? await encryptWithDeviceKey(privateKey)
-        : await encryptPrivateKey(privateKey, password)
+        : await encryptWithPassword(privateKey, password)
     storeEncryptedPrivateKey(encryptedPrivateKey)
     localStorage.removeItem(MNEMONIC_STORAGE_KEY)
   } catch (error) {
@@ -100,98 +116,4 @@ const getEncryptedPrivateKey = (): string | null => {
     console.error('Failed to retrieve encrypted private key:', error)
     return null
   }
-}
-
-const encryptPrivateKey = async (privateKey: Uint8Array, password: string): Promise<string> => {
-  // Convert password to key material
-  const encoder = new TextEncoder()
-  const keyMaterial = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, [
-    'deriveBits',
-    'deriveKey',
-  ])
-
-  // Generate salt
-  const salt = crypto.getRandomValues(new Uint8Array(16))
-
-  // Derive key
-  const key = await crypto.subtle.deriveKey(
-    {
-      name: 'PBKDF2',
-      salt,
-      iterations: 100000,
-      hash: 'SHA-256',
-    },
-    keyMaterial,
-    { name: 'AES-GCM', length: 256 },
-    true,
-    ['encrypt'],
-  )
-
-  // Generate IV
-  const iv = crypto.getRandomValues(new Uint8Array(12))
-
-  // Encrypt
-  const encrypted = await crypto.subtle.encrypt(
-    {
-      name: 'AES-GCM',
-      iv,
-    },
-    key,
-    privateKey as Uint8Array<ArrayBuffer>,
-  )
-
-  // Combine salt, IV, and encrypted data
-  const combined = new Uint8Array(salt.length + iv.length + encrypted.byteLength)
-  combined.set(salt)
-  combined.set(iv, salt.length)
-  combined.set(new Uint8Array(encrypted), salt.length + iv.length)
-
-  // Convert to base64
-  return btoa(String.fromCharCode(...combined))
-}
-
-const decryptPrivateKey = async (encryptedPrivateKey: string, password: string): Promise<Uint8Array> => {
-  // Convert base64 to Uint8Array
-  const combined = new Uint8Array(
-    atob(encryptedPrivateKey)
-      .split('')
-      .map((c) => c.charCodeAt(0)),
-  )
-
-  // Extract salt, IV, and encrypted data
-  const salt = combined.slice(0, 16)
-  const iv = combined.slice(16, 28)
-  const encrypted = combined.slice(28)
-
-  // Convert password to key material
-  const encoder = new TextEncoder()
-  const keyMaterial = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, [
-    'deriveBits',
-    'deriveKey',
-  ])
-
-  // Derive key
-  const key = await crypto.subtle.deriveKey(
-    {
-      name: 'PBKDF2',
-      salt,
-      iterations: 100000,
-      hash: 'SHA-256',
-    },
-    keyMaterial,
-    { name: 'AES-GCM', length: 256 },
-    true,
-    ['decrypt'],
-  )
-
-  const decrypted = await crypto.subtle.decrypt(
-    {
-      name: 'AES-GCM',
-      iv,
-    },
-    key,
-    encrypted,
-  )
-
-  return new Uint8Array(decrypted)
 }

@@ -3,6 +3,7 @@ import InputPassword from './InputPassword'
 import FlexCol from './FlexCol'
 import CheckList from './CheckList'
 import { StrengthBars, calcStrength } from './Strength'
+import { MIN_USER_PASSWORD_LENGTH } from '../lib/passwordCrypto'
 import { useTranslation } from '../providers/language'
 
 interface NewPasswordProps {
@@ -18,9 +19,22 @@ export default function NewPassword({ onNewPassword, setLabel }: NewPasswordProp
   const [strength, setStrength] = useState(0)
 
   useEffect(() => {
-    onNewPassword(password === confirm ? password : null)
-    if (!password) return setLabel(t('components.noPasswordYolo'))
-    if (password !== confirm) return setLabel(t('components.passwordsMustMatch'))
+    if (!password && !confirm) {
+      onNewPassword('')
+      setLabel(t('components.noPasswordYolo'))
+      return
+    }
+    if (password.length < MIN_USER_PASSWORD_LENGTH) {
+      onNewPassword(null)
+      setLabel(t('components.passwordMinChars'))
+      return
+    }
+    if (password !== confirm) {
+      onNewPassword(null)
+      setLabel(t('components.passwordsMustMatch'))
+      return
+    }
+    onNewPassword(password)
     setLabel(t('components.savePassword'))
   }, [password, confirm])
 

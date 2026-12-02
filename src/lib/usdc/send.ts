@@ -161,11 +161,21 @@ export const computeCirclePaymasterMaxFee = ({
   return (maxEthWei * ethUsdPrice * CIRCLE_PAYMASTER_SURCHARGE_NUM + scale - BigInt(1)) / scale
 }
 
+const cachedViemSigners = new WeakMap<Uint8Array, ReturnType<typeof privateKeyToAccount>>()
+
+const signerForSession = (session: UsdcSession): ReturnType<typeof privateKeyToAccount> => {
+  const existing = cachedViemSigners.get(session.privateKey)
+  if (existing) return existing
+  const created = privateKeyToAccount(toHex(session.privateKey))
+  cachedViemSigners.set(session.privateKey, created)
+  return created
+}
+
 const buildClients = async (session: UsdcSession) => {
   const { rpcUrl, bundlerUrl } = usdcConfig()
   if (!bundlerUrl) throw new UsdcSendUnavailable()
   const publicClient = createPublicClient({ chain: arbitrum, transport: http(rpcUrl) })
-  const signer = privateKeyToAccount(toHex(session.privateKey))
+  const signer = signerForSession(session)
   const account = await createKernelAccount(publicClient, {
     eip7702Account: signer,
     entryPoint,

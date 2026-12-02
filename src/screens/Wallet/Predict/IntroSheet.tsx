@@ -66,6 +66,9 @@ export default function IntroSheet({ isOpen, onClose }: { isOpen: boolean; onClo
             </div>
           ))}
         </div>
+        <p className='predict-note mt-3' data-testid='predict-intro-custody-note'>
+          {t('predict.introCustodyNote')}
+        </p>
         <div className='mt-4'>
           <Button
             label={t('predict.introStart')}

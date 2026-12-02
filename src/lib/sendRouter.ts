@@ -227,6 +227,12 @@ export const quoteIsForThisInvoice = (quote: Pick<RouteQuote, 'meta'>, invoice: 
   }
 }
 
+/** Unix seconds when a swap-rail lockup becomes refundable, when present on the quote. */
+export const quoteRefundLocktime = (quote?: Pick<RouteQuote, 'meta'>): number | undefined => {
+  const value = quote?.meta?.refundLocktime
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+}
+
 /** What an on-chain send really costs, asked before the sign screen commits to a
  *  total. `calcOnchainOutputFee()` is the collaborative exit's fee and no other
  *  rail's, so pricing the screen with it leaves {@link quoteIsForThisSend} a
@@ -235,12 +241,20 @@ export const previewOnchainCost = async (
   router: PaymentRouter,
   address: string,
   amount: number,
-): Promise<Pick<RouteQuote, 'amount' | 'fee' | 'total'> | undefined> => {
+): Promise<(Pick<RouteQuote, 'amount' | 'fee' | 'total'> & { refundLocktime?: number }) | undefined> => {
   for (const option of await router.options({ raw: address, amount })) {
     try {
       const quote = await option.quote()
       // A rail paying something else is not the one being priced.
-      if (quote.amount === amount) return { amount: quote.amount, fee: quote.fee, total: quote.total }
+      if (quote.amount === amount) {
+        const refundLocktime = quoteRefundLocktime(quote)
+        return {
+          amount: quote.amount,
+          fee: quote.fee,
+          total: quote.total,
+          ...(refundLocktime === undefined ? {} : { refundLocktime }),
+        }
+      }
     } catch (err) {
       // Not left to the spend: it can reach a different answer, and then the
       // screen is committed to this pass's price with nobody having logged why.

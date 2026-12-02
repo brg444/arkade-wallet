@@ -3,6 +3,7 @@ import { mnemonicToSeedSync, validateMnemonic } from '@scure/bip39'
 import { wordlist } from '@scure/bip39/wordlists/english'
 import { defaultPassword } from './constants'
 import { decryptWithDeviceKey, encryptWithDeviceKey, isDeviceKeyCiphertext } from './deviceKey'
+import { decryptWithPassword, encryptWithPassword, isLegacyPbkdf2Ciphertext } from './passwordCrypto'
 import { MNEMONIC_STORAGE_KEY, NSEC_STORAGE_KEY } from './storageKeys'
 
 export const hasMnemonic = (): boolean => {
@@ -14,11 +15,14 @@ export const isLegacyEncryptedMnemonic = (): boolean => {
   return stored !== null && !isDeviceKeyCiphertext(stored)
 }
 
+export const needsMnemonicKdfUpgrade = (): boolean => {
+  return isLegacyPbkdf2Ciphertext(localStorage.getItem(MNEMONIC_STORAGE_KEY))
+}
+
 export const setMnemonic = async (mnemonic: string, password: string): Promise<void> => {
+  const bytes = new TextEncoder().encode(mnemonic)
   const encrypted =
-    password === defaultPassword
-      ? await encryptWithDeviceKey(new TextEncoder().encode(mnemonic))
-      : await encryptMnemonic(mnemonic, password)
+    password === defaultPassword ? await encryptWithDeviceKey(bytes) : await encryptWithPassword(bytes, password)
   localStorage.setItem(MNEMONIC_STORAGE_KEY, encrypted)
   localStorage.removeItem(NSEC_STORAGE_KEY)
 }
@@ -36,15 +40,13 @@ export const getMnemonic = async (password: string): Promise<string> => {
     if (password !== defaultPassword) throw new Error('Invalid password')
     return new TextDecoder().decode(await decryptWithDeviceKey(encrypted))
   }
-  return decryptMnemonic(encrypted, password)
+  return new TextDecoder().decode(await decryptWithPassword(encrypted, password))
 }
 
 /**
- * Derives a 32-byte private key from a mnemonic using BIP86 Taproot path.
- * Used for Nostr backup operations (NIP-44 encryption needs raw seckey).
- * Note: this path (m/86'/coinType'/0'/0/0) matches MnemonicIdentity — the Nostr
- * backup key IS the wallet signing key, a deliberate tradeoff matching legacy
- * raw-privkey behavior where the same key served both purposes.
+ * Legacy Nostr backup key at BIP86 Taproot path (m/86'/coinType'/0'/0/0).
+ * Kept strictly for reading older backups published before key separation;
+ * new backups use {@link deriveNostrBackupKeyFromMnemonic}.
  */
 export const deriveNostrKeyFromMnemonic = (mnemonic: string, isMainnet: boolean): Uint8Array => {
   if (!validateMnemonic(mnemonic, wordlist)) {
@@ -58,59 +60,19 @@ export const deriveNostrKeyFromMnemonic = (mnemonic: string, isMainnet: boolean)
   return derived.privateKey
 }
 
-const encryptMnemonic = async (mnemonic: string, password: string): Promise<string> => {
-  const encoder = new TextEncoder()
-  const keyMaterial = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, [
-    'deriveBits',
-    'deriveKey',
-  ])
-
-  const salt = crypto.getRandomValues(new Uint8Array(16))
-
-  const key = await crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' },
-    keyMaterial,
-    { name: 'AES-GCM', length: 256 },
-    true,
-    ['encrypt'],
-  )
-
-  const iv = crypto.getRandomValues(new Uint8Array(12))
-  const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(mnemonic))
-
-  const combined = new Uint8Array(salt.length + iv.length + encrypted.byteLength)
-  combined.set(salt)
-  combined.set(iv, salt.length)
-  combined.set(new Uint8Array(encrypted), salt.length + iv.length)
-
-  return btoa(String.fromCharCode(...combined))
-}
-
-const decryptMnemonic = async (encryptedMnemonic: string, password: string): Promise<string> => {
-  const combined = new Uint8Array(
-    atob(encryptedMnemonic)
-      .split('')
-      .map((c) => c.charCodeAt(0)),
-  )
-
-  const salt = combined.slice(0, 16)
-  const iv = combined.slice(16, 28)
-  const encrypted = combined.slice(28)
-
-  const encoder = new TextEncoder()
-  const keyMaterial = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, [
-    'deriveBits',
-    'deriveKey',
-  ])
-
-  const key = await crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' },
-    keyMaterial,
-    { name: 'AES-GCM', length: 256 },
-    true,
-    ['decrypt'],
-  )
-
-  const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, encrypted)
-  return new TextDecoder().decode(decrypted)
+/**
+ * Dedicated Nostr backup key at NIP-06 path (m/44'/1237'/coinType'/0/0),
+ * separated from the wallet's BIP86 Arkade/Bitcoin identity key so relay
+ * observers cannot link Nostr backup events to wallet addresses.
+ */
+export const deriveNostrBackupKeyFromMnemonic = (mnemonic: string, isMainnet: boolean): Uint8Array => {
+  if (!validateMnemonic(mnemonic, wordlist)) {
+    throw new Error('Invalid mnemonic phrase')
+  }
+  const seed = mnemonicToSeedSync(mnemonic)
+  const masterNode = HDKey.fromMasterSeed(seed)
+  const account = isMainnet ? 0 : 1
+  const derived = masterNode.derive(`m/44'/1237'/${account}'/0/0`)
+  if (!derived.privateKey) throw new Error('BIP32 derivation yielded no private key')
+  return derived.privateKey
 }

@@ -81,7 +81,7 @@ vi.mock('@zerodev/sdk/constants', () => ({
 const session: UsdcSession = {
   address: '0x9858EfFD232B4033E47d90003D41EC34EcaEda94',
   privateKey: new Uint8Array(32).fill(7),
-  rootXprv: 'xprv-test',
+  masterSeed: new Uint8Array(64).fill(9),
 }
 const recipient = '0x1111111111111111111111111111111111111111'
 

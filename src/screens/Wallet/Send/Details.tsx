@@ -8,7 +8,7 @@ import { WalletContext } from '../../../providers/wallet'
 import { AspContext } from '../../../providers/asp'
 import { SwapsContext } from '../../../providers/swaps'
 import { defaultFee } from '../../../lib/constants'
-import { prettyLongText, prettyNumber } from '../../../lib/format'
+import { prettyDate, prettyLongText, prettyNumber } from '../../../lib/format'
 import { toast } from 'sonner'
 import SheetPage from '../../../components/SheetPage'
 import SendProgress from '../../../components/SendProgress'
@@ -25,6 +25,7 @@ import {
   previewOnchainCost,
   quoteIsForThisInvoice,
   quoteIsForThisSend,
+  quoteRefundLocktime,
   withinPricingBudget,
 } from '../../../lib/sendRouter'
 import { extractError } from '../../../lib/error'
@@ -157,10 +158,12 @@ export default function SendDetails() {
     const total = pendingLnSend ? pendingLnSend.total : satoshis
     const amount = destinationType === 'mainnet' ? satoshis - calcOnchainOutputFee() : satoshis
     const fees = total - amount > 0 ? total - amount : 0
+    const refundLocktime = destinationType === 'lightning' ? quoteRefundLocktime(pendingLnSend) : undefined
     setDetails({
       destination,
       direction,
       fees,
+      refundDeadline: refundLocktime ? prettyDate(refundLocktime) : undefined,
       satoshis: amount,
       total,
     })
@@ -176,12 +179,25 @@ export default function SendDetails() {
     if (!pricing || !details?.destination || !details.satoshis) return
     let live = true
     const asked = details.satoshis
-    type Priced = { cost: Pick<RouteQuote, 'amount' | 'fee' | 'total'>; most?: number }
+    type Priced = {
+      cost: Pick<RouteQuote, 'amount' | 'fee' | 'total'> & { refundLocktime?: number }
+      most?: number
+    }
     const settle = (priced?: Priced) => {
       if (!live) return
       const cost = priced?.cost
       if (cost)
-        setDetails((prev) => (prev ? { ...prev, satoshis: cost.amount, fees: cost.fee, total: cost.total } : prev))
+        setDetails((prev) =>
+          prev
+            ? {
+                ...prev,
+                satoshis: cost.amount,
+                fees: cost.fee,
+                total: cost.total,
+                refundDeadline: cost.refundLocktime ? prettyDate(cost.refundLocktime) : prev.refundDeadline,
+              }
+            : prev,
+        )
       if (cost && cost.amount < asked) setNotice(t('send.feesDeductedFromAmount'))
       setPricing(false)
       if (priced?.most === undefined) return offerToSign(cost?.total ?? details.total ?? 0)

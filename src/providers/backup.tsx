@@ -24,7 +24,7 @@ type BackupContextProps = {
   clearNostrBackup?: () => void
   fullBackup: (config: Config) => Promise<void>
   initialiseNostrBackup: (secKey: Uint8Array) => void
-  restore: (secKey: Uint8Array) => Promise<void>
+  restore: (secKey: Uint8Array, legacySecKey?: Uint8Array) => Promise<void>
 }
 
 export const BackupContext = createContext<BackupContextProps>({
@@ -105,13 +105,16 @@ export const BackupProvider = ({ children }: { children: ReactNode }) => {
   }
 
   /**
-   * Restore data from Nostr
-   * @param seckey secKey to restore data from Nostr
+   * Restore data from Nostr, checking both the dedicated backup key and (if supplied)
+   * the legacy wallet-identity backup key for backward-compatible migration.
    */
-  const restore = async (seckey: Uint8Array) => {
-    const provider = new NostrStorage(seckey)
+  const restore = async (seckey: Uint8Array, legacySecKey?: Uint8Array) => {
+    const providers = [new NostrStorage(seckey)]
+    if (legacySecKey && (legacySecKey.length !== seckey.length || legacySecKey.some((b, i) => b !== seckey[i]))) {
+      providers.push(new NostrStorage(legacySecKey))
+    }
 
-    const data = (await loadData(provider)) as NostrStorageData
+    const data = (await loadData(providers)) as NostrStorageData
 
     // we enforce delegates on restore, and the server stays the locally configured one
     if (data?.config) updateConfig({ ...data.config, aspUrl: configRef.current.aspUrl, delegate: true })
@@ -134,17 +137,18 @@ export const BackupProvider = ({ children }: { children: ReactNode }) => {
    * The map in swaps is used to avoid duplicates and use the latest data.
    * @returns Data stored on Nostr
    */
-  const loadData = async (provider?: NostrStorage): Promise<NostrStorageData> => {
-    const nostrProvider = provider ?? nostrStorage.current
+  const loadData = async (providers?: NostrStorage[]): Promise<NostrStorageData> => {
+    const nostrProviders = providers ?? (nostrStorage.current ? [nostrStorage.current] : [])
 
-    if (!nostrProvider) return { config: undefined, solverCards: [] }
+    if (nostrProviders.length === 0) return { config: undefined, solverCards: [] }
 
     const loaded = {
       config: null as Config | null,
       solverCards: [] as LocalCardInput[],
     }
 
-    const events = await nostrProvider.load()
+    const perProvider = await Promise.all(nostrProviders.map((provider) => provider.load()))
+    const events = perProvider.flat()
 
     // An event ranks by the earlier of its own timestamp and its arrival, so its
     // position never depends on a clock we don't control. Ids break ties.

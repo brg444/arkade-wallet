@@ -23,7 +23,8 @@ import {
   deriveEvmAddress,
 } from '@lendasat/lendaswap-sdk-pure'
 import { ARBITRUM_CHAIN_ID, USDC_ARBITRUM_ADDRESS, usdcConfig } from './config'
-import type { UsdcSession } from './keys'
+import { EncryptedSwapStorage } from './encryptedSwapStorage'
+import { deriveSessionRootXprv, type UsdcSession } from './keys'
 import {
   claimVerifiedToUsdcSwap,
   fundVerifiedToArkadeSwap,
@@ -55,18 +56,18 @@ let cached:
       arkServerUrl: string
       client: Promise<Client>
       signerStorage: IdbWalletStorage
-      swapStorage: IdbSwapStorage
+      swapStorage: EncryptedSwapStorage
     }
   | undefined
 
 export const satoraClient = (session: UsdcSession, arkServerUrl: string): Promise<Client> => {
   if (cached && cached.address === session.address && cached.arkServerUrl === arkServerUrl) return cached.client
   const signerStorage = new IdbWalletStorage()
-  const swapStorage = new IdbSwapStorage()
+  const swapStorage = new EncryptedSwapStorage(new IdbSwapStorage(), session.privateKey)
   let builder = Client.builder()
     .withSignerStorage(signerStorage)
     .withSwapStorage(swapStorage)
-    .withXprv(session.rootXprv)
+    .withXprv(deriveSessionRootXprv(session))
     .withArkadeServerUrl(arkServerUrl)
   const { satoraApiUrl } = usdcConfig()
   if (satoraApiUrl) builder = builder.withBaseUrl(satoraApiUrl)

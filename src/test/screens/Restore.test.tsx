@@ -8,6 +8,7 @@ import { FlowContext } from '../../providers/flow'
 import { AspContext } from '../../providers/asp'
 import { DevModeContext } from '../../providers/devMode'
 import { BackupContext } from '../../providers/backup'
+import { deriveNostrBackupKeyFromPrivateKey } from '../../lib/privateKey'
 import {
   mockConfigContextValue,
   mockNavigationContextValue,
@@ -151,7 +152,9 @@ describe('Restore input and validation', () => {
     expect(screen.queryByRole('option')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Continue' }))
     expect(restore).toHaveBeenCalledTimes(1)
-    expect(restore.mock.calls[0][0]).toEqual(Uint8Array.from(key.match(/../g)!, (byte) => parseInt(byte, 16)))
+    const rawKey = Uint8Array.from(key.match(/../g)!, (byte) => parseInt(byte, 16))
+    expect(restore.mock.calls[0][0]).toEqual(deriveNostrBackupKeyFromPrivateKey(rawKey))
+    expect(restore.mock.calls[0][1]).toEqual(rawKey)
   })
 
   it('never sends an invalid private key to restore', async () => {

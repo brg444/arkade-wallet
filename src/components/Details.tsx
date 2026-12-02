@@ -257,6 +257,11 @@ export default function Details({ details, variant }: { details?: DetailsProps; 
     [t('accounts.when'), when, <WhenIcon key='when-icon' />],
     [t('accounts.date'), date, <DateIcon key='date-icon' />],
     [t('accounts.expiry'), expiry, <DateIcon key='expiry-icon' />],
+    ...(variant === 'receipt'
+      ? []
+      : ([
+          [t('accounts.refundDeadline'), refundDeadline, <DateIcon key='refund-deadline-main-icon' />],
+        ] satisfies TableData)),
     ...amountRows,
     [t('accounts.priceRate'), priceRate, <ArrowUpDownIcon key='price-rate-icon' />],
     [t('accounts.networkFees'), fees === undefined ? undefined : formatAmount(fees), <FeesIcon key='fees-icon' />],
@@ -278,7 +283,9 @@ export default function Details({ details, variant }: { details?: DetailsProps; 
   // is local because settings' "Advanced" is a page, not a preference to read.
   const advanced: TableData = [
     [t('accounts.l1HtlcAddress'), htlcAddress, <HashIcon key='htlc-icon' />],
-    [t('accounts.refundDeadline'), refundDeadline, <DateIcon key='refund-deadline-icon' />],
+    ...(variant === 'receipt'
+      ? ([[t('accounts.refundDeadline'), refundDeadline, <DateIcon key='refund-deadline-icon' />]] satisfies TableData)
+      : []),
   ]
   const hasAdvanced = advanced.some(([, value]) => Boolean(value))
 

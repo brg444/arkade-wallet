@@ -1,3 +1,5 @@
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
 import { finalizeEvent, getPublicKey, nip44, SimplePool, UnsignedEvent, Event, verifyEvent } from 'nostr-tools'
 import { EncryptedDirectMessage } from 'nostr-tools/kinds'
 import { fromRuntimeEnv } from './constants'
@@ -6,10 +8,14 @@ import { consoleError } from './logs'
 /** A loaded event, with the local time it arrived at (seconds). */
 export type BackupEvent = Event & { receivedAt: number }
 
-const nostrAppName = 'arkade_backup'
+const legacyNostrAppName = 'arkade_backup'
 const defaultRelays = ['wss://relay.damus.io', 'wss://relay.primal.net', 'wss://nostr.arkade.sh']
 const configuredRelay = fromRuntimeEnv(import.meta.env.VITE_NOSTR_RELAY_URL)
 const relays = configuredRelay ? [configuredRelay] : defaultRelays
+
+/** Keyed `t` tag so relay observers cannot enumerate all Arkade backups by a static tag. */
+export const nostrBackupTagForPubkey = (pubkey: string): string =>
+  bytesToHex(sha256(Uint8Array.from(new TextEncoder().encode(`${legacyNostrAppName}:${pubkey}`)))).slice(0, 16)
 
 let sharedPool: SimplePool | undefined
 
@@ -60,7 +66,7 @@ export class NostrStorage {
       kind: EncryptedDirectMessage,
       tags: [
         ['p', this.pubkey],
-        ['t', nostrAppName],
+        ['t', nostrBackupTagForPubkey(this.pubkey)],
       ],
       created_at: Math.floor(Date.now() / 1000),
       content: this.encryptData(payload, sk),
@@ -110,7 +116,7 @@ export class NostrStorage {
       new Promise<BackupEvent[]>((resolve) => {
         const sub = this.pool.subscribeMany(
           this.relays,
-          { kinds: [4], '#p': [this.pubkey], '#t': [nostrAppName] },
+          { kinds: [4], '#p': [this.pubkey], '#t': [nostrBackupTagForPubkey(this.pubkey), legacyNostrAppName] },
           {
             onevent(event: Event) {
               if (event.pubkey !== self.pubkey) {

@@ -19,6 +19,7 @@ import {
 import { USDC_ARBITRUM_ADDRESS } from '../../../lib/usdc/config'
 import {
   clearUsdcSession,
+  deriveSessionRootXprv,
   deriveUsdcSession,
   EVM_DERIVATION_PATH,
   getUsdcSession,
@@ -26,6 +27,7 @@ import {
   setUsdcSessionFromMnemonic,
   toChecksumAddress,
 } from '../../../lib/usdc/keys'
+import { EncryptedSwapStorage } from '../../../lib/usdc/encryptedSwapStorage'
 import { isSendableRecipient, parseScannedRecipient } from '../../../lib/usdc/recipient'
 
 const testMnemonic = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
@@ -68,7 +70,8 @@ describe('USD account keys', () => {
   })
 
   it.each([true, false])('shares its BIP-32 root with the Arkade wallet identity (mainnet %s)', async (isMainnet) => {
-    const { rootXprv } = deriveUsdcSession(testMnemonic)
+    const session = deriveUsdcSession(testMnemonic)
+    const rootXprv = deriveSessionRootXprv(session)
     const root = HDKey.fromExtendedKey(rootXprv)
     const arkadeKey = root.derive(`m/86'/${isMainnet ? 0 : 1}'/0'/0/0`).privateKey!
     const identity = MnemonicIdentity.fromMnemonic(testMnemonic, { isMainnet })
@@ -78,7 +81,7 @@ describe('USD account keys', () => {
   it('matches the address Satora derives as its gasless depositor', async () => {
     const { Client } = await import('@lendasat/lendaswap-sdk-pure')
     const session = deriveUsdcSession(testMnemonic)
-    const client = await Client.builder().withXprv(session.rootXprv).build()
+    const client = await Client.builder().withXprv(deriveSessionRootXprv(session)).build()
     expect(client.getEvmAddress()).toBe(session.address)
   })
 
@@ -86,14 +89,50 @@ describe('USD account keys', () => {
     expect(() => deriveUsdcSession('not a real mnemonic')).toThrow()
   })
 
-  it('keeps the session in memory only and wipes the key on clear', () => {
+  it('keeps the session in memory only without storing rootXprv and wipes seed bytes on clear', () => {
     setUsdcSessionFromMnemonic(testMnemonic)
     const session = getUsdcSession()!
     expect(session.address).toBe(payee)
-    expect(JSON.stringify(localStorage)).not.toContain(session.rootXprv)
+    expect('rootXprv' in session).toBe(false)
+    const rootXprv = deriveSessionRootXprv(session)
+    expect(JSON.stringify(localStorage)).not.toContain(rootXprv)
     clearUsdcSession()
     expect(getUsdcSession()).toBeUndefined()
     expect(session.privateKey.every((byte) => byte === 0)).toBe(true)
+    expect(session.masterSeed.every((byte) => byte === 0)).toBe(true)
+    expect(() => deriveSessionRootXprv(session)).toThrow()
+  })
+
+  it('seals Satora swap secretKey and preimage at rest in EncryptedSwapStorage', async () => {
+    const { InMemorySwapStorage } = await import('@lendasat/lendaswap-sdk-pure')
+    const rawInner = new InMemorySwapStorage()
+    const key = new Uint8Array(32).fill(0x55)
+    const encrypted = new EncryptedSwapStorage(rawInner, key)
+
+    const secretKey = '11'.repeat(32)
+    const preimage = '22'.repeat(32)
+    await encrypted.store({
+      version: 2,
+      swapId: 'swap-enc-1',
+      keyIndex: 0,
+      response: {} as never,
+      publicKey: '02' + '33'.repeat(32),
+      preimage,
+      preimageHash: '44'.repeat(32),
+      secretKey,
+      storedAt: 1,
+      updatedAt: 1,
+    })
+
+    const rawStored = await rawInner.get('swap-enc-1')
+    expect(rawStored?.secretKey).toMatch(/^enc1:/)
+    expect(rawStored?.preimage).toMatch(/^enc1:/)
+    expect(rawStored?.secretKey).not.toContain(secretKey)
+    expect(rawStored?.preimage).not.toContain(preimage)
+
+    const decrypted = await encrypted.get('swap-enc-1')
+    expect(decrypted?.secretKey).toBe(secretKey)
+    expect(decrypted?.preimage).toBe(preimage)
   })
 
   it('validates addresses and their EIP-55 checksum', () => {

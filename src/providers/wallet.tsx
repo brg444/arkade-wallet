@@ -51,9 +51,11 @@ import { createSentActivityResolver, forgetLnurlSends, resumeLnurlConfirmations 
 import { lnurlResyncOnPayment, syncLnurlActivity } from '../lib/lnurlActivitySync'
 import { assetSwapRepository, type WalletAssetSwap } from '../lib/swapRepository'
 import {
+  deriveNostrBackupKeyFromPrivateKey,
   nsecToPrivateKey,
   getPrivateKey,
   isLegacyEncryptedPrivateKey,
+  needsPrivateKeyKdfUpgrade,
   noUserDefinedPassword,
   setPrivateKey,
 } from '../lib/privateKey'
@@ -61,8 +63,9 @@ import {
   hasMnemonic,
   getMnemonic,
   isLegacyEncryptedMnemonic,
+  needsMnemonicKdfUpgrade,
   setMnemonic,
-  deriveNostrKeyFromMnemonic,
+  deriveNostrBackupKeyFromMnemonic,
 } from '../lib/mnemonic'
 import { deleteDeviceKey } from '../lib/deviceKey'
 import { passkeyMnemonic } from '../lib/passkey'
@@ -1199,13 +1202,13 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         requested: credentials.walletMode,
         persisted: config.walletMode,
       })
-      initialiseNostrBackup(deriveNostrKeyFromMnemonic(credentials.mnemonic, isMainnet(network)))
+      initialiseNostrBackup(deriveNostrBackupKeyFromMnemonic(credentials.mnemonic, isMainnet(network)))
       updateConfig({ ...config, pubkey, walletMode })
     } else if (credentials.privateKey) {
       identity = SingleKey.fromPrivateKey(credentials.privateKey)
       pubkey = hex.encode(secp256k1.getPublicKey(credentials.privateKey))
       walletMode = 'static'
-      initialiseNostrBackup(credentials.privateKey)
+      initialiseNostrBackup(deriveNostrBackupKeyFromPrivateKey(credentials.privateKey))
       clearUsdcSession()
       updateConfig({ ...config, pubkey, walletMode })
     } else {
@@ -1246,6 +1249,10 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
           await setMnemonic(mnemonic, defaultPassword).catch((err) =>
             consoleError(err, 'failed to migrate passwordless mnemonic to device key'),
           )
+        } else if (password !== defaultPassword && needsMnemonicKdfUpgrade()) {
+          await setMnemonic(mnemonic, password).catch((err) =>
+            consoleError(err, 'failed to upgrade mnemonic PBKDF2 iterations'),
+          )
         }
         setAuthState('authenticated')
         await initWallet({ mnemonic })
@@ -1255,6 +1262,10 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
         if (password === defaultPassword && isLegacyEncryptedPrivateKey()) {
           await setPrivateKey(privateKey, defaultPassword).catch((err) =>
             consoleError(err, 'failed to migrate passwordless private key to device key'),
+          )
+        } else if (password !== defaultPassword && needsPrivateKeyKdfUpgrade()) {
+          await setPrivateKey(privateKey, password).catch((err) =>
+            consoleError(err, 'failed to upgrade private key PBKDF2 iterations'),
           )
         }
         setAuthState('authenticated')
