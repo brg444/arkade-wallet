@@ -3,7 +3,7 @@ import { NavigationContext, Pages } from '../../providers/navigation'
 import { FlowContext, emptyRecvInfo, emptySendInfo } from '../../providers/flow'
 import { useTranslation } from '../../providers/language'
 import { hapticLight } from '../../lib/haptics'
-import PixelArrow from '../../icons/PixelArrow'
+import Glyph from '../../icons/Glyph'
 
 export default function HomeQuickActions({
   onReceive,
@@ -44,8 +44,8 @@ export default function HomeQuickActions({
         disabled={receiveDisabled}
       >
         <span className='home-actions__label'>
+          <Glyph name='arrowDownLeft' size={18} strokeWidth={2} />
           {t('wallet.receive')}
-          <PixelArrow direction='downLeft' />
         </span>
       </button>
       <button
@@ -56,8 +56,8 @@ export default function HomeQuickActions({
         disabled={sendDisabled}
       >
         <span className='home-actions__label'>
+          <Glyph name='arrowUpRight' size={18} strokeWidth={2} />
           {t('wallet.send')}
-          <PixelArrow direction='upRight' />
         </span>
       </button>
     </div>

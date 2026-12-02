@@ -79,7 +79,6 @@
   --color-surface: var(--surface);
   --color-surface-strong: var(--surface-strong);
   --color-control: var(--control);
-  --color-control-ledge: var(--control-ledge);
   --color-ink: var(--fg);
   --color-ink-2: var(--ink-2);
   --color-ink-3: var(--ink-3);
@@ -87,7 +86,6 @@
   --color-hairline: var(--hairline);
   --color-brand: var(--brand);
   --color-brand-pressed: var(--brand-pressed);
-  --color-brand-ledge: var(--brand-ledge);
   --color-brand-text: var(--brand-text);
   --color-brand-tint: var(--brand-tint);
   --color-on-brand: var(--on-brand);

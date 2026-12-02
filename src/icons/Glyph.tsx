@@ -1,7 +1,9 @@
 export const glyphs = {
   arrowDown: 'M12 4v16M5 13l7 7 7-7',
+  arrowDownLeft: 'M18 6 6 18M17 18H6V7',
   arrowLeft: 'M19 12H5M11 6l-6 6 6 6',
   arrowUp: 'M12 20V4M5 11l7-7 7 7',
+  arrowUpRight: 'M6 18 18 6M7 6h11v11',
   arrowUpDown: 'M8 20V4M4 8l4-4 4 4M16 4v16M12 16l4 4 4-4',
   bolt: 'M13 3 5 14h6l-1 7 8-11h-6l1-7Z',
   check: 'm5 12.5 4.5 4.5L19 7.5',

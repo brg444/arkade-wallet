@@ -14,15 +14,13 @@
      Each token has a dark value in html.palette-dark below. */
   --surface: #f1eff4; /* wells, chips, grouped panels, fields */
   --surface-strong: #e8e5ee; /* pressed wells, tracks */
-  --control: #f1eff4; /* secondary button face */
-  --control-ledge: #ddd9e3; /* the edge a secondary button presses into */
+  --control: #f1eff4; /* quiet control face: chips, pills */
   --ink-2: #3d3846; /* secondary text */
   --ink-3: #6b6673; /* muted text, 5.6:1 on white */
   --ink-4: #8a8592; /* cents and display-size hints only */
   --hairline: rgb(21 18 25 / 0.08);
   --brand: #391998; /* the single accent: actions, live state, Bitcoin */
   --brand-pressed: #2f1585;
-  --brand-ledge: #23105f;
   --brand-text: #391998; /* accent used as text or icon colour */
   --brand-tint: #eeeafb; /* quiet accent background */
   --on-brand: #fffdf8;
@@ -30,7 +28,35 @@
   --scrim: rgb(21 18 25 / 0.4);
   /* The scrim laid over --bg, as one colour: the status bar and the screen's edges while a sheet is up. */
   --scrim-over-bg: #a1a0a3;
-  --ledge-depth: 3px;
+
+  /* Buttons. Flat faces, no ledge. Hover and press are a state layer (::after) drawn in
+     --btn-*-state at the given opacity, so the same values hold on --bg and --sheet-bg.
+     Primary and danger are solid; secondary, outline and copy are a quiet tonal well
+     (identified by their label, not a stroke). Disabled primary and danger keep their hue
+     as a pale tint so they never read like an enabled tonal button.
+     Contrast (rendered pixels): primary ink 11.7:1, face 11.9:1 on white; tonal ink 16:1;
+     disabled ink >= 4.5:1. */
+  --btn-height: 52px;
+  --btn-height-compact: 44px; /* ghost, copy: the touch-target minimum */
+  --btn-radius: 14px;
+  --btn-radius-compact: 12px;
+  --btn-primary-face: var(--brand);
+  --btn-primary-ink: var(--on-brand);
+  --btn-primary-state: #000;
+  --btn-danger-face: var(--red-700);
+  --btn-danger-ink: #fff;
+  --btn-danger-state: #000;
+  --btn-tonal-face: #efedf4;
+  --btn-tonal-face-raised: #efedf4; /* tonal well on a raised sheet */
+  --btn-quiet-ink: var(--fg);
+  --btn-disabled-face: var(--surface);
+  --btn-disabled-ink: var(--ink-3);
+  --btn-primary-disabled-face: var(--brand-tint);
+  --btn-primary-disabled-ink: color-mix(in srgb, var(--brand-text) 70%, var(--brand-tint));
+  --btn-danger-disabled-face: var(--danger-tint);
+  --btn-danger-disabled-ink: color-mix(in srgb, var(--danger) 75%, var(--danger-tint));
+  --btn-hover-layer: 0.06;
+  --btn-press-layer: 0.12;
 
   /* Purple ramp — built from brand primary #391998 (placed at 700) */
   --purple-50: #f5f3ff;
@@ -260,20 +286,31 @@ html.palette-dark {
   --surface: #1c1922;
   --surface-strong: #2a2631;
   --control: #2a2631;
-  --control-ledge: #17141c;
   --ink-2: #cfcbd6;
   --ink-3: #a6a1ae;
   --ink-4: #7d7887;
   --hairline: rgb(255 255 255 / 0.08);
   --brand: #5a36d6;
   --brand-pressed: #4c2bbd;
-  --brand-ledge: #331a8f;
   --brand-text: #b9adf2;
   --brand-tint: #241a45;
   --on-brand: #fffdf8;
   --pattern: #9987e5;
   --scrim: rgb(0 0 0 / 0.6);
   --scrim-over-bg: #060507;
+
+  /* Dark faces sit in a narrow window: >= 4.5:1 for white ink and >= 3:1 against --sheet-bg
+     (#1c1922). --brand (#5a36d6) is 2.4:1 there, so the button lifts the same hue one step,
+     and lightens rather than darkens under hover/press to stay inside the window. */
+  --btn-primary-face: #6f4fdb;
+  --btn-primary-state: #fff;
+  --btn-danger-face: var(--red-500);
+  --btn-tonal-face: #221e2b;
+  --btn-tonal-face-raised: #2c2738;
+  --btn-disabled-face: var(--surface-strong);
+  /* Lighter dark-mode layers: the primary face has little headroom above 4.5:1 white ink. */
+  --btn-hover-layer: 0.05;
+  --btn-press-layer: 0.08;
 
   --black: #f3f1f6;
   --cream: #d9d9d9;

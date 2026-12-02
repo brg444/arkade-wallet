@@ -1,12 +1,9 @@
 /* UI-specific vars not covered by tokens.css */
 :root {
   --active-transform-scale: 0.97;
+  /* Every button presses to the same scale as every other tappable surface. */
+  --btn-press-scale: var(--active-transform-scale);
   --background-focused: var(--brand-tint);
-  --btn-shadow-color: var(--brand-ledge);
-  --control-secondary-bg: var(--control);
-  --control-secondary-fg: var(--fg);
-  --control-secondary-ring: transparent;
-  --control-secondary-shadow: var(--control-ledge);
   --font-body: var(--font-family-sans);
   --header-divider: transparent;
   --sheet-bg: var(--bg);
@@ -162,106 +159,212 @@ iframe {
 }
 
 .button {
-  --btn-face: var(--brand);
-  --btn-press: var(--brand-pressed);
-  --btn-ledge: var(--brand-ledge);
-  --btn-ink: var(--on-brand);
+  /* Per-variant inputs. Variants set these and nothing else: no variant touches transform. */
+  --btn-face: var(--btn-primary-face);
+  --btn-ink: var(--btn-primary-ink);
+  --btn-border: transparent;
+  --btn-state: var(--btn-primary-state);
+  align-items: center;
   appearance: none;
   background: var(--btn-face);
-  border: none;
-  border-radius: 14px;
-  box-shadow: 0 var(--ledge-depth) 0 0 var(--btn-ledge);
+  border: 1px solid var(--btn-border);
+  border-radius: var(--btn-radius);
   color: var(--btn-ink);
   cursor: pointer;
-  font-family: var(--font-family-mono);
-  font-size: 0.875rem;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  min-height: 56px;
-  padding: 0 1.125rem;
+  display: flex;
+  font-family: var(--font-family-sans);
+  font-size: 1rem;
+  font-weight: 600;
+  justify-content: center;
+  letter-spacing: -0.011em;
+  line-height: 1.25rem;
+  min-height: var(--btn-height);
+  /* The variant class "outline" also matches Tailwind's .outline utility (1px solid outline);
+     unlayered, this wins, and :focus-visible below draws the only ring. */
+  outline: none;
+  padding: 0 1.25rem;
+  position: relative;
+  text-transform: none;
   touch-action: manipulation;
-  transform: translateY(0);
-  transition:
-    transform var(--press-up) var(--ease-out),
-    box-shadow var(--press-up) var(--ease-out),
-    background-color var(--press-up) var(--ease-out);
+  transform: scale(1);
+  transition: transform var(--press-up) var(--ease-out);
   user-select: none;
   -webkit-tap-highlight-color: transparent;
   width: 100%;
+  /* State layer: hover and press tint, animated on opacity only. */
+  &::after {
+    background: var(--btn-state);
+    border-radius: inherit;
+    content: '';
+    inset: -1px;
+    opacity: 0;
+    pointer-events: none;
+    position: absolute;
+    transition: opacity var(--press-up) var(--ease-out);
+  }
   & p {
     line-height: 1.25rem;
   }
   & svg {
     flex: none;
   }
-  &:disabled {
-    cursor: default;
-    opacity: 0.45;
-    pointer-events: none;
-  }
-  &:active {
-    background: var(--btn-press);
-    box-shadow: 0 1px 0 0 var(--btn-ledge);
-    transform: translateY(2px);
+  &:active:not([aria-busy='true']) {
+    transform: scale(var(--btn-press-scale));
     transition-duration: var(--press-down);
+    &::after {
+      opacity: var(--btn-press-layer);
+      transition-duration: var(--press-down);
+    }
   }
   &:focus-visible {
     outline: 2px solid var(--brand-text);
-    outline-offset: 3px;
+    outline-offset: 2px;
+  }
+  &:disabled:not([aria-busy='true']) {
+    --btn-face: var(--btn-primary-disabled-face);
+    --btn-ink: var(--btn-primary-disabled-ink);
+    cursor: default;
+    pointer-events: none;
+  }
+  /* Busy keeps pointer events so the progress cursor shows; Button.tsx already ignores clicks.
+     It never presses, by pointer or keyboard (this also beats the global button:active scale). */
+  &[aria-busy='true'] {
+    cursor: progress;
+    &:active {
+      transform: none;
+    }
   }
   &.dark {
-    --btn-face: var(--brand);
-    --btn-press: var(--brand-pressed);
-    --btn-ledge: var(--brand-ledge);
-    --btn-ink: var(--on-brand);
+    --btn-face: var(--btn-primary-face);
+    --btn-ink: var(--btn-primary-ink);
+    --btn-state: var(--btn-primary-state);
   }
   &.secondary,
-  &.outline {
-    --btn-face: transparent;
-    --btn-press: var(--surface);
-    --btn-ink: var(--fg);
-    box-shadow: inset 0 0 0 1.5px var(--fg);
-    &:active {
-      box-shadow: inset 0 0 0 1.5px var(--fg);
-      transform: none;
+  &.outline,
+  &.copy {
+    --btn-face: var(--btn-tonal-face);
+    --btn-ink: var(--btn-quiet-ink);
+    --btn-state: var(--fg);
+    /* A disabled tonal button keeps its well and dims its label. */
+    &:disabled:not([aria-busy='true']) {
+      --btn-face: var(--btn-tonal-face);
+      --btn-ink: var(--btn-disabled-ink);
     }
   }
   &.red {
-    --btn-face: var(--red-700);
-    --btn-press: var(--red-800);
-    --btn-ledge: var(--red-900);
-    --btn-ink: #fff;
+    --btn-face: var(--btn-danger-face);
+    --btn-ink: var(--btn-danger-ink);
+    --btn-state: var(--btn-danger-state);
+    &:disabled:not([aria-busy='true']) {
+      --btn-face: var(--btn-danger-disabled-face);
+      --btn-ink: var(--btn-danger-disabled-ink);
+    }
   }
   &.clear {
     --btn-face: transparent;
-    --btn-press: var(--surface);
-    --btn-ink: var(--fg);
-    box-shadow: none;
+    --btn-ink: var(--btn-quiet-ink);
+    --btn-state: var(--fg);
     font-weight: 500;
-    min-height: 44px;
-    &:active {
-      box-shadow: none;
-      transform: none;
+    min-height: var(--btn-height-compact);
+    &:disabled:not([aria-busy='true']) {
+      --btn-face: transparent;
+      --btn-ink: var(--btn-disabled-ink);
     }
   }
   &.copy {
-    --btn-face: var(--control);
-    --btn-press: var(--surface-strong);
-    --btn-ledge: var(--control-ledge);
-    --btn-ink: var(--fg);
-    align-items: center;
     aspect-ratio: 1;
-    border-radius: 12px;
-    display: flex;
-    justify-content: center;
-    min-height: 44px;
+    border-radius: var(--btn-radius-compact);
+    min-height: var(--btn-height-compact);
     padding: 0;
-    width: 44px;
+    width: var(--btn-height-compact);
   }
   &[size='small'] {
-    min-height: 44px;
+    min-height: var(--btn-height-compact);
     font-size: 0.9375rem;
+  }
+}
+
+/* Label slot: stays in layout while loading so the button never changes size. */
+.button__content {
+  display: flex;
+  min-width: 0;
+  width: 100%;
+  justify-content: center;
+  align-items: center;
+  transition: opacity var(--press-up) var(--ease-out);
+}
+
+.button[aria-busy='true'] .button__content {
+  opacity: 0;
+}
+
+.button__spinner {
+  animation: button-spin 0.8s linear infinite;
+  border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-radius: 50%;
+  border-top-color: currentColor;
+  height: 1.25rem;
+  left: 50%;
+  margin: -0.625rem 0 0 -0.625rem;
+  position: absolute;
+  top: 50%;
+  width: 1.25rem;
+}
+
+@keyframes button-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The shadcn primitive (ui/button, used by AlertDialog) follows the same contract: token faces
+   (set per variant in ui/button.tsx), a ::after state layer, scale-only press, one focus ring. */
+[data-slot='button'] {
+  position: relative;
+  &::after {
+    /* Fallback, not a declaration: the variant's Tailwind [--btn-state:...] lives in a layer. */
+    background: var(--btn-state, var(--fg));
+    border-radius: inherit;
+    content: '';
+    inset: -1px;
+    opacity: 0;
+    pointer-events: none;
+    position: absolute;
+    transition: opacity var(--press-up) var(--ease-out);
+  }
+  &:active {
+    transform: scale(var(--btn-press-scale));
+    transition-duration: var(--press-down);
+    &::after {
+      opacity: var(--btn-press-layer);
+      transition-duration: var(--press-down);
+    }
+  }
+  &:focus-visible {
+    outline: 2px solid var(--brand-text);
+    outline-offset: 2px;
+  }
+  /* Disabled faces are set per variant in ui/button.tsx, matching .button. */
+  &:disabled {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='button'],
+  [data-slot='button']::after {
+    transition: none;
+  }
+  [data-slot='button']:active {
+    transform: none;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .button:hover:not(:active, [aria-busy='true'])::after,
+  .pill-base:hover:not(:active)::after,
+  [data-slot='button']:hover:not(:active)::after {
+    opacity: var(--btn-hover-layer);
   }
 }
 
@@ -303,8 +406,19 @@ button {
       transform: none;
     }
   }
-  .button:not(.outline, .clear):active {
-    box-shadow: 0 var(--ledge-depth) 0 0 var(--btn-ledge);
+  /* Same specificity as the press rule, so reduced motion wins for every variant. */
+  .button:active:not([aria-busy='true']) {
+    transform: none;
+  }
+  /* Feedback stays, motion goes: the state layer still changes, instantly. */
+  .button::after,
+  .pill-base::after,
+  .button__content {
+    transition: none;
+  }
+  .button__spinner {
+    animation: none;
+    border-right-color: currentColor;
   }
 }
 
@@ -451,9 +565,8 @@ button {
 
 .home-actions__label {
   display: flex;
-  width: 100%;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 0.5rem;
 }
 
@@ -2517,14 +2630,54 @@ hr {
   touch-action: manipulation;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
-  transition: opacity var(--press-up) var(--ease-out);
-  &:active {
-    opacity: 0.6;
+  transition: transform var(--press-up) var(--ease-out);
+  &::after {
+    background: var(--fg);
+    border-radius: inherit;
+    content: '';
+    inset: 0;
+    opacity: 0;
+    pointer-events: none;
+    position: absolute;
+    transition: opacity var(--press-up) var(--ease-out);
   }
+  &:active {
+    transform: scale(var(--btn-press-scale));
+    transition-duration: var(--press-down);
+    &::after {
+      opacity: var(--btn-press-layer);
+      transition-duration: var(--press-down);
+    }
+  }
+  &:focus-visible {
+    outline: 2px solid var(--brand-text);
+    outline-offset: 2px;
+  }
+}
+
+/* 36px face, 44px hit area: the transparent ::before extends the target without moving layout. */
+.pill-base::before {
+  content: '';
+  inset: -4px;
+  position: absolute;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pill-base:active {
+    transform: none;
+  }
+}
+
+.pill-base--clear {
+  background: none;
 }
 
 .palette-dark .pill-base {
   background: var(--surface-strong);
+}
+
+.palette-dark .pill-base--clear {
+  background: none;
 }
 
 /* ================================================
@@ -3572,7 +3725,7 @@ html.palette-dark .settings-row--danger .settings-row__chevron {
 .swap-review-action {
   display: flex;
   flex-direction: column;
-  gap: 0.125rem;
+  gap: 0.625rem;
   padding: 1.125rem 1.25rem 1.25rem;
 }
 
@@ -3917,6 +4070,7 @@ button.sheet-page__scrim {
 
 .palette-dark .sheet-page__sheet,
 .palette-dark [data-slot='drawer-content'] {
+  --btn-tonal-face: var(--btn-tonal-face-raised);
   --well: var(--surface-strong);
 }
 
@@ -3942,7 +4096,7 @@ button.sheet-page__scrim {
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  gap: 0.125rem;
+  gap: 0.625rem;
   margin-top: 1.125rem;
 }
 
