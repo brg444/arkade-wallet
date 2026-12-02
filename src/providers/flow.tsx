@@ -3,6 +3,7 @@ import { ReactNode, SetStateAction, createContext, useCallback, useMemo, useStat
 import type { Asset, AssetDetails, RouteQuote, ServiceWorkerWalletMode } from '@arkade-os/sdk'
 import { Tx, Wallet } from '../lib/types'
 import type { FiatAccountSend } from '../lib/accountAssets'
+import type { UsdcScanPrefill } from '../lib/usdc/recipient'
 
 export interface InitInfo {
   password?: string
@@ -96,6 +97,8 @@ interface FlowContextProps {
   swapFromAssetId: string | undefined
   /** Opens the USD account on its Receive or Send view, for those actions from Home. */
   usdcEntry: 'receive' | 'send' | undefined
+  /** One-shot prefill carried from a QR scan into the Send USD form. */
+  usdcSendPrefill: UsdcScanPrefill | undefined
   txInfo: TxInfo
   setInitInfo: (arg0: InitInfo) => void
   setNoteInfo: (arg0: NoteInfo) => void
@@ -105,6 +108,7 @@ interface FlowContextProps {
   setSendInfo: (arg0: SetStateAction<SendInfo>) => void
   setSwapFromAssetId: (arg0: string | undefined) => void
   setUsdcEntry: (arg0: 'receive' | 'send' | undefined) => void
+  setUsdcSendPrefill: (arg0: UsdcScanPrefill | undefined) => void
   setTxInfo: (arg0: TxInfo) => void
   assetInfo: AssetDetails
   setAssetInfo: (arg0: AssetDetails) => void
@@ -148,6 +152,7 @@ export const FlowContext = createContext<FlowContextProps>({
   sendInfo: emptySendInfo,
   swapFromAssetId: undefined,
   usdcEntry: undefined,
+  usdcSendPrefill: undefined,
   txInfo: undefined,
   setInitInfo: () => {},
   setNoteInfo: () => {},
@@ -157,6 +162,7 @@ export const FlowContext = createContext<FlowContextProps>({
   setSendInfo: () => {},
   setSwapFromAssetId: () => {},
   setUsdcEntry: () => {},
+  setUsdcSendPrefill: () => {},
   setTxInfo: () => {},
   assetInfo: emptyAssetInfo,
   setAssetInfo: () => {},
@@ -173,6 +179,7 @@ export const FlowProvider = ({ children }: { children: ReactNode }) => {
   const [sendInfo, setSendInfo] = useState(emptySendInfo)
   const [swapFromAssetId, setSwapFromAssetId] = useState<string | undefined>()
   const [usdcEntry, setUsdcEntry] = useState<'receive' | 'send' | undefined>()
+  const [usdcSendPrefill, setUsdcSendPrefill] = useState<UsdcScanPrefill | undefined>()
   const [txInfo, setTxInfo] = useState<TxInfo>()
   const [assetInfo, setAssetInfo] = useState<AssetDetails>(emptyAssetInfo)
 
@@ -186,6 +193,7 @@ export const FlowProvider = ({ children }: { children: ReactNode }) => {
     setSendInfo(emptySendInfo)
     setSwapFromAssetId(undefined)
     setUsdcEntry(undefined)
+    setUsdcSendPrefill(undefined)
     setTxInfo(undefined)
   }, [])
 
@@ -199,6 +207,7 @@ export const FlowProvider = ({ children }: { children: ReactNode }) => {
       sendInfo,
       swapFromAssetId,
       usdcEntry,
+      usdcSendPrefill,
       txInfo,
       setInitInfo,
       setNoteInfo,
@@ -208,6 +217,7 @@ export const FlowProvider = ({ children }: { children: ReactNode }) => {
       setSendInfo,
       setSwapFromAssetId,
       setUsdcEntry,
+      setUsdcSendPrefill,
       setTxInfo,
       assetInfo,
       setAssetInfo,
@@ -222,6 +232,7 @@ export const FlowProvider = ({ children }: { children: ReactNode }) => {
       sendInfo,
       swapFromAssetId,
       usdcEntry,
+      usdcSendPrefill,
       txInfo,
       assetInfo,
       resetFlow,

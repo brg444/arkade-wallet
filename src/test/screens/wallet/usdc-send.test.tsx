@@ -1,10 +1,17 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ArkNote } from '@arkade-os/sdk'
 import UsdcSend from '../../../screens/Wallet/Usdc/Send'
+import { emptySendInfo, FlowContext } from '../../../providers/flow'
+import { NavigationContext, Pages } from '../../../providers/navigation'
 import { UsdcContext } from '../../../providers/usdc'
 import { LanguageProvider } from '../../../providers/language'
+import { usdcSendNetwork } from '../../../lib/usdc/cctp'
+import type { UsdcScanPrefill } from '../../../lib/usdc/recipient'
 import { UsdcSendUncertain } from '../../../lib/usdc/send'
 import type { UsdcSession } from '../../../lib/usdc/keys'
+import fixtures from '../../fixtures.json'
+import { mockFlowContextValue, mockNavigationContextValue } from '../mocks'
 
 const mocks = vi.hoisted(() => ({
   isMobileBrowser: false,
@@ -12,6 +19,15 @@ const mocks = vi.hoisted(() => ({
   sendUsdc: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
+  scanPayload: '',
+}))
+
+vi.mock('../../../components/Scanner', () => ({
+  default: ({ onData }: { onData: (data: string) => void }) => (
+    <button type='button' data-testid='mock-usdc-scan-emit' onClick={() => onData(mocks.scanPayload)}>
+      Emit Scan
+    </button>
+  ),
 }))
 
 vi.mock('../../../lib/browser', () => ({
@@ -46,29 +62,51 @@ const session: UsdcSession = {
   masterSeed: new Uint8Array(64).fill(9),
 }
 const recipient = '0x1111111111111111111111111111111111111111'
+const baseUsdc = usdcSendNetwork('base').usdcAddress
 
-const renderSend = (balance = BigInt(50_000_000)) => {
+const renderSend = (
+  balance = BigInt(50_000_000),
+  options: {
+    prefill?: UsdcScanPrefill
+  } = {},
+) => {
   const back = vi.fn()
   const refresh = vi.fn(async () => {})
+  const replace = vi.fn()
+  const setNoteInfo = vi.fn()
+  const setSendInfo = vi.fn()
+  const setUsdcSendPrefill = vi.fn()
   render(
     <LanguageProvider>
-      <UsdcContext.Provider
-        value={{
-          available: true,
-          session,
-          address: session.address,
-          balance,
-          transfers: [],
-          swaps: [],
-          refresh,
-          recordSwap: vi.fn(),
-        }}
-      >
-        <UsdcSend back={back} />
-      </UsdcContext.Provider>
+      <NavigationContext.Provider value={{ ...mockNavigationContextValue, replace }}>
+        <FlowContext.Provider
+          value={{
+            ...mockFlowContextValue,
+            usdcSendPrefill: options.prefill,
+            setNoteInfo,
+            setSendInfo,
+            setUsdcSendPrefill,
+          }}
+        >
+          <UsdcContext.Provider
+            value={{
+              available: true,
+              session,
+              address: session.address,
+              balance,
+              transfers: [],
+              swaps: [],
+              refresh,
+              recordSwap: vi.fn(),
+            }}
+          >
+            <UsdcSend back={back} />
+          </UsdcContext.Provider>
+        </FlowContext.Provider>
+      </NavigationContext.Provider>
     </LanguageProvider>,
   )
-  return { back, refresh }
+  return { back, refresh, replace, setNoteInfo, setSendInfo, setUsdcSendPrefill }
 }
 
 describe('UsdcSend', () => {
@@ -178,5 +216,65 @@ describe('UsdcSend', () => {
     mocks.isMobileBrowser = false
     renderSend()
     expect(screen.getByPlaceholderText('0x…')).toHaveFocus()
+  })
+
+  it('consumes one-shot usdcSendPrefill on mount for recipient, network, amount, and clears it', () => {
+    const { setUsdcSendPrefill } = renderSend(BigInt(50_000_000), {
+      prefill: { address: recipient, network: 'base', amount: '12.5' },
+    })
+
+    expect(screen.getByTestId('usdc-network')).toHaveTextContent('Base')
+    expect((screen.getByPlaceholderText('0x…') as HTMLInputElement).value).toBe(recipient)
+    expect((screen.getByTestId('usdc-amount') as HTMLInputElement).value).toBe('12.5')
+    expect(setUsdcSendPrefill).toHaveBeenCalledWith(undefined)
+  })
+
+  it('fills recipient, network, and amount when scanning an EIP-681 USDC QR inline', () => {
+    renderSend()
+    fireEvent.click(screen.getByRole('button', { name: /scan/i }))
+    mocks.scanPayload = `ethereum:${baseUsdc}@8453/transfer?address=${recipient}&uint256=12500000`
+    fireEvent.click(screen.getByTestId('mock-usdc-scan-emit'))
+
+    expect(screen.getByTestId('usdc-network')).toHaveTextContent('Base')
+    expect((screen.getByPlaceholderText('0x…') as HTMLInputElement).value).toBe(recipient)
+    expect((screen.getByTestId('usdc-amount') as HTMLInputElement).value).toBe('12.5')
+  })
+
+  it('cross-routes a scanned Bitcoin or Arkade QR from Send USD to SendForm', () => {
+    const { replace, setSendInfo } = renderSend()
+    const btcAddress = fixtures.lib.address.btc[4]
+
+    fireEvent.click(screen.getByRole('button', { name: /scan/i }))
+    mocks.scanPayload = btcAddress
+    fireEvent.click(screen.getByTestId('mock-usdc-scan-emit'))
+
+    expect(setSendInfo).toHaveBeenCalledWith({ ...emptySendInfo, recipient: btcAddress })
+    expect(replace).toHaveBeenCalledWith(Pages.SendForm)
+  })
+
+  it('cross-routes a scanned ArkNote QR from Send USD to NotesRedeem', () => {
+    const fromStringSpy = vi
+      .spyOn(ArkNote, 'fromString')
+      .mockReturnValue({ value: 5000 } as ReturnType<typeof ArkNote.fromString>)
+    const { replace, setNoteInfo } = renderSend()
+
+    fireEvent.click(screen.getByRole('button', { name: /scan/i }))
+    mocks.scanPayload = fixtures.lib.arknote
+    fireEvent.click(screen.getByTestId('mock-usdc-scan-emit'))
+
+    expect(setNoteInfo).toHaveBeenCalledWith({ note: fixtures.lib.arknote, satoshis: 5000 })
+    expect(replace).toHaveBeenCalledWith(Pages.NotesRedeem)
+    fromStringSpy.mockRestore()
+  })
+
+  it('stays on Send USD and shows an error for unsupported EVM chains or unrecognized codes', () => {
+    const { replace } = renderSend()
+
+    fireEvent.click(screen.getByRole('button', { name: /scan/i }))
+    mocks.scanPayload = `ethereum:${recipient}@56`
+    fireEvent.click(screen.getByTestId('mock-usdc-scan-emit'))
+
+    expect(replace).not.toHaveBeenCalled()
+    expect(screen.getByText(/different network or token/i)).toBeInTheDocument()
   })
 })

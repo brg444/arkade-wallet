@@ -85,6 +85,8 @@ import { useTranslation } from '../../../providers/language'
 import ContactPicker from '../../../components/ContactPicker'
 import Checkbox from '../../../components/Checkbox'
 import { contactForAddress, isReusableContact } from '../../../lib/contacts'
+import { parseEvmRecipientScan, usdcPrefillFromScan } from '../../../lib/usdc/recipient'
+import { UsdcContext } from '../../../providers/usdc'
 
 const isProductionEnv = !testDomains.some((d) => window.location.hostname.includes(d))
 
@@ -141,10 +143,12 @@ export default function SendForm() {
   const { config, effectiveTheme, useFiat } = useContext(ConfigContext)
   const { calcOnchainOutputFee } = useContext(FeesContext)
   const { toFiat, fromFiat, fiatDecimals } = useContext(FiatContext)
-  const { appIntent, sendInfo, resetFlow, setNoteInfo, setSendInfo } = useContext(FlowContext)
+  const { appIntent, sendInfo, resetFlow, setNoteInfo, setSendInfo, setUsdcEntry, setUsdcSendPrefill } =
+    useContext(FlowContext)
   const { amountIsAboveMaxLimit, amountIsBelowMinLimit, utxoTxsAllowed, vtxoTxsAllowed } = useContext(LimitsContext)
-  const { navigate } = useContext(NavigationContext)
+  const { navigate, replace } = useContext(NavigationContext)
   const { outcomeOf, sendRouter } = useContext(SwapsContext)
+  const { available: usdcAvailable } = useContext(UsdcContext)
   const { t } = useTranslation()
   const {
     assetBalances,
@@ -1150,6 +1154,15 @@ export default function SendForm() {
         close={() => setScan(false)}
         label={t('send.recipientAddress')}
         onData={(data) => {
+          const evm = !appIntent && usdcAvailable ? parseEvmRecipientScan(data) : null
+          if (evm) {
+            setAdvance(false)
+            setScan(false)
+            setUsdcSendPrefill(usdcPrefillFromScan(evm, t('usdc.scanUnsupported')))
+            setUsdcEntry('send')
+            replace(Pages.Usdc)
+            return
+          }
           setAdvance(false)
           setScan(false)
           setRecipient(data)
