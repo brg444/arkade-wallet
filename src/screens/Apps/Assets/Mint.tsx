@@ -21,11 +21,16 @@ import { extractError } from '../../../lib/error'
 import { readConfigFromStorage, saveConfigToStorage, saveTransactionActivityMetadata } from '../../../lib/storage'
 import {
   clearPendingAssetMint,
+  clearPendingAssetOp,
   ControlAssetTimeoutError,
+  isUncertainAssetOpError,
   readPendingAssetMint,
+  readPendingAssetOp,
   runNewAssetMint,
+  savePendingAssetOp,
   withAssetMintLock,
   type PendingAssetMint,
+  type PendingAssetOp,
 } from '../../../lib/assetMintRecovery'
 import type { AssetDetails, IssuanceParams, KnownMetadata } from '@arkade-os/sdk'
 import Input from '../../../components/Input'
@@ -46,10 +51,11 @@ interface KnownAssetOption {
 
 export default function AppAssetMint() {
   const { backupAndUpdateConfig } = useContext(BackupContext)
-  const { replace } = useContext(NavigationContext)
+  const { navigate, replace } = useContext(NavigationContext)
   const { config } = useContext(ConfigContext)
   const { setAssetInfo } = useContext(FlowContext)
-  const { svcWallet, assetBalances, assetMetadataCache, setCacheEntry, iconApprovalManager } = useContext(WalletContext)
+  const { svcWallet, assetBalances, assetMetadataCache, setCacheEntry, iconApprovalManager, reloadWallet } =
+    useContext(WalletContext)
   const { t } = useTranslation()
 
   const [amountTextValue, setAmountTextValue] = useState('')
@@ -75,6 +81,13 @@ export default function AppAssetMint() {
       return { pending: readPendingAssetMint(), error: '' }
     } catch (err) {
       return { pending: null, error: extractError(err) }
+    }
+  })
+  const [pendingSingleMint, setPendingSingleMint] = useState<{ op: PendingAssetOp | null; error: string }>(() => {
+    try {
+      return { op: readPendingAssetOp('mint'), error: '' }
+    } catch (err) {
+      return { op: null, error: extractError(err) }
     }
   })
 
@@ -236,7 +249,29 @@ export default function AppAssetMint() {
       const params: IssuanceParams = { amount: supply, metadata }
       if (resolvedControlAssetId) params.controlAssetId = resolvedControlAssetId
 
-      const result = await svcWallet.assetManager.issue(params)
+      const singleRecord: PendingAssetOp = {
+        op: 'mint',
+        amount: supply.toString(),
+        label: ticker || name,
+        createdAt: Date.now(),
+      }
+      savePendingAssetOp(singleRecord)
+
+      let result: Awaited<ReturnType<typeof svcWallet.assetManager.issue>>
+      try {
+        result = await svcWallet.assetManager.issue(params)
+        clearPendingAssetOp()
+      } catch (issueErr) {
+        if (isUncertainAssetOpError(issueErr)) {
+          setAmount(BigInt(0))
+          setAmountTextValue('')
+          setPendingSingleMint({ op: singleRecord, error: '' })
+          void reloadWallet?.().catch(consoleError)
+        } else {
+          clearPendingAssetOp()
+        }
+        throw issueErr
+      }
       saveTransactionActivityMetadata(result.arkTxId, { assetAction: 'issued' })
       const newAssetId = result.assetId
       iconApprovalManager.approve(newAssetId)
@@ -297,6 +332,35 @@ export default function AppAssetMint() {
 
   if (minting || mintDone)
     return <LoadingLogo text={mintingText} done={mintDone} exitMode='fly-up' onExitComplete={handleExitComplete} />
+
+  if (pendingSingleMint.op || pendingSingleMint.error) {
+    return (
+      <>
+        <Header text={t('mint.title')} back />
+        <Content>
+          <Padded>
+            <FlexCol gap='1rem'>
+              <ErrorMessage error={Boolean(error || pendingSingleMint.error)} text={error || pendingSingleMint.error} />
+              <Text>{t('mint.opOutcomeUnknown')}</Text>
+            </FlexCol>
+          </Padded>
+        </Content>
+        <ButtonsOnBottom>
+          <Button label={t('mint.viewActivity')} onClick={() => navigate(Pages.Activity)} />
+          <Button
+            secondary
+            label={t('mint.discardOp')}
+            onClick={() => {
+              if (!window.confirm(t('mint.discardOpWarning'))) return
+              clearPendingAssetOp()
+              setPendingSingleMint({ op: null, error: '' })
+              setError('')
+            }}
+          />
+        </ButtonsOnBottom>
+      </>
+    )
+  }
 
   if (recovery.pending || recovery.error) {
     const pending = recovery.pending

@@ -13,6 +13,7 @@ import { FiatContext } from '../../../providers/fiat'
 import { FlowContext } from '../../../providers/flow'
 import { NavigationContext, Pages } from '../../../providers/navigation'
 import { WalletContext } from '../../../providers/wallet'
+import { Currencies, Unit } from '../../../lib/types'
 import {
   mockAspContextValue,
   mockConfigContextValue,
@@ -53,10 +54,12 @@ const pendingSwap = {
 }
 
 function renderSwap({
+  config = {},
   flow = {},
   swap = {},
   wallet = {},
 }: {
+  config?: Record<string, unknown>
   flow?: Record<string, unknown>
   swap?: Record<string, unknown>
   wallet?: Record<string, unknown>
@@ -89,7 +92,9 @@ function renderSwap({
         <NavigationContext.Provider
           value={{ ...mockNavigationContextValue, goBack, navigate, screen: Pages.WalletSwap } as never}
         >
-          <ConfigContext.Provider value={mockConfigContextValue as never}>
+          <ConfigContext.Provider
+            value={{ ...mockConfigContextValue, config: { ...mockConfigContextValue.config, ...config } } as never}
+          >
             <FiatContext.Provider
               value={
                 {
@@ -225,5 +230,57 @@ describe('Wallet swap security hardening (#12, #13)', () => {
     expect(acceptSwapQuote).toHaveBeenCalledTimes(2)
     expect(acceptSwapQuote.mock.calls[1][0]).toBe(firmQuote)
     expect(screen.queryByRole('dialog', { name: 'Review swap' })).not.toBeInTheDocument()
+  })
+
+  it('keeps independent give-side fiat, displays both fiat values in Review, and requires ack on moderate deviation (#14)', async () => {
+    // Wallet reference BTC price is $100,000; solver feed quotes $94,000 (~6% adverse deviation).
+    fetchMocker.mockResponse(JSON.stringify({ bitcoin: { usd: 94_000 }, price: '500000' }))
+    renderSwap({
+      config: { currency: Currencies.USD, unit: Unit.SATS },
+      flow: { swapFromAssetId: 'btc', setSwapFromAssetId: vi.fn() },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
+    fireEvent.click(screen.getByRole('button', { name: /USD/i }))
+    await userEvent.click(screen.getByRole('button', { name: /Show .+ first/ }))
+    for (const key of ['5', '0', '0', '0', '0']) {
+      await userEvent.click(screen.getByRole('button', { name: key }))
+    }
+
+    const continueButton = screen.getByRole('button', { name: 'Continue' })
+    await waitFor(() => expect(continueButton).toBeEnabled(), { timeout: 3_000 })
+    // Give side shows wallet's own independent $50.00, not solver-reconstructed ~$47.
+    expect(screen.getByText('$50.00')).toBeInTheDocument()
+
+    fireEvent.click(continueButton)
+    const review = await screen.findByRole('dialog', { name: 'Review swap' })
+    expect(within(review).getByTestId('swap-review-give-fiat')).toHaveTextContent('$50.00')
+    expect(within(review).getByTestId('swap-review-receive-fiat')).toHaveTextContent('$46.85')
+    expect(within(review).getByTestId('swap-price-impact-warning')).toBeInTheDocument()
+
+    const confirmBtn = within(review).getByRole('button', { name: 'Confirm swap' })
+    expect(confirmBtn).toBeDisabled()
+    fireEvent.click(within(review).getByTestId('swap-price-impact-ack'))
+    expect(confirmBtn).toBeEnabled()
+  })
+
+  it('hard-blocks swaps when solver feed is >= 15% below wallet reference price (#14)', async () => {
+    // Manipulated feed: BTC at $10,000 instead of $100,000 (90% loss).
+    fetchMocker.mockResponse(JSON.stringify({ bitcoin: { usd: 10_000 }, price: '500000' }))
+    renderSwap({
+      config: { currency: Currencies.USD, unit: Unit.SATS },
+      flow: { swapFromAssetId: 'btc', setSwapFromAssetId: vi.fn() },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
+    fireEvent.click(screen.getByRole('button', { name: /USD/i }))
+    await userEvent.click(screen.getByRole('button', { name: /Show .+ first/ }))
+    for (const key of ['5', '0', '0', '0', '0']) {
+      await userEvent.click(screen.getByRole('button', { name: key }))
+    }
+
+    await waitFor(() => expect(screen.getByTestId('swap-price-blocked')).toBeInTheDocument(), { timeout: 3_000 })
+    expect(screen.getByText('$50.00')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
   })
 })

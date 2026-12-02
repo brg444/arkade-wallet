@@ -102,7 +102,12 @@ function renderSwap({
               value={
                 {
                   ...mockFiatContextValue,
-                  toFiat: (sats?: number) => ((sats ?? 0) / 100_000_000) * 100_000,
+                  toFiat: (sats?: number) =>
+                    ((sats ?? 0) / 100_000_000) * (config.currency === Currencies.BRL ? 500_000 : 100_000),
+                  fromFiatAmount: (amount: number, currency?: Currencies) =>
+                    currency === Currencies.BRL ? amount / 5 : amount,
+                  toFiatAmount: (amount: number, currency?: Currencies) =>
+                    currency === Currencies.BRL ? amount * 5 : amount,
                   ...fiat,
                 } as any
               }
@@ -559,11 +564,10 @@ describe('Wallet swap flow', () => {
     expect(screen.getByText('1 USD = 0.00001587 BTC')).toBeInTheDocument()
   })
 
-  it('prices the give side off the live quote, not an independently-estimated price that can disagree with it', async () => {
-    // the wallet's own general BTC/USD estimate (FiatContext.toFiat, below)
-    // and the market's own price feed are two unrelated sources — mismatch
-    // them deliberately (market quotes BTC at $50k, the wallet's own feed at
-    // $100k) to prove the give-side fiat value tracks the actual quote
+  it('keeps the wallet independent give-side fiat estimate and blocks a severely off-market solver feed', async () => {
+    // Market quotes BTC at $50k while the wallet's own reference price is $100k
+    // (a 50% adverse shortfall). The give side must stay at the wallet's €10.00
+    // rather than adopting the solver's €4.99, and Continue must be blocked.
     fetchMocker.mockResponse(JSON.stringify({ bitcoin: { usd: 50_000 }, price: '500000' }))
     renderSwap({ config: { unit: Unit.SATS }, flow: { swapFromAssetId: 'btc', setSwapFromAssetId: vi.fn() } })
 
@@ -574,27 +578,15 @@ describe('Wallet swap flow', () => {
       await userEvent.click(screen.getByRole('button', { name: key }))
     }
 
-    // 10,000 sats at the market's actual $50k/BTC rate is ~€4.99 (the €4.98
-    // receive value grossed back up by the fee) — not the €10 the wallet's
-    // own (mismatched, $100k) independent estimate would show
-    await waitFor(() => expect(screen.getByText('€4.99')).toBeInTheDocument())
-    expect(screen.queryByText('€10.00')).not.toBeInTheDocument()
-
-    const continueButton = screen.getByRole('button', { name: 'Continue' })
-    await waitFor(() => expect(continueButton).toBeEnabled(), { timeout: 3_000 })
-    fireEvent.click(continueButton)
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm swap' }))
-
-    await waitFor(() => expect(exchange).toHaveBeenCalledOnce())
-    expect(exchange.mock.calls[0][2].fromFiatAmount).toBeCloseTo(4.99, 2)
+    await waitFor(() => expect(screen.getByTestId('swap-price-blocked')).toBeInTheDocument(), { timeout: 3_000 })
+    expect(screen.getByText('€10.00')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
   })
 
   it('snapshots a fiat entry at the rate the entry was converted with, not the solver-rate reconstruction', async () => {
-    // same mismatched feeds as above (market $50k, wallet's own feed $100k),
-    // but the amount is typed in fiat: the user committed €50, converted to
-    // sats at the wallet's own rate — the persisted volume must echo that
-    // €50.00 back, not re-value the deposit at the solver's rate (~€24.9)
-    fetchMocker.mockResponse(JSON.stringify({ bitcoin: { usd: 50_000 }, price: '500000' }))
+    // Slightly different feeds (market $98k, wallet's own feed $100k — within the
+    // normal tolerance), typed in fiat: the persisted volume must echo €50.00.
+    fetchMocker.mockResponse(JSON.stringify({ bitcoin: { usd: 98_000 }, price: '500000' }))
     renderSwap({ config: { unit: Unit.SATS }, flow: { swapFromAssetId: 'btc', setSwapFromAssetId: vi.fn() } })
 
     fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
@@ -638,7 +630,6 @@ describe('Wallet swap flow', () => {
   })
 
   it('keeps the visible fiat amount in sync with the keypad after changing denominations', async () => {
-    fetchMocker.mockResponse(JSON.stringify({ bitcoin: { usd: 50_000 }, price: '500000' }))
     renderSwap({ config: { unit: Unit.SATS }, flow: { swapFromAssetId: 'btc', setSwapFromAssetId: vi.fn() } })
 
     fireEvent.click(screen.getByRole('button', { name: /Receive Choose asset/i }))
@@ -648,16 +639,16 @@ describe('Wallet swap flow', () => {
       await userEvent.click(screen.getByRole('button', { name: key }))
     }
 
-    await waitFor(() => expect(secondaryAmount()).toHaveTextContent('€4.99'))
+    await waitFor(() => expect(secondaryAmount()).toHaveTextContent('€10.00'))
     await userEvent.click(screen.getByRole('button', { name: 'Show EUR amount first' }))
-    expect(primaryAmount()).toHaveTextContent('€4.99')
+    expect(primaryAmount()).toHaveTextContent('€10.00')
 
     await userEvent.click(screen.getByRole('button', { name: 'Delete digit' }))
-    expect(primaryAmount()).toHaveTextContent('€4.9')
+    expect(primaryAmount()).toHaveTextContent('€10.0')
   })
 
   it('does not reuse a stale fiat quote while its replacement is loading', async () => {
-    const feedBody = JSON.stringify({ bitcoin: { usd: 50_000 }, price: '500000' })
+    const feedBody = JSON.stringify({ bitcoin: { usd: 100_000 }, price: '500000' })
     let requestCount = 0
     let resolveRefresh: (() => void) | undefined
     const dateNow = vi.spyOn(Date, 'now').mockReturnValue(0)
@@ -676,17 +667,18 @@ describe('Wallet swap flow', () => {
     for (const key of ['1', '0', '0', '0', '0']) {
       await userEvent.click(screen.getByRole('button', { name: key }))
     }
-    await waitFor(() => expect(secondaryAmount()).toHaveTextContent('€4.99'))
+    await waitFor(() => expect(requestCount).toBe(1), { timeout: 3_000 })
+    expect(secondaryAmount()).toHaveTextContent('€10.00')
 
     // Expire the local feed cache so the replacement quote remains visibly
     // loading after the 600 ms debounce instead of resolving immediately.
     dateNow.mockReturnValue(31_000)
     await userEvent.click(screen.getByRole('button', { name: '0' }))
-    await waitFor(() => expect(requestCount).toBe(2))
+    await waitFor(() => expect(requestCount).toBe(2), { timeout: 3_000 })
     fireEvent.click(screen.getByRole('button', { name: 'Show EUR amount first' }))
 
     expect(primaryAmount()).toHaveTextContent('€100.00')
-    expect(primaryAmount()).not.toHaveTextContent('€4.99')
+    expect(primaryAmount()).not.toHaveTextContent('€10.00')
 
     await act(async () => resolveRefresh?.())
     dateNow.mockRestore()

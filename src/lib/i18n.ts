@@ -369,10 +369,16 @@ export const translations = {
         'A previous mint is unfinished. Resume it using the same control asset, or discard the recovery record.',
       recoveryUnknown:
         'The result of an issuance is unknown. Check your wallet activity and contact support before starting another mint; it may already have succeeded.',
+      opOutcomeUnknown:
+        'The result of this asset operation is unknown because the request timed out or lost connection. Check your wallet activity before trying again to avoid duplicating it.',
       resumeMint: 'Resume mint',
       discardMint: 'Discard recovery record',
       discardMintWarning:
         'Discard this recovery record? An issuance may already have succeeded. Check your wallet activity first. Starting again may incur additional fees.',
+      discardOp: 'Dismiss warning',
+      discardOpWarning:
+        'Dismiss this warning? The previous operation may already have succeeded on-chain. Check your wallet activity first.',
+      viewActivity: 'Check activity',
       decimals: 'Decimals',
       decimalsRange: 'Decimals must be 0-{max}',
       enableArkadeMint: 'Enable Arkade Mint',
@@ -734,6 +740,11 @@ export const translations = {
       noAssetsMatch: 'No assets match this search',
       showUnverifiedAssets: 'Show unverified assets',
       swapUncertain: 'Swap status is uncertain — check Activity before trying again.',
+      priceDeviationWarning:
+        'This quote is {percent}% below the wallet reference price. Review the amounts carefully before confirming.',
+      priceDeviationAck: 'I understand the quote is below the reference market price',
+      priceDeviationBlocked:
+        'Quote is {percent}% below the reference market price. Swap blocked to protect your funds.',
       pairUnavailable: 'Swap unavailable for this pair',
       partialSwapNeedsBtc:
         "You don't have enough Bitcoin to do a partial swap. Please swap all or acquire some Bitcoin.",
@@ -1452,10 +1463,16 @@ export const translations = {
         'Una acuñación anterior está incompleta. Continúala con el mismo activo de control o descarta el registro de recuperación.',
       recoveryUnknown:
         'Se desconoce el resultado de una emisión. Revisa la actividad de tu cartera y contacta con soporte antes de iniciar otra acuñación; podría haber tenido éxito.',
+      opOutcomeUnknown:
+        'Se desconoce el resultado de esta operación porque la solicitud agotó el tiempo o perdió conexión. Revisa la actividad de tu cartera antes de volver a intentarlo para evitar duplicarla.',
       resumeMint: 'Continuar acuñación',
       discardMint: 'Descartar registro de recuperación',
       discardMintWarning:
         '¿Descartar este registro? Puede que una emisión ya haya tenido éxito. Revisa primero la actividad de tu cartera. Empezar de nuevo puede generar más comisiones.',
+      discardOp: 'Descartar aviso',
+      discardOpWarning:
+        '¿Descartar este aviso? La operación anterior podría haberse completado. Revisa primero la actividad de tu cartera.',
+      viewActivity: 'Ver actividad',
       decimals: 'Decimales',
       decimalsRange: 'Los decimales deben estar entre 0 y {max}',
       enableArkadeMint: 'Activar Arkade Mint',
@@ -1819,6 +1836,11 @@ export const translations = {
       noAssetsMatch: 'Ningún activo coincide con esta búsqueda',
       showUnverifiedAssets: 'Mostrar activos sin verificar',
       swapUncertain: 'El estado del swap es incierto — revisa Actividad antes de intentarlo de nuevo.',
+      priceDeviationWarning:
+        'Esta cotización está un {percent}% por debajo del precio de referencia de la cartera. Revisa los importes antes de confirmar.',
+      priceDeviationAck: 'Entiendo que la cotización está por debajo del precio de referencia del mercado',
+      priceDeviationBlocked:
+        'La cotización está un {percent}% por debajo del precio de referencia del mercado. Swap bloqueado para proteger tus fondos.',
       pairUnavailable: 'Swap no disponible para este par',
       partialSwapNeedsBtc:
         'No tienes suficiente Bitcoin para hacer un intercambio parcial. Intercambia todo o consigue algo de Bitcoin.',
@@ -2542,10 +2564,16 @@ export const translations = {
         'Uma emissão anterior está incompleta. Continue usando o mesmo ativo de controle ou descarte o registro de recuperação.',
       recoveryUnknown:
         'O resultado de uma emissão é desconhecido. Verifique a atividade da carteira e contate o suporte antes de iniciar outra emissão; ela pode ter sido concluída.',
+      opOutcomeUnknown:
+        'O resultado desta operação de ativo é desconhecido porque a solicitação expirou ou perdeu a conexão. Verifique a atividade da carteira antes de tentar novamente para evitar duplicação.',
       resumeMint: 'Continuar emissão',
       discardMint: 'Descartar registro de recuperação',
       discardMintWarning:
         'Descartar este registro? Uma emissão pode já ter sido concluída. Verifique primeiro a atividade da carteira. Começar de novo pode gerar taxas adicionais.',
+      discardOp: 'Dispensar aviso',
+      discardOpWarning:
+        'Dispensar este aviso? A operação anterior pode já ter sido concluída. Verifique primeiro a atividade da carteira.',
+      viewActivity: 'Ver atividade',
       decimals: 'Casas decimais',
       decimalsRange: 'As casas decimais devem estar entre 0 e {max}',
       enableArkadeMint: 'Ativar Arkade Mint',
@@ -2907,6 +2935,11 @@ export const translations = {
       noAssetsMatch: 'Nenhum ativo corresponde a esta busca',
       showUnverifiedAssets: 'Mostrar ativos não verificados',
       swapUncertain: 'O status do swap é incerto — verifique Atividade antes de tentar novamente.',
+      priceDeviationWarning:
+        'Esta cotação está {percent}% abaixo do preço de referência da carteira. Confira os valores antes de confirmar.',
+      priceDeviationAck: 'Entendo que a cotação está abaixo do preço de referência de mercado',
+      priceDeviationBlocked:
+        'A cotação está {percent}% abaixo do preço de referência de mercado. Swap bloqueado para proteger seus fundos.',
       pairUnavailable: 'Swap indisponível para este par',
       partialSwapNeedsBtc:
         'Você não tem Bitcoin suficiente para fazer uma troca parcial. Troque o valor total ou obtenha Bitcoin.',

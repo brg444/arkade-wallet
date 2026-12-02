@@ -19,15 +19,23 @@ import { consoleError } from '../../../lib/logs'
 import { extractError } from '../../../lib/error'
 import Input from '../../../components/Input'
 import { prettyAssetAmount, unitsToAtomic } from '../../../lib/assets'
+import {
+  clearPendingAssetOp,
+  isUncertainAssetOpError,
+  readPendingAssetOp,
+  savePendingAssetOp,
+  type PendingAssetOp,
+} from '../../../lib/assetMintRecovery'
 import { saveTransactionActivityMetadata } from '../../../lib/storage'
 import { useTranslation } from '../../../providers/language'
 
 export default function AppAssetReissue() {
-  const { replace } = useContext(NavigationContext)
+  const { navigate, replace } = useContext(NavigationContext)
   const { assetInfo } = useContext(FlowContext)
   const { assetBalances, svcWallet, reloadWallet } = useContext(WalletContext)
   const { t } = useTranslation()
 
+  const [amountText, setAmountText] = useState('')
   const [amount, setAmount] = useState(BigInt(0))
   const [error, setError] = useState('')
   const [processing, setProcessing] = useState(false)
@@ -35,6 +43,13 @@ export default function AppAssetReissue() {
   const pendingNav = useRef<() => void>()
   const pendingConfirm = useRef(false)
   const [showConfirm, setShowConfirm] = useState(false)
+  const [pendingOp, setPendingOp] = useState<{ op: PendingAssetOp | null; error: string }>(() => {
+    try {
+      return { op: readPendingAssetOp('reissue', assetInfo.assetId), error: '' }
+    } catch (err) {
+      return { op: null, error: extractError(err) }
+    }
+  })
 
   const name = assetInfo.metadata?.name ?? t('mint.unknown')
   const ticker = assetInfo.metadata?.ticker ?? ''
@@ -43,6 +58,7 @@ export default function AppAssetReissue() {
   const balance = assetBalances.find((a) => a.assetId === assetInfo.assetId)?.amount ?? BigInt(0)
 
   const handleAmountChange = (value: string) => {
+    setAmountText(value)
     const cents = unitsToAtomic(value, decimals)
     setAmount(cents)
   }
@@ -66,14 +82,34 @@ export default function AppAssetReissue() {
     setProcessing(true)
     setError('')
 
+    const record: PendingAssetOp = {
+      op: 'reissue',
+      assetId: assetInfo.assetId,
+      amount: amount.toString(),
+      label: ticker || name,
+      createdAt: Date.now(),
+    }
+    savePendingAssetOp(record)
+
     try {
       const txid = await svcWallet.assetManager.reissue({ assetId: assetInfo.assetId, amount })
+      clearPendingAssetOp()
       saveTransactionActivityMetadata(txid, { assetAction: 'reissued' })
       await reloadWallet()
       pendingNav.current = () => replace(Pages.AppAssetDetail, Pages.AppAssets)
       setOpDone(true)
     } catch (err) {
       consoleError(err, 'error reissuing asset')
+      if (isUncertainAssetOpError(err)) {
+        setAmount(BigInt(0))
+        setAmountText('')
+        setError(extractError(err))
+        setPendingOp({ op: record, error: '' })
+        setProcessing(false)
+        void reloadWallet?.().catch(consoleError)
+        return
+      }
+      clearPendingAssetOp()
       setError(extractError(err))
       setProcessing(false)
     }
@@ -98,6 +134,35 @@ export default function AppAssetReissue() {
     return (
       <LoadingLogo text={t('loading.reissuing')} done={opDone} exitMode='fly-up' onExitComplete={handleExitComplete} />
     )
+
+  if (pendingOp.op || pendingOp.error) {
+    return (
+      <>
+        <Header text={t('mint.reissueTitle', { ticker: ticker || name })} back />
+        <Content>
+          <Padded>
+            <FlexCol gap='1rem'>
+              <ErrorMessage error={Boolean(error || pendingOp.error)} text={error || pendingOp.error} />
+              <Text>{t('mint.opOutcomeUnknown')}</Text>
+            </FlexCol>
+          </Padded>
+        </Content>
+        <ButtonsOnBottom>
+          <Button label={t('mint.viewActivity')} onClick={() => navigate(Pages.Activity)} />
+          <Button
+            secondary
+            label={t('mint.discardOp')}
+            onClick={() => {
+              if (!window.confirm(t('mint.discardOpWarning'))) return
+              clearPendingAssetOp()
+              setPendingOp({ op: null, error: '' })
+              setError('')
+            }}
+          />
+        </ButtonsOnBottom>
+      </>
+    )
+  }
 
   return (
     <>
@@ -149,6 +214,7 @@ export default function AppAssetReissue() {
               placeholder='1000'
               testId='asset-amount'
               label={t('mint.additionalAmount')}
+              value={amountText}
               onChange={handleAmountChange}
             />
           </FlexCol>

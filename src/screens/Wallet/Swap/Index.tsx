@@ -98,7 +98,12 @@ interface SwapQuote {
   fromCurrencyValue: number
   toCurrencyValue: number
   giveCurrencyValue: number
+  /** Adverse shortfall below the wallet's own independent reference rate (net of fee_bps), 0..1. */
+  priceDeviation: number
 }
+
+export const SWAP_PRICE_WARNING_THRESHOLD = 0.03
+export const SWAP_PRICE_BLOCK_THRESHOLD = 0.15
 
 const keypadKeys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'Back']
 const rateNote = 'Rates are dynamic and may update before you confirm.'
@@ -402,27 +407,8 @@ export default function WalletSwap() {
       })
   const quote = useMemo(
     () =>
-      buildQuoteFromRoute(
-        routeQuote,
-        assetAmount,
-        preservedAmounts?.entryMode ?? amountMode,
-        fromAsset,
-        toAsset,
-        unitOfAccountUsd,
-        config.currency,
-        config.unit,
-      ),
-    [
-      amountMode,
-      assetAmount,
-      config.currency,
-      config.unit,
-      routeQuote,
-      fromAsset,
-      preservedAmounts?.entryMode,
-      toAsset,
-      unitOfAccountUsd,
-    ],
+      buildQuoteFromRoute(routeQuote, assetAmount, fromAsset, toAsset, unitOfAccountUsd, config.currency, config.unit),
+    [assetAmount, config.currency, config.unit, routeQuote, fromAsset, toAsset, unitOfAccountUsd],
   )
   const currentCurrencyValue = quote.fromCurrencyValue > 0 ? quote.fromCurrencyValue : undefined
   const alternateCurrencyAmount =
@@ -441,7 +427,22 @@ export default function WalletSwap() {
   const balanceValidation = isBalanceLimitValidation(validationMessage) ? validationMessage : ''
 
   const quoteLoading = quoteStatus === 'loading' || (quoteStale && hasPositiveAmount)
-  const canContinue = Boolean(toAsset && routeQuote && !planError && !validationMessage)
+  const priceDeviationPct = Math.round(quote.priceDeviation * 1000) / 10
+  const priceDeviationBlocked = Boolean(toAsset && routeQuote && quote.priceDeviation >= SWAP_PRICE_BLOCK_THRESHOLD)
+  const priceDeviationWarn = Boolean(
+    toAsset && routeQuote && !priceDeviationBlocked && quote.priceDeviation >= SWAP_PRICE_WARNING_THRESHOLD,
+  )
+  const priceBlockedMessage = priceDeviationBlocked
+    ? t('swap.priceDeviationBlocked', { percent: priceDeviationPct })
+    : ''
+  const effectiveValidationMessage = validationMessage || priceBlockedMessage
+  const canContinue = Boolean(toAsset && routeQuote && !planError && !effectiveValidationMessage)
+  const [priceImpactAck, setPriceImpactAck] = useState(false)
+  const canConfirmSwap = canContinue && (!priceDeviationWarn || priceImpactAck)
+
+  useEffect(() => {
+    setPriceImpactAck(false)
+  }, [drawer, fromAssetId, toAssetId, assetAmount, routeQuote])
 
   const stageTransition = prefersReduced ? { duration: 0 } : { duration: 0.28, ease: EASE_IN_OUT_QUINT_TUPLE }
 
@@ -649,6 +650,7 @@ export default function WalletSwap() {
 
   const confirmSwap = async () => {
     if (!toAsset || confirming || !canContinue) return
+    if (priceDeviationBlocked || (priceDeviationWarn && !priceImpactAck)) return
     if (rail === 'arkade' && (!plan || !pair?.market)) return
     if (rail === 'satora' && (!satoraDirection || !satoraQuote || !usdc.session || !svcWallet)) return
 
@@ -795,6 +797,11 @@ export default function WalletSwap() {
                     allowDecimal={(amountMode === 'fiat' ? fiatDecimals() : fromAsset.decimals) > 0}
                     onPress={pressKey}
                   />
+                  {Boolean(priceBlockedMessage) ? (
+                    <div role='alert' data-testid='swap-price-blocked'>
+                      <ErrorMessage error text={priceBlockedMessage} />
+                    </div>
+                  ) : null}
                   <Button label={t('common.continue')} disabled={!canContinue} onClick={() => openDrawer('review')} />
                 </motion.section>
               )}
@@ -817,10 +824,13 @@ export default function WalletSwap() {
       <ReviewDrawer
         open={drawer === 'review'}
         quote={quote}
-        canConfirm={canContinue}
+        canConfirm={canConfirmSwap}
         confirming={confirming}
-        error={confirmError}
+        error={confirmError || priceBlockedMessage}
         quoteLoading={quoteLoading}
+        priceDeviationPct={priceDeviationWarn ? priceDeviationPct : 0}
+        priceImpactAck={priceImpactAck}
+        onPriceImpactAckChange={setPriceImpactAck}
         onOpenChange={(open) => {
           // keep the drawer up while the swap is being created so a late
           // failure still has a surface to report on
@@ -1428,6 +1438,9 @@ function ReviewDrawer({
   confirming,
   error,
   quoteLoading,
+  priceDeviationPct,
+  priceImpactAck,
+  onPriceImpactAckChange,
   onOpenChange,
   onConfirm,
 }: {
@@ -1437,6 +1450,9 @@ function ReviewDrawer({
   confirming: boolean
   error: string
   quoteLoading: boolean
+  priceDeviationPct: number
+  priceImpactAck: boolean
+  onPriceImpactAckChange: (checked: boolean) => void
   onOpenChange: (open: boolean) => void
   onConfirm: () => void
 }) {
@@ -1451,6 +1467,24 @@ function ReviewDrawer({
         </DrawerHeader>
         <div className='swap-review-drawer-body'>
           <ReviewSummary quote={quote} loading={quoteLoading} />
+          {priceDeviationPct > 0 ? (
+            <div
+              role='alert'
+              data-testid='swap-price-impact-warning'
+              className='mt-3 flex flex-col gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-foreground'
+            >
+              <p>{t('swap.priceDeviationWarning', { percent: priceDeviationPct })}</p>
+              <label className='flex items-start gap-2 cursor-pointer'>
+                <input
+                  type='checkbox'
+                  checked={priceImpactAck}
+                  onChange={(event) => onPriceImpactAckChange(event.target.checked)}
+                  data-testid='swap-price-impact-ack'
+                />
+                <span>{t('swap.priceDeviationAck')}</span>
+              </label>
+            </div>
+          ) : null}
         </div>
         <div className='swap-review-action'>
           <ErrorMessage error={Boolean(error)} text={error} />
@@ -1529,11 +1563,25 @@ function ReviewSummary({ quote, loading }: { quote: SwapQuote; loading: boolean 
           {loading ? <SwapSkeletonText width='9rem' /> : received}
         </span>
       </section>
+      {quote.toCurrency && !loading ? (
+        <p className='text-center text-xs text-muted-foreground' data-testid='swap-review-receive-fiat'>
+          {`≈ ${quote.toCurrency}`}
+        </p>
+      ) : null}
       <div className='swap-review__rows'>
         <MetricRow
           icon={<AmountIcon />}
           label={t('swap.title')}
-          value={`${quote.fromAmount} ${quote.fromAsset.ticker}`}
+          value={
+            <>
+              {`${quote.fromAmount} ${quote.fromAsset.ticker}`}
+              {quote.fromCurrency ? (
+                <span data-testid='swap-review-give-fiat' className='ml-1 text-muted-foreground'>
+                  ({quote.fromCurrency})
+                </span>
+              ) : null}
+            </>
+          }
           loading={loading}
         />
         <MetricRow icon={<FeesIcon />} label={t('swap.fees')} value={quote.feeLabel} loading={loading} />
@@ -1631,7 +1679,7 @@ function MetricRow({
 }: {
   icon: ReactNode
   label: ReactNode
-  value: string
+  value: ReactNode
   loading?: boolean
 }) {
   return (
@@ -1648,7 +1696,6 @@ function MetricRow({
 function buildQuoteFromRoute(
   route: RouteQuote | null,
   assetAmount: string,
-  entryMode: AmountMode,
   fromAsset: SwapAsset,
   toAsset: SwapAsset | undefined,
   unitOfAccountUsd: number,
@@ -1674,17 +1721,21 @@ function buildQuoteFromRoute(
   const feeFraction = route?.feeFraction ?? 0
   // received amounts are net of the fee; grossUp recovers the pre-fee total
   const grossUp = feeFraction < 1 ? 1 / (1 - feeFraction) : 0
-  // once a live quote exists, price the give side off that SAME quote (via
-  // the solver's own exchange rate) instead of this asset's own independent
-  // price estimate — fromUsd/toUsd are fetched from two unrelated feeds, and
-  // when they disagree even slightly the two sides of one trade can show
-  // wildly different dollar values. Fall back to the independent per-asset
-  // estimate before a quote exists, OR when the receive asset has no price
-  // feed (receivedCurrencyAmount 0) — otherwise a priced give side would read
-  // $0 just because the receive side can't be valued.
+  // Always value the give side from the wallet's own independent price estimate
+  // rather than reconstructing it from the solver's quote: overwriting the give
+  // side with the solver's rate hides a manipulated or severely off-market feed.
   const giveEstimate = fromCurrencyAvailable ? (fromUnitsProtocol * fromUsd) / unitOfAccountUsd : 0
-  const selectedCurrencyAmount =
-    route && toAsset && grossUp > 0 && receivedCurrencyAmount > 0 ? receivedCurrencyAmount * grossUp : giveEstimate
+  const selectedCurrencyAmount = giveEstimate
+  const expectedNetCurrency = giveEstimate * (1 - feeFraction)
+  const priceDeviation =
+    route &&
+    toAsset &&
+    fromCurrencyAvailable &&
+    toCurrencyAvailable &&
+    expectedNetCurrency > 0 &&
+    receivedCurrencyAmount > 0
+      ? Math.max(0, (expectedNetCurrency - receivedCurrencyAmount) / expectedNetCurrency)
+      : 0
   // the review drawer's Fees row itemizes the fee, so the Rate row quotes the
   // market feed's pre-fee price — a net-derived rate would count the fee
   // twice and read consistently fee_bps below the market
@@ -1710,12 +1761,8 @@ function buildQuoteFromRoute(
     rateLabel: prettyNumber(rate, swapAmountDecimals(rate)),
     fromCurrencyValue: fromCurrencyAvailable ? selectedCurrencyAmount : 0,
     toCurrencyValue: receivedCurrencyAmount,
-    // what the persisted receipt echoes as the trade's volume: in fiat entry
-    // the user committed a fiat figure converted at the wallet's own rate, so
-    // echo it back (a "$5" swap reads $5.00 in activity, not a solver-rate
-    // $4.99); in unit entry the solver-priced give label is what they saw
-    // next to their amount and confirmed
-    giveCurrencyValue: fromCurrencyAvailable ? (entryMode === 'fiat' ? giveEstimate : selectedCurrencyAmount) : 0,
+    giveCurrencyValue: fromCurrencyAvailable ? giveEstimate : 0,
+    priceDeviation,
   }
 }
 

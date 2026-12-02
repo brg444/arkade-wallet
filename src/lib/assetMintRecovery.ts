@@ -1,8 +1,66 @@
-import type { IssuanceParams, IssuanceResult, KnownMetadata, ServiceWorkerWallet } from '@arkade-os/sdk'
+import {
+  ServiceWorkerTimeoutError,
+  type IssuanceParams,
+  type IssuanceResult,
+  type KnownMetadata,
+  type ServiceWorkerWallet,
+} from '@arkade-os/sdk'
 
 const KEY = 'pendingAssetMint'
+const OP_KEY = 'pendingAssetOp'
 const WAIT_MS = 60_000
 const POLL_MS = 2_000
+
+const UNCERTAIN_ASSET_OP_RE =
+  /timed?\s*out|service worker message timed out|message handler timed out|failed to fetch|network\s*error|load failed|network request failed|connection\s*(?:lost|closed|reset)|502|503|504/i
+
+export type PendingAssetOp = {
+  op: 'reissue' | 'burn' | 'mint'
+  assetId?: string
+  amount: string
+  label?: string
+  createdAt: number
+}
+
+/**
+ * Classifies errors where the service worker or operator may still have
+ * accepted the asset operation even though the page received no confirmation.
+ */
+export function isUncertainAssetOpError(err: unknown): boolean {
+  if (err instanceof ServiceWorkerTimeoutError) return true
+  if (err instanceof Error && err.name === 'ServiceWorkerTimeoutError') return true
+  const message = err instanceof Error ? err.message : typeof err === 'string' ? err : ''
+  return UNCERTAIN_ASSET_OP_RE.test(message)
+}
+
+export function readPendingAssetOp(op: PendingAssetOp['op'], assetId?: string): PendingAssetOp | null {
+  const raw = localStorage.getItem(OP_KEY)
+  if (!raw) return null
+  const parsed: unknown = JSON.parse(raw)
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Invalid pending asset operation record. Check wallet activity before trying again.')
+  }
+  const rec = parsed as Partial<PendingAssetOp>
+  if (
+    (rec.op !== 'reissue' && rec.op !== 'burn' && rec.op !== 'mint') ||
+    typeof rec.amount !== 'string' ||
+    !/^\d+$/.test(rec.amount) ||
+    typeof rec.createdAt !== 'number'
+  ) {
+    throw new Error('Invalid pending asset operation record. Check wallet activity before trying again.')
+  }
+  if (rec.op !== op) return null
+  if (assetId && rec.assetId && rec.assetId !== assetId) return null
+  return rec as PendingAssetOp
+}
+
+export function savePendingAssetOp(pending: PendingAssetOp): void {
+  localStorage.setItem(OP_KEY, JSON.stringify(pending))
+}
+
+export function clearPendingAssetOp(): void {
+  localStorage.removeItem(OP_KEY)
+}
 
 export class ControlAssetTimeoutError extends Error {
   constructor() {

@@ -18,11 +18,18 @@ import { extractError } from '../../../lib/error'
 import Input from '../../../components/Input'
 import AssetCard from '../../../components/AssetCard'
 import { atomicToUnits, prettyAssetAmount, unitsToAtomic } from '../../../lib/assets'
+import {
+  clearPendingAssetOp,
+  isUncertainAssetOpError,
+  readPendingAssetOp,
+  savePendingAssetOp,
+  type PendingAssetOp,
+} from '../../../lib/assetMintRecovery'
 import { saveTransactionActivityMetadata } from '../../../lib/storage'
 import { useTranslation } from '../../../providers/language'
 
 export default function AppAssetBurn() {
-  const { replace } = useContext(NavigationContext)
+  const { navigate, replace } = useContext(NavigationContext)
   const { assetInfo } = useContext(FlowContext)
   const { assetBalances, svcWallet, reloadWallet } = useContext(WalletContext)
   const { t } = useTranslation()
@@ -34,6 +41,13 @@ export default function AppAssetBurn() {
   const pendingNav = useRef<() => void>()
   const pendingConfirm = useRef(false)
   const [showConfirm, setShowConfirm] = useState(false)
+  const [pendingOp, setPendingOp] = useState<{ op: PendingAssetOp | null; error: string }>(() => {
+    try {
+      return { op: readPendingAssetOp('burn', assetInfo.assetId), error: '' }
+    } catch (err) {
+      return { op: null, error: extractError(err) }
+    }
+  })
 
   const name = assetInfo.metadata?.name ?? t('mint.unknown')
   const ticker = assetInfo.metadata?.ticker ?? assetInfo.assetId.slice(0, 8)
@@ -65,14 +79,33 @@ export default function AppAssetBurn() {
     setProcessing(true)
     setError('')
 
+    const record: PendingAssetOp = {
+      op: 'burn',
+      assetId: assetInfo.assetId,
+      amount: amount.toString(),
+      label: ticker || name,
+      createdAt: Date.now(),
+    }
+    savePendingAssetOp(record)
+
     try {
       const txid = await svcWallet.assetManager.burn({ assetId: assetInfo.assetId, amount })
+      clearPendingAssetOp()
       saveTransactionActivityMetadata(txid, { assetAction: 'burned' })
       await reloadWallet()
       pendingNav.current = () => replace(Pages.AppAssetDetail, Pages.AppAssets)
       setOpDone(true)
     } catch (err) {
       consoleError(err, 'error burning asset')
+      if (isUncertainAssetOpError(err)) {
+        setAmount(BigInt(0))
+        setError(extractError(err))
+        setPendingOp({ op: record, error: '' })
+        setProcessing(false)
+        void reloadWallet?.().catch(consoleError)
+        return
+      }
+      clearPendingAssetOp()
       setError(extractError(err))
       setProcessing(false)
     }
@@ -99,6 +132,35 @@ export default function AppAssetBurn() {
     return (
       <LoadingLogo text={t('loading.burning')} done={opDone} exitMode='fly-up' onExitComplete={handleExitComplete} />
     )
+
+  if (pendingOp.op || pendingOp.error) {
+    return (
+      <>
+        <Header text={t('mint.burnTitle', { ticker: ticker || name })} back />
+        <Content>
+          <Padded>
+            <FlexCol gap='1rem'>
+              <ErrorMessage error={Boolean(error || pendingOp.error)} text={error || pendingOp.error} />
+              <Text>{t('mint.opOutcomeUnknown')}</Text>
+            </FlexCol>
+          </Padded>
+        </Content>
+        <ButtonsOnBottom>
+          <Button label={t('mint.viewActivity')} onClick={() => navigate(Pages.Activity)} />
+          <Button
+            secondary
+            label={t('mint.discardOp')}
+            onClick={() => {
+              if (!window.confirm(t('mint.discardOpWarning'))) return
+              clearPendingAssetOp()
+              setPendingOp({ op: null, error: '' })
+              setError('')
+            }}
+          />
+        </ButtonsOnBottom>
+      </>
+    )
+  }
 
   return (
     <>
