@@ -7,7 +7,7 @@ import Header from '../../../components/Header'
 import Padded from '../../../components/Padded'
 import Glyph from '../../../icons/Glyph'
 import { hapticLight, hapticSuccess } from '../../../lib/haptics'
-import { PREDICT_VOID_AFTER } from '../../../lib/predict/constants'
+import { PREDICT_VOID_AFTER, VAULT_EXPIRY_LAG } from '../../../lib/predict/constants'
 import type { PredictMarketSnapshot } from '../../../lib/predict/marketFeed'
 import { formatCountdown, usdFromCents } from '../../../lib/predict/pricing'
 import type { PredictPosition } from '../../../lib/predict/storage'
@@ -21,6 +21,7 @@ interface PositionDetailProps {
   nowSec: number
   onBack: () => void
   onCancel: (pos: PredictPosition) => Promise<PredictPosition>
+  onSettle: (pos: PredictPosition) => Promise<{ position: PredictPosition; result: string }>
   onRefundVoid: (pos: PredictPosition) => Promise<{ position: PredictPosition; result: string }>
 }
 
@@ -35,6 +36,7 @@ export default function PositionDetail({
   nowSec,
   onBack,
   onCancel,
+  onSettle,
   onRefundVoid,
 }: PositionDetailProps) {
   const { t } = useTranslation()
@@ -50,6 +52,7 @@ export default function PositionDetail({
   const won = position.phase === 'settled' && BigInt(position.userPayoutSats ?? '0') > 0n
   const voidAfter = position.voidAfter || Number(PREDICT_VOID_AFTER)
   const canCancel = position.phase === 'expired' && position.refundable
+  const canSettle = position.phase === 'filled' && nowSec >= position.expiry + Number(VAULT_EXPIRY_LAG)
   const canVoid = position.phase === 'filled' && nowSec >= position.expiry + voidAfter
   const priceCents = market?.priceCents ?? null
   const above = priceCents != null && priceCents >= Number(position.strikeCents)
@@ -185,14 +188,14 @@ export default function PositionDetail({
 
           <ErrorMessage error={Boolean(error)} text={error} />
           {notice ? <p className='predict-note predict-note--after'>{notice}</p> : null}
-          {live || settling ? (
+          {(live || settling) && !canVoid ? (
             <p className='predict-note predict-note--after text-center'>{t('predict.settlesOnItsOwn')}</p>
           ) : null}
           {canVoid ? <p className='predict-note predict-note--after'>{t('predict.voidNote')}</p> : null}
         </Padded>
       </Content>
 
-      {canCancel || canVoid ? (
+      {canCancel || canSettle || canVoid ? (
         <ButtonsOnBottom>
           {canCancel ? (
             <Button
@@ -206,19 +209,37 @@ export default function PositionDetail({
               disabled={busy}
               testId='predict-cancel-refund-btn'
             />
-          ) : (
+          ) : null}
+          {canSettle ? (
+            <Button
+              onClick={() =>
+                void run(async () => {
+                  const res = await onSettle(position)
+                  if (res.result === 'settled') return t('predict.settledNotice')
+                  if (res.result === 'unfixed') return t('predict.settleUnfixed')
+                  return t('predict.settleNotReady')
+                })
+              }
+              label={busy ? t('common.loading') : t('predict.settleNow')}
+              disabled={busy}
+              testId='predict-settle-btn'
+            />
+          ) : null}
+          {canVoid ? (
             <Button
               onClick={() =>
                 void run(async () => {
                   const res = await onRefundVoid(position)
+                  if (res.result === 'settled') return t('predict.settledNotice')
                   return res.result === 'refunded' ? t('predict.refundSent') : t('predict.voidRefundNotReady')
                 })
               }
               label={busy ? t('common.loading') : t('predict.claimRefund')}
+              clear={canSettle}
               disabled={busy}
               testId='predict-void-refund-btn'
             />
-          )}
+          ) : null}
         </ButtonsOnBottom>
       ) : null}
     </>

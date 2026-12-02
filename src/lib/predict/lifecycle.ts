@@ -372,6 +372,7 @@ export async function refreshLivePosition(
   let settleCents = pos.settleCents
   let userPayoutSats = pos.userPayoutSats
   let deskPayoutSats = pos.deskPayoutSats
+  let intentView: IntentView | undefined
 
   const alreadyFilledOrSettled = pos.phase === 'filled' || pos.phase === 'settled'
 
@@ -411,6 +412,7 @@ export async function refreshLivePosition(
         now: Math.floor(Date.now() / 1000),
         deadline: pos.deadline,
       })
+      intentView = view
 
       if (!alreadyFilledOrSettled || view.phase === 'filled') {
         phase = view.phase
@@ -545,6 +547,15 @@ export async function refreshLivePosition(
             // keep settled phase even if oracle fixing fetch fails transiently
           }
         }
+      } else if (
+        phase === 'filled' &&
+        intentView &&
+        (intentView.phase === 'expired' || intentView.phase === 'funded' || intentView.phase === 'refunded')
+      ) {
+        // No vault coin exists on the ledger, while the intent coin itself is still
+        // unspent (or refunded): override any phantom `filled` phase so Cancel stays available.
+        phase = intentView.phase
+        refundable = intentView.refundable
       }
     }
   }
@@ -563,11 +574,19 @@ export async function refreshLivePosition(
   }
 }
 
+export interface LivePredictActionDeps {
+  connect?: typeof connectPredictClient
+  fetchFixing?: typeof fetchOracleFixing
+  renewOutputs?: typeof arkade.renewProgramContractOutputs
+  nowSec?: number
+}
+
 export async function cancelLivePredictIntent(
   pos: PredictPosition,
   profile: PredictNetworkProfile,
+  deps?: LivePredictActionDeps,
 ): Promise<{ txid: string }> {
-  const { client, indexer } = await connectPredictClient(profile)
+  const { client, indexer } = await (deps?.connect ?? connectPredictClient)(profile)
   if (!client.emulatorKey) throw new Error('Emulator key unavailable')
   const terms = termsFromPosition(pos, profile, client.serverKey, client.emulatorKey)
   const bound = bindPredictContracts(terms)
@@ -592,14 +611,15 @@ export async function settleLivePredictVault(
   profile: PredictNetworkProfile,
   oracleFixingUrl: string,
   pinnedOraclePkHex: string,
+  deps?: LivePredictActionDeps,
 ): Promise<{ result: string; txid?: string; payoutSats?: bigint; settleCents?: bigint }> {
   if (!oracleKeyMatches(pos.oraclePkHex, pinnedOraclePkHex)) {
     throw new Error('Oracle key mismatch')
   }
-  const now = Math.floor(Date.now() / 1000)
+  const now = deps?.nowSec ?? Math.floor(Date.now() / 1000)
   if (now < pos.expiry + Number(VAULT_EXPIRY_LAG)) return { result: 'waiting' }
 
-  const { client, indexer, emulator } = await connectPredictClient(profile)
+  const { client, indexer, emulator } = await (deps?.connect ?? connectPredictClient)(profile)
   if (!client.emulatorKey) throw new Error('Emulator key unavailable')
   const terms = termsFromPosition(pos, profile, client.serverKey, client.emulatorKey)
   const bound = bindPredictContracts(terms)
@@ -615,7 +635,7 @@ export async function settleLivePredictVault(
   }
   const vaultCoin = vaults.find((c) => c.txid === pos.fillTxid) ?? vaults[0]!
 
-  const fetched = await fetchOracleFixing(oracleFixingUrl, pos.expiry, pos.oraclePkHex)
+  const fetched = await (deps?.fetchFixing ?? fetchOracleFixing)(oracleFixingUrl, pos.expiry, pos.oraclePkHex)
   if (!fetched.fixing) {
     if (fetched.status === 400 || fetched.status === 404) return { result: 'unfixed' }
     throw new Error(fetched.error ?? 'Failed to fetch oracle fixing')
@@ -672,12 +692,13 @@ export async function settleLivePredictVault(
 export async function refundLivePredictVault(
   pos: PredictPosition,
   profile: PredictNetworkProfile,
+  deps?: LivePredictActionDeps,
 ): Promise<{ result: string; txid?: string }> {
-  const now = Math.floor(Date.now() / 1000)
+  const now = deps?.nowSec ?? Math.floor(Date.now() / 1000)
   const voidAfter = pos.voidAfter || Number(PREDICT_VOID_AFTER)
   if (now < pos.expiry + voidAfter) return { result: 'early' }
 
-  const { client, indexer, emulator } = await connectPredictClient(profile)
+  const { client, indexer, emulator } = await (deps?.connect ?? connectPredictClient)(profile)
   if (!client.emulatorKey) throw new Error('Emulator key unavailable')
   const terms = termsFromPosition(pos, profile, client.serverKey, client.emulatorKey)
   const bound = bindPredictContracts(terms)
@@ -721,8 +742,9 @@ export async function refundLivePredictVault(
 export async function reboardLivePredictVault(
   pos: PredictPosition,
   profile: PredictNetworkProfile,
+  deps?: LivePredictActionDeps,
 ): Promise<{ result: 'reboarded' | 'missing'; commitmentTxid?: string }> {
-  const { client, indexer } = await connectPredictClient(profile)
+  const { client, indexer } = await (deps?.connect ?? connectPredictClient)(profile)
   if (!client.emulatorKey) throw new Error('Emulator key unavailable')
   const terms = termsFromPosition(pos, profile, client.serverKey, client.emulatorKey)
   const bound = bindPredictContracts(terms)
@@ -731,6 +753,7 @@ export async function reboardLivePredictVault(
   const coins = (page.vtxos ?? []).filter((c) => !isCoinSpent(c))
   const target = (pos.fillTxid ? coins.find((c) => c.txid === pos.fillTxid) : undefined) ?? coins[0]
   if (!target) return { result: 'missing' }
-  const res = await arkade.renewProgramContractOutputs(client, [{ contract, coin: target as never, fn: 'reboard' }])
+  const renew = deps?.renewOutputs ?? arkade.renewProgramContractOutputs
+  const res = await renew(client, [{ contract, coin: target as never, fn: 'reboard' }])
   return { result: 'reboarded', commitmentTxid: res.commitmentTxid }
 }

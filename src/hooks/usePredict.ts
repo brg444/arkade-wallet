@@ -4,16 +4,18 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'r
 import { AspContext } from '../providers/asp'
 import { WalletContext } from '../providers/wallet'
 import { consoleError } from '../lib/logs'
-import { getPredictConfig, type PredictConfig, type PredictKind } from '../lib/predict/constants'
+import { getPredictConfig, VAULT_EXPIRY_LAG, type PredictConfig, type PredictKind } from '../lib/predict/constants'
 import { bytesToHex } from '../lib/predict/hex'
 import {
   createDemoPredictEngine,
   createLivePredictEngine,
+  PredictFundingUncertain,
   type PredictEngine,
   type PredictQuote,
 } from '../lib/predict/engine'
-import { fetchPredictMarket, type PredictMarketSnapshot } from '../lib/predict/marketFeed'
-import { watchNostrPredictPositions } from '../lib/predict/nostrRfq'
+import { connectPredictClient } from '../lib/predict/lifecycle'
+import { fetchPredictMarket, MAX_SAMPLE_AGE_S, type PredictMarketSnapshot } from '../lib/predict/marketFeed'
+import { verifyNostrPredictPosition, watchNostrPredictPositions } from '../lib/predict/nostrRfq'
 import { payoutMultiplier, predictMultiplier, upcomingWindows } from '../lib/predict/pricing'
 import {
   isActivePosition,
@@ -68,6 +70,8 @@ export function usePredict(): UsePredictResult {
   const [market, setMarket] = useState<PredictMarketSnapshot | null>(null)
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000))
   const [positions, setPositions] = useState<PredictPosition[]>([])
+  const positionsRef = useRef(positions)
+  positionsRef.current = positions
   const marketRef = useRef<PredictMarketSnapshot | null>(null)
   marketRef.current = market
 
@@ -97,23 +101,25 @@ export function usePredict(): UsePredictResult {
   useEffect(() => {
     const key = holderPubkey || holderAddress
     if (!key) return
-    setPositions(readPredictPositions(config.profile.id, key))
+    const loaded = readPredictPositions(config.profile.id, key)
+    positionsRef.current = loaded
+    setPositions(loaded)
   }, [config.profile.id, holderPubkey, holderAddress])
 
-  // Persist positions on update.
+  // Persist positions synchronously to localStorage before React schedules state updates.
   const storageKeyId = holderPubkey || holderAddress
   const savePosition = useCallback(
     (next: PredictPosition) => {
-      setPositions((prev) => {
-        const updated = upsertPredictPosition(prev, next)
-        if (storageKeyId) writePredictPositions(config.profile.id, storageKeyId, updated)
-        return updated
-      })
+      const updated = upsertPredictPosition(positionsRef.current, next)
+      positionsRef.current = updated
+      if (storageKeyId) writePredictPositions(config.profile.id, storageKeyId, updated)
+      setPositions(updated)
     },
     [config.profile.id, storageKeyId],
   )
 
-  // Replay filled positions from Nostr (live mode).
+  // Replay positions from Nostr (live mode), re-deriving PredictVaultV3 locally and
+  // treating events as hints until confirmed by the Arkade indexer.
   useEffect(() => {
     if (config.demoMode || !holderAddress) return
     let holderScript = ''
@@ -122,6 +128,22 @@ export function usePredict(): UsePredictResult {
     } catch {
       return
     }
+    let cancelled = false
+    let keysPromise: Promise<{ serverKey: Uint8Array; emulatorKey: Uint8Array } | null> | null = null
+    const getLocalKeys = () => {
+      if (!keysPromise) {
+        keysPromise = connectPredictClient(config.profile)
+          .then(({ client }) =>
+            client.emulatorKey ? { serverKey: client.serverKey, emulatorKey: client.emulatorKey } : null,
+          )
+          .catch(() => {
+            keysPromise = null
+            return null
+          })
+      }
+      return keysPromise
+    }
+
     const sub = watchNostrPredictPositions({
       relays: config.relays,
       holderPkScript: holderScript,
@@ -129,45 +151,75 @@ export function usePredict(): UsePredictResult {
       holderPubkey: holderPubkey || undefined,
       expectedOraclePubkey: config.oraclePubkey,
       onPosition: (raw) => {
-        const stake = BigInt(raw.stake)
-        const payout = BigInt(raw.collateral)
-        savePosition({
-          id: raw.rfq_id,
-          rfqId: raw.rfq_id,
-          network: config.profile.id,
-          mode: 'live',
-          kind: raw.kind,
-          strikeCents: String(raw.strike),
-          stakeSats: raw.stake,
-          payoutSats: raw.collateral,
-          multiplier: payoutMultiplier(stake, payout),
-          expiry: raw.expiry,
-          deadline: raw.expiry - 30,
-          exit: raw.exit,
-          voidAfter: raw.void_after,
-          fallbackDelay: raw.fallback_delay,
-          finalExitDelay: raw.final_exit_delay,
-          holderAddress,
-          holderPubkey: raw.holder_pubkey,
-          deskName: config.desks[0]?.name ?? 'COINFLIP',
-          deskPkHex: raw.writer_pubkey,
-          backupPkHex: raw.backup_pubkey,
-          oraclePkHex: raw.oracle_pubkey,
-          intentAddress: '',
-          vaultAddress: raw.vault_address,
-          phase: 'filled',
-          refundable: false,
-          fillTxid: raw.fill_txid,
-          createdAt: Math.max(0, raw.expiry - 300),
+        const existing = positionsRef.current.find(
+          (item) => item.id === raw.rfq_id || (raw.vault_address && item.vaultAddress === raw.vault_address),
+        )
+        if (existing) {
+          // Existing local position: never overwrite terms or ratchet phase from Nostr;
+          // attach only `fillTxid` when the vault matches so the indexer confirms fill.
+          if (existing.vaultAddress && existing.vaultAddress !== raw.vault_address) return
+          if (raw.fill_txid && !existing.fillTxid) {
+            savePosition({ ...existing, fillTxid: raw.fill_txid })
+          }
+          return
+        }
+
+        void getLocalKeys().then((keys) => {
+          if (cancelled || !keys) return
+          const verified = verifyNostrPredictPosition(raw, {
+            holderAddress,
+            profile: config.profile,
+            serverKey: keys.serverKey,
+            emulatorKey: keys.emulatorKey,
+            expectedOraclePubkey: config.oraclePubkey,
+            backupPubkey: config.backupPubkey,
+          })
+          if (!verified) return
+          const stake = BigInt(raw.stake)
+          const payout = BigInt(raw.collateral)
+          savePosition({
+            id: raw.rfq_id,
+            rfqId: raw.rfq_id,
+            network: config.profile.id,
+            mode: 'live',
+            kind: raw.kind,
+            strikeCents: String(raw.strike),
+            stakeSats: raw.stake,
+            payoutSats: raw.collateral,
+            multiplier: payoutMultiplier(stake, payout),
+            expiry: raw.expiry,
+            deadline: 0,
+            exit: raw.exit,
+            voidAfter: raw.void_after,
+            fallbackDelay: raw.fallback_delay,
+            finalExitDelay: raw.final_exit_delay,
+            holderAddress,
+            holderPubkey: raw.holder_pubkey,
+            deskName: config.desks[0]?.name ?? 'COINFLIP',
+            deskPkHex: raw.writer_pubkey,
+            backupPkHex: raw.backup_pubkey,
+            oraclePkHex: raw.oracle_pubkey,
+            intentAddress: '',
+            vaultAddress: raw.vault_address,
+            // Treat Nostr replay as a hint: refreshPositions promotes to filled/settled on ledger evidence.
+            phase: 'open',
+            refundable: false,
+            fillTxid: raw.fill_txid,
+            createdAt: Math.max(0, raw.expiry - 300),
+          })
         })
       },
     })
-    return () => sub.close()
+    return () => {
+      cancelled = true
+      sub.close()
+    }
   }, [
+    config.backupPubkey,
     config.demoMode,
     config.desks,
     config.oraclePubkey,
-    config.profile.id,
+    config.profile,
     config.relays,
     holderAddress,
     holderPubkey,
@@ -180,13 +232,21 @@ export function usePredict(): UsePredictResult {
     return () => clearInterval(id)
   }, [])
 
-  // Poll live DIA / Deribit BTC price feed every 5 seconds.
+  // Poll live DIA / Deribit BTC price feed every 5 seconds; evict stale snapshots when polls fail.
   useEffect(() => {
     let active = true
     const controller = new AbortController()
     const poll = async () => {
       const next = await fetchPredictMarket(config.oraclePricesUrl, marketRef.current?.samples ?? [], controller.signal)
-      if (active && next) setMarket(next)
+      if (!active) return
+      if (next) {
+        setMarket(next)
+        return
+      }
+      const prev = marketRef.current
+      if (prev && Math.floor(Date.now() / 1000) - Math.floor(prev.updatedAt / 1000) > MAX_SAMPLE_AGE_S) {
+        setMarket(null)
+      }
     }
     void poll()
     const id = setInterval(() => void poll(), 5_000)
@@ -239,17 +299,17 @@ export function usePredict(): UsePredictResult {
     }
   }, [market, lineCents, selectedExpiry, nowSec])
 
-  const positionsRef = useRef(positions)
-  positionsRef.current = positions
   const refreshingRef = useRef(false)
   const refreshQueuedRef = useRef(false)
   const settledBackfillTriedRef = useRef<Set<string>>(new Set())
+  const autoSettleAttemptRef = useRef<Map<string, number>>(new Map())
   const storageKeyRef = useRef('')
   const currentScopeKey = storageKeyId ? `${config.profile.id}:${storageKeyId}` : ''
   storageKeyRef.current = currentScopeKey
 
   useEffect(() => {
     settledBackfillTriedRef.current = new Set()
+    autoSettleAttemptRef.current = new Map()
   }, [currentScopeKey])
 
   const refreshPositions = useCallback(async () => {
@@ -278,21 +338,51 @@ export function usePredict(): UsePredictResult {
           for (const p of pending) {
             if (p.phase === 'settled') settledBackfillTriedRef.current.add(p.id)
           }
+          let anyAutoSettled = false
           const updatedList = await Promise.all(
-            pending.map((p) =>
-              engine.refreshPosition(p, marketRef.current?.priceCents).catch((err) => {
+            pending.map(async (p) => {
+              const refreshed = await engine.refreshPosition(p, marketRef.current?.priceCents).catch((err) => {
                 consoleError(err, 'predict refresh failed')
                 return p
-              }),
-            ),
+              })
+              // Auto-settle live vaults past `expiry + 60s` so winning payouts never wait on desk action.
+              const now = Math.floor(Date.now() / 1000)
+              if (
+                !config.demoMode &&
+                refreshed.mode === 'live' &&
+                refreshed.phase === 'filled' &&
+                now >= refreshed.expiry + Number(VAULT_EXPIRY_LAG)
+              ) {
+                const lastTryMs = autoSettleAttemptRef.current.get(refreshed.id) ?? 0
+                if (Date.now() - lastTryMs >= 30_000) {
+                  autoSettleAttemptRef.current.set(refreshed.id, Date.now())
+                  try {
+                    const out = await engine.settlePosition(refreshed, marketRef.current?.priceCents)
+                    if (out.result === 'settled') {
+                      anyAutoSettled = true
+                      return {
+                        ...refreshed,
+                        phase: 'settled' as const,
+                        settleTxid: out.txid || refreshed.settleTxid,
+                        settleCents: out.settleCents != null ? out.settleCents.toString() : refreshed.settleCents,
+                        userPayoutSats: out.payoutSats != null ? out.payoutSats.toString() : refreshed.userPayoutSats,
+                      }
+                    }
+                  } catch (err) {
+                    consoleError(err, 'predict auto-settle failed')
+                  }
+                }
+              }
+              return refreshed
+            }),
           )
           if (storageKeyRef.current !== scopeKey) break
-          setPositions((prev) => {
-            let next = prev
-            for (const item of updatedList) next = upsertPredictPosition(next, item)
-            if (storageKeyId) writePredictPositions(config.profile.id, storageKeyId, next)
-            return next
-          })
+          let next = positionsRef.current
+          for (const item of updatedList) next = upsertPredictPosition(next, item)
+          positionsRef.current = next
+          if (storageKeyId) writePredictPositions(config.profile.id, storageKeyId, next)
+          setPositions(next)
+          if (anyAutoSettled) reloadWallet().catch(consoleError)
         }
         if (refreshQueuedRef.current) runAgain = true
       }
@@ -300,7 +390,7 @@ export function usePredict(): UsePredictResult {
       refreshingRef.current = false
       refreshQueuedRef.current = false
     }
-  }, [config.profile.id, engine, storageKeyId])
+  }, [config.demoMode, config.profile.id, engine, reloadWallet, storageKeyId])
 
   const refreshKey = useMemo(
     () =>
@@ -346,8 +436,12 @@ export function usePredict(): UsePredictResult {
   const requestQuote = useCallback(
     async (kind: PredictKind, stakeSats: bigint) => {
       if (!holderAddress) throw new Error('Wallet address is not ready yet')
-      const liveCents = marketRef.current?.priceCents ?? lineCents
-      if (!liveCents || !selectedExpiry) throw new Error('Waiting for live BTC price')
+      const snap = marketRef.current
+      const liveCents = snap?.priceCents ?? lineCents
+      const now = Math.floor(Date.now() / 1000)
+      if (!snap || !liveCents || !selectedExpiry || now - Math.floor(snap.updatedAt / 1000) > MAX_SAMPLE_AGE_S) {
+        throw new Error('Waiting for a fresh live BTC price')
+      }
       return engine.requestQuote({
         kind,
         lineCents: liveCents,
@@ -356,7 +450,8 @@ export function usePredict(): UsePredictResult {
         holderAddress,
         holderPubkey,
         spotCents: liveCents,
-        vol: marketRef.current?.vol,
+        referenceSpotCents: snap.referenceSpotCents,
+        vol: snap.vol,
       })
     },
     [engine, holderAddress, holderPubkey, lineCents, selectedExpiry],
@@ -364,12 +459,29 @@ export function usePredict(): UsePredictResult {
 
   const fundQuote = useCallback(
     async (quote: PredictQuote) => {
-      const pos = await engine.fundQuote(quote, holderAddress, holderPubkey)
-      savePosition(pos)
-      if (!config.demoMode) reloadWallet().catch(consoleError)
-      return pos
+      // Block placing a second bet for the same window while an open position
+      // has an unresolved funding outcome.
+      const hasUnknownOpen =
+        !config.demoMode &&
+        positionsRef.current.some((p) => p.mode === 'live' && p.phase === 'open' && p.expiry === quote.expiry)
+      if (hasUnknownOpen) {
+        throw new Error('A prediction for this window is still verifying — check Positions first')
+      }
+      try {
+        const pos = await engine.fundQuote(quote, holderAddress, holderPubkey, {
+          onBeforeSend: savePosition,
+        })
+        savePosition(pos)
+        if (!config.demoMode) reloadWallet().catch(consoleError)
+        return pos
+      } catch (err) {
+        if (err instanceof PredictFundingUncertain) {
+          void refreshPositions()
+        }
+        throw err
+      }
     },
-    [config.demoMode, engine, holderAddress, holderPubkey, reloadWallet, savePosition],
+    [config.demoMode, engine, holderAddress, holderPubkey, refreshPositions, reloadWallet, savePosition],
   )
 
   const cancelPosition = useCallback(
@@ -406,6 +518,18 @@ export function usePredict(): UsePredictResult {
   const refundVoidPosition = useCallback(
     async (pos: PredictPosition) => {
       const out = await engine.refundVoidPosition(pos)
+      if (out.result === 'settled') {
+        const next: PredictPosition = {
+          ...pos,
+          phase: 'settled',
+          settleTxid: out.txid || pos.settleTxid,
+          settleCents: out.settleCents != null ? out.settleCents.toString() : pos.settleCents,
+          userPayoutSats: out.payoutSats != null ? out.payoutSats.toString() : pos.userPayoutSats,
+        }
+        savePosition(next)
+        if (!config.demoMode) reloadWallet().catch(consoleError)
+        return { position: next, result: out.result }
+      }
       if (out.result === 'refunded') {
         const next: PredictPosition = {
           ...pos,

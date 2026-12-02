@@ -115,21 +115,29 @@ export function upsertPredictPosition(list: PredictPosition[], next: PredictPosi
   if (prev.intentAddress && prev.vaultAddress && next.vaultAddress && prev.vaultAddress !== next.vaultAddress) {
     return list
   }
-  const keepPrevPhase = PHASE_RANK[prev.phase] > PHASE_RANK[next.phase] && next.phase !== 'refunded'
+  // Allow an indexer-verified unspent expired intent to override a phantom `filled` phase
+  // (e.g. from an unverified replay), while never downgrading terminal `settled`/`refunded`.
+  const allowExpiredFallback = prev.phase === 'filled' && next.phase === 'expired' && next.refundable
+  const keepPrevPhase =
+    !allowExpiredFallback && PHASE_RANK[prev.phase] > PHASE_RANK[next.phase] && next.phase !== 'refunded'
+  // Immutable contract terms belong to the locally validated record — a replay
+  // or refresh must never overwrite strike, stake, payout, keys, or delays.
   const merged: PredictPosition = {
-    ...prev,
     ...next,
+    ...prev,
     id: prev.id || next.id,
+    rfqId: prev.rfqId || next.rfqId,
     phase: keepPrevPhase ? prev.phase : next.phase,
+    refundable: keepPrevPhase ? prev.refundable : next.refundable,
     deadline: prev.intentAddress && prev.deadline ? prev.deadline : next.deadline || prev.deadline,
-    holderAddress: next.holderAddress || prev.holderAddress,
-    holderPubkey: next.holderPubkey || prev.holderPubkey,
+    holderAddress: prev.holderAddress || next.holderAddress,
+    holderPubkey: prev.holderPubkey || next.holderPubkey,
     deskName: prev.deskName || next.deskName,
-    deskPkHex: next.deskPkHex || prev.deskPkHex,
-    backupPkHex: next.backupPkHex || prev.backupPkHex,
-    oraclePkHex: next.oraclePkHex || prev.oraclePkHex,
-    intentAddress: next.intentAddress || prev.intentAddress,
-    vaultAddress: next.vaultAddress || prev.vaultAddress,
+    deskPkHex: prev.deskPkHex || next.deskPkHex,
+    backupPkHex: prev.backupPkHex || next.backupPkHex,
+    oraclePkHex: prev.oraclePkHex || next.oraclePkHex,
+    intentAddress: prev.intentAddress || next.intentAddress,
+    vaultAddress: prev.vaultAddress || next.vaultAddress,
     fundingTxid: next.fundingTxid || prev.fundingTxid,
     fillTxid: next.fillTxid || prev.fillTxid,
     closeTxid: next.closeTxid || prev.closeTxid,

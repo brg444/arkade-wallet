@@ -11,6 +11,7 @@ import {
   MAINNET_FALLBACK_DELAY,
   MAINNET_FINAL_EXIT_DELAY,
   PREDICT_VOID_AFTER,
+  VAULT_EXPIRY_LAG,
 } from '../../../lib/predict/constants'
 import {
   bindPredictContracts,
@@ -21,7 +22,15 @@ import {
   predictVaultProgram,
 } from '../../../lib/predict/contracts'
 import { bytesToHex, hexToBytes } from '../../../lib/predict/hex'
-import { classifyPredictIntent, refreshLivePosition, splitPayouts } from '../../../lib/predict/lifecycle'
+import {
+  cancelLivePredictIntent,
+  classifyPredictIntent,
+  reboardLivePredictVault,
+  refreshLivePosition,
+  refundLivePredictVault,
+  settleLivePredictVault,
+  splitPayouts,
+} from '../../../lib/predict/lifecycle'
 import { readPredictPositions, upsertPredictPosition, type PredictPosition } from '../../../lib/predict/storage'
 
 const HOLDER = `5120${'aa'.repeat(32)}`
@@ -312,6 +321,54 @@ describe('predict position storage merge', () => {
     expect(merged!.deskPayoutSats).toBe('0')
   })
 
+  it('preserves immutable contract terms on replay and allows filled -> expired downgrade only when refundable', () => {
+    const { position } = makeFixture({ phase: 'filled', refundable: false })
+
+    // Replayed payload attempting to tamper strike/payout/keys cannot mutate stored terms.
+    const [tampered] = upsertPredictPosition([position], {
+      ...position,
+      strikeCents: '1000000',
+      stakeSats: '1',
+      payoutSats: '999999',
+      multiplier: 999,
+      expiry: position.expiry + 999,
+      holderPubkey: 'ff'.repeat(32),
+      backupPkHex: 'ee'.repeat(32),
+      oraclePkHex: 'dd'.repeat(32),
+      phase: 'expired',
+      refundable: true,
+    })
+
+    expect(tampered!.strikeCents).toBe(position.strikeCents)
+    expect(tampered!.stakeSats).toBe(position.stakeSats)
+    expect(tampered!.payoutSats).toBe(position.payoutSats)
+    expect(tampered!.multiplier).toBe(position.multiplier)
+    expect(tampered!.expiry).toBe(position.expiry)
+    expect(tampered!.holderPubkey).toBe(position.holderPubkey)
+    expect(tampered!.backupPkHex).toBe(position.backupPkHex)
+    expect(tampered!.oraclePkHex).toBe(position.oraclePkHex)
+    // Downgrade from phantom filled -> expired is allowed when refundable.
+    expect(tampered!.phase).toBe('expired')
+    expect(tampered!.refundable).toBe(true)
+
+    // Non-refundable expired update does not downgrade a filled position.
+    const [keptFilled] = upsertPredictPosition([position], {
+      ...position,
+      phase: 'expired',
+      refundable: false,
+    })
+    expect(keptFilled!.phase).toBe('filled')
+
+    // Terminal refunded state is never downgraded.
+    const refundedPos: PredictPosition = { ...position, phase: 'refunded', refundable: false }
+    const [keptRefunded] = upsertPredictPosition([refundedPos], {
+      ...refundedPos,
+      phase: 'expired',
+      refundable: true,
+    })
+    expect(keptRefunded!.phase).toBe('refunded')
+  })
+
   it('deduplicates legacy duplicate vaultAddress entries when reading from localStorage', () => {
     localStorage.clear()
     const { position } = makeFixture({ phase: 'filled', id: 'dup-stale' })
@@ -555,5 +612,214 @@ describe('predict live settlement refresh', () => {
     expect(refreshed.settleTxid).toBe(settle.txid)
     expect(refreshed.settleCents).toBe('6550000')
     expect(refreshed.userPayoutSats).toBe('19000')
+  })
+
+  it('downgrades a phantom filled position to expired-refundable when no vault coin exists and intent is unspent past deadline', async () => {
+    const pastDeadline = Math.floor(Date.now() / 1000) - 120
+    const { bound, position } = makeFixture({
+      phase: 'filled',
+      refundable: false,
+      deadline: pastDeadline,
+    })
+
+    const getVtxos = vi.fn(async (opts: { scripts?: string[] }) => {
+      if (opts.scripts?.[0] === bytesToHex(bound.intentPkScript)) {
+        return {
+          vtxos: [{ txid: TX1, vout: 0, value: 10_000, isSpent: false, spentBy: '' }],
+        }
+      }
+      // No live or spent vault coins exist on the ledger.
+      return { vtxos: [] }
+    })
+    const getVirtualTxs = vi.fn(async () => ({ txs: [] }))
+
+    const refreshed = await refreshLivePosition(position, profile, '/predict-api/oracle/fixing', {
+      indexer: { getVtxos: getVtxos as never, getVirtualTxs: getVirtualTxs as never },
+    })
+
+    expect(refreshed.phase).toBe('expired')
+    expect(refreshed.refundable).toBe(true)
+    expect(refreshed.fundingTxid).toBe(TX1)
+  })
+})
+
+describe('predict live spenders (cancel, settle, refund, reboard)', () => {
+  const profile = getPredictNetworkProfile('bitcoin')
+  const checkpoint = CSVMultisigTapscript.decode(hexToBytes(CHECKPOINT_HEX))
+
+  function makeVaultFundingTx(vaultPkScript: Uint8Array, amount = 19_000n) {
+    const prev = new Transaction({ version: 3, allowUnknownOutputs: true })
+    prev.addInput({ txid: new Uint8Array(32).fill(8), index: 0 })
+    prev.addOutput({ script: vaultPkScript, amount })
+    return {
+      txid: prev.id.toLowerCase(),
+      psbtBase64: base64.encode(prev.toPSBT()),
+    }
+  }
+
+  it('cancelLivePredictIntent spends all spendable intent coins above dust and throws when none exist', async () => {
+    const { bound, position } = makeFixture({ phase: 'expired', refundable: true })
+    const send = vi.fn(async () => ({ txid: TX2 }))
+    const to = vi.fn(() => ({ send }))
+    const from = vi.fn(() => ({ to }))
+    const cancel = vi.fn(() => ({ from }))
+    const contract = vi.fn(() => ({ functions: { cancel } }))
+
+    const indexer = {
+      getVtxos: vi
+        .fn()
+        .mockResolvedValueOnce({
+          vtxos: [
+            { txid: TX1, vout: 0, value: 10_000, isSpent: false },
+            { txid: TX2, vout: 1, value: 200, isSpent: false }, // dust, ignored
+          ],
+        })
+        .mockResolvedValueOnce({ vtxos: [] }),
+    }
+    const connect = vi.fn(async () => ({
+      client: { serverKey: SERVER_KEY, emulatorKey: EMULATOR_KEY, checkpoint, contract },
+      indexer,
+      emulator: {},
+    }))
+
+    const res = await cancelLivePredictIntent(position, profile, { connect: connect as never })
+    expect(res.txid).toBe(TX2)
+    expect(from).toHaveBeenCalledTimes(1)
+    expect(to).toHaveBeenCalledWith(bound.userPkScript, 10_000n)
+
+    await expect(cancelLivePredictIntent(position, profile, { connect: connect as never })).rejects.toThrow(
+      'No refundable coin found on this prediction address',
+    )
+  })
+
+  it('settleLivePredictVault enforces oracle pin, timing, unfixed handling, and submits a signed settle cospend', async () => {
+    const { bound, position, expiry } = makeFixture({ phase: 'filled' })
+    const oracleHex = bytesToHex(ORACLE_KEY)
+
+    // Oracle key mismatch throws before connecting.
+    await expect(
+      settleLivePredictVault(position, profile, '/predict-api/oracle/fixing', '99'.repeat(32)),
+    ).rejects.toThrow('Oracle key mismatch')
+
+    // Before expiry + VAULT_EXPIRY_LAG returns waiting.
+    const early = await settleLivePredictVault(position, profile, '/predict-api/oracle/fixing', oracleHex, {
+      nowSec: Number(expiry) + Number(VAULT_EXPIRY_LAG) - 1,
+    })
+    expect(early).toEqual({ result: 'waiting' })
+
+    const prevVault = makeVaultFundingTx(bound.vaultPkScript, 19_000n)
+    const getVtxos = vi.fn(async () => ({
+      vtxos: [{ txid: prevVault.txid, vout: 0, value: 19_000, isSpent: false }],
+    }))
+    const getVirtualTxs = vi.fn(async () => ({ txs: [prevVault.psbtBase64] }))
+    const submitTx = vi.fn(async (arkTxB64: string) => ({ signedArkTx: arkTxB64 }))
+    const connect = vi.fn(async () => ({
+      client: { serverKey: SERVER_KEY, emulatorKey: EMULATOR_KEY, checkpoint },
+      indexer: { getVtxos, getVirtualTxs },
+      emulator: { submitTx },
+    }))
+
+    // 404 fixing returns unfixed without submitting.
+    const unfixed = await settleLivePredictVault(position, profile, '/predict-api/oracle/fixing', oracleHex, {
+      connect: connect as never,
+      nowSec: Number(expiry) + Number(VAULT_EXPIRY_LAG) + 5,
+      fetchFixing: vi.fn(async () => ({ status: 404, fixing: null, error: 'not found' })) as never,
+    })
+    expect(unfixed).toEqual({ result: 'unfixed' })
+    expect(submitTx).not.toHaveBeenCalled()
+
+    // Valid fixing builds and submits the settle cospend and reports holder win payout.
+    const cents = 6_550_000n
+    const fixTime = Number(expiry + 12n)
+    const oracleSig = schnorr.sign(predictFixDigest({ expiry, cents, time: BigInt(fixTime) }), ORACLE_SECRET)
+    const settled = await settleLivePredictVault(position, profile, '/predict-api/oracle/fixing', oracleHex, {
+      connect: connect as never,
+      nowSec: Number(expiry) + Number(VAULT_EXPIRY_LAG) + 5,
+      fetchFixing: vi.fn(async () => ({
+        status: 200,
+        fixing: {
+          expiry: Number(expiry),
+          cents,
+          price: cents * DIA_SCALE,
+          time: fixTime,
+          nonce: 1n,
+          intentExpiry: fixTime + 3600,
+          sig: new Uint8Array(64).fill(9),
+          oracleSig,
+          oraclePk: ORACLE_KEY,
+          oraclePkHex: oracleHex,
+        },
+      })) as never,
+    })
+
+    expect(settled.result).toBe('settled')
+    expect(settled.txid).toMatch(/^[0-9a-f]{64}$/)
+    expect(settled.payoutSats).toBe(19_000n)
+    expect(settled.settleCents).toBe(cents)
+    expect(submitTx).toHaveBeenCalledTimes(1)
+  })
+
+  it('refundLivePredictVault returns early before voidAfter and submits refund cospend once eligible', async () => {
+    const { bound, position, expiry } = makeFixture({ phase: 'filled' })
+
+    const early = await refundLivePredictVault(position, profile, {
+      nowSec: Number(expiry) + Number(PREDICT_VOID_AFTER) - 1,
+    })
+    expect(early).toEqual({ result: 'early' })
+
+    const prevVault = makeVaultFundingTx(bound.vaultPkScript, 19_000n)
+    const submitTx = vi.fn(async (arkTxB64: string) => ({ signedArkTx: arkTxB64 }))
+    const connect = vi.fn(async () => ({
+      client: { serverKey: SERVER_KEY, emulatorKey: EMULATOR_KEY, checkpoint },
+      indexer: {
+        getVtxos: vi.fn(async () => ({
+          vtxos: [{ txid: prevVault.txid, vout: 0, value: 19_000, isSpent: false }],
+        })),
+        getVirtualTxs: vi.fn(async () => ({ txs: [prevVault.psbtBase64] })),
+      },
+      emulator: { submitTx },
+    }))
+
+    const res = await refundLivePredictVault(position, profile, {
+      connect: connect as never,
+      nowSec: Number(expiry) + Number(PREDICT_VOID_AFTER) + 10,
+    })
+
+    expect(res.result).toBe('refunded')
+    expect(res.txid).toMatch(/^[0-9a-f]{64}$/)
+    expect(submitTx).toHaveBeenCalledTimes(1)
+  })
+
+  it('reboardLivePredictVault returns missing when no live vault coin exists and renews when found', async () => {
+    const { position } = makeFixture({ phase: 'filled', fillTxid: TX2 })
+    const fakeContract = { kind: 'vault-contract' }
+    const coin = { txid: TX2, vout: 0, value: 19_000, isSpent: false }
+    const renewOutputs = vi.fn(async () => ({ commitmentTxid: COMMIT_TX }))
+
+    const getVtxos = vi
+      .fn()
+      .mockResolvedValueOnce({ vtxos: [] })
+      .mockResolvedValueOnce({ vtxos: [coin] })
+    const client = {
+      serverKey: SERVER_KEY,
+      emulatorKey: EMULATOR_KEY,
+      checkpoint,
+      contract: vi.fn(() => fakeContract),
+    }
+    const connect = vi.fn(async () => ({ client, indexer: { getVtxos }, emulator: {} }))
+
+    const missing = await reboardLivePredictVault(position, profile, {
+      connect: connect as never,
+      renewOutputs: renewOutputs as never,
+    })
+    expect(missing).toEqual({ result: 'missing' })
+    expect(renewOutputs).not.toHaveBeenCalled()
+
+    const reboarded = await reboardLivePredictVault(position, profile, {
+      connect: connect as never,
+      renewOutputs: renewOutputs as never,
+    })
+    expect(reboarded).toEqual({ result: 'reboarded', commitmentTxid: COMMIT_TX })
+    expect(renewOutputs).toHaveBeenCalledWith(client, [{ contract: fakeContract, coin, fn: 'reboard' }])
   })
 })

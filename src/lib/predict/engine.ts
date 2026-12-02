@@ -3,11 +3,13 @@ import { sendOffChain } from '../asp'
 import {
   DUST_SATS,
   PAIR,
+  PREDICT_DEADLINE_SKEW_S,
   PREDICT_LOCK_S,
   PREDICT_READ_FEE,
   QUOTE_TTL_S,
   type PredictConfig,
   type PredictKind,
+  type PredictNetworkId,
 } from './constants'
 import { backupKeyMatches, bindPredictContracts, oracleKeyMatches, verifiedSignerKey } from './contracts'
 import { registerPredictExecutorDelegations } from './executor'
@@ -20,9 +22,66 @@ import {
   refundLivePredictVault,
   settleLivePredictVault,
 } from './lifecycle'
+import { isPriceWithinTolerance } from './marketFeed'
 import { collectRfqReplies, randomRfqId, type PredictRfqRequest } from './nostrRfq'
 import { holderPayoff, payoutMultiplier, payoutRefusal, predictMultiplier, predictPayout } from './pricing'
 import type { PredictPosition } from './storage'
+
+/** Minimum ratio of quoted multiplier to locally computed fair multiplier from independent spot. */
+export const MIN_FAIR_MULTIPLIER_RATIO = 0.8
+
+/**
+ * Thrown when `fundPredictOffChain` fails with an ambiguous error after the
+ * stake transfer may already have reached the operator. The position was
+ * persisted as `open` before sending so refresh/cancel can recover it.
+ */
+export class PredictFundingUncertain extends Error {
+  readonly position: PredictPosition
+  constructor(position: PredictPosition, cause: unknown) {
+    super('Prediction funding status is uncertain — check Positions before trying again')
+    this.name = 'PredictFundingUncertain'
+    this.position = position
+    this.cause = cause
+  }
+}
+
+export function buildOpenPredictPosition(
+  quote: PredictQuote,
+  network: PredictNetworkId,
+  mode: 'live' | 'demo',
+  holderAddress: string,
+  holderPubkey: string,
+  createdAt = Math.floor(Date.now() / 1000),
+): PredictPosition {
+  return {
+    id: quote.rfqId,
+    rfqId: quote.rfqId,
+    network,
+    mode,
+    kind: quote.kind,
+    strikeCents: quote.lineCents.toString(),
+    stakeSats: quote.stakeSats.toString(),
+    payoutSats: quote.payoutSats.toString(),
+    multiplier: quote.multiplier,
+    expiry: quote.expiry,
+    deadline: quote.deadline,
+    exit: quote.exit,
+    voidAfter: quote.voidAfter,
+    fallbackDelay: quote.fallbackDelay,
+    finalExitDelay: quote.finalExitDelay,
+    holderAddress,
+    holderPubkey,
+    deskName: quote.deskName,
+    deskPkHex: quote.deskPkHex,
+    backupPkHex: quote.backupPkHex,
+    oraclePkHex: quote.oraclePkHex,
+    intentAddress: quote.intentAddress,
+    vaultAddress: quote.vaultAddress,
+    phase: 'open',
+    refundable: false,
+    createdAt,
+  }
+}
 
 export interface PredictQuoteInput {
   kind: PredictKind
@@ -32,6 +91,8 @@ export interface PredictQuoteInput {
   holderAddress: string
   holderPubkey: string
   spotCents?: number
+  /** Independent BTC/USD spot index in cents used to reject skewed strikes and payouts. */
+  referenceSpotCents?: number
   vol?: number
 }
 
@@ -60,7 +121,12 @@ export interface PredictQuote {
 export interface PredictEngine {
   readonly mode: 'live' | 'demo'
   requestQuote(input: PredictQuoteInput): Promise<{ quotes: PredictQuote[]; note: string }>
-  fundQuote(quote: PredictQuote, holderAddress: string, holderPubkey: string): Promise<PredictPosition>
+  fundQuote(
+    quote: PredictQuote,
+    holderAddress: string,
+    holderPubkey: string,
+    options?: { onBeforeSend?: (openPosition: PredictPosition) => void },
+  ): Promise<PredictPosition>
   refreshPosition(position: PredictPosition, currentSpotCents?: number | null): Promise<PredictPosition>
   cancelPosition(position: PredictPosition): Promise<{ txid: string }>
   settlePosition(
@@ -72,7 +138,12 @@ export interface PredictEngine {
     payoutSats?: bigint
     settleCents?: bigint
   }>
-  refundVoidPosition(position: PredictPosition): Promise<{ result: string; txid?: string }>
+  refundVoidPosition(position: PredictPosition): Promise<{
+    result: string
+    txid?: string
+    payoutSats?: bigint
+    settleCents?: bigint
+  }>
   reboardPosition(position: PredictPosition): Promise<{ result: 'reboarded' | 'missing'; commitmentTxid?: string }>
 }
 
@@ -148,6 +219,9 @@ export function createLivePredictEngine(config: PredictConfig, svcWallet: IWalle
     mode: 'live',
 
     async requestQuote(input) {
+      if (input.referenceSpotCents != null && !isPriceWithinTolerance(input.lineCents, input.referenceSpotCents)) {
+        return { quotes: [], note: 'price_skew' }
+      }
       const { profile, desks, relays, backupPubkey, oraclePubkey } = config
       const names = new Map(desks.map((d) => [d.pubkey.toLowerCase(), d.name]))
       const decoded = ArkAddress.decode(input.holderAddress)
@@ -208,7 +282,8 @@ export function createLivePredictEngine(config: PredictConfig, svcWallet: IWalle
         if (q.from_amount !== request.amount) continue
         if (q.solver_pubkey !== incoming.from || q.profile.writer_pubkey !== incoming.from) continue
         if (q.valid_until <= now || q.profile.deadline < now + 15) continue
-        if (q.profile.deadline > input.expiry - 30) continue
+        if (q.profile.deadline > Math.min(input.expiry - 30, now + PREDICT_LOCK_S + PREDICT_DEADLINE_SKEW_S)) continue
+        if (q.valid_until > q.profile.deadline) continue
         if (q.profile.exit !== Number(profile.exit)) continue
         if (q.profile.void_after !== Number(profile.voidAfter)) continue
         if (q.profile.fallback_delay !== Number(profile.fallbackDelay)) continue
@@ -227,6 +302,21 @@ export function createLivePredictEngine(config: PredictConfig, svcWallet: IWalle
         }
         const payoutSats = BigInt(q.to_amount)
         if (payoutRefusal(payoutSats, input.stakeSats, PREDICT_READ_FEE, profile.qMax)) continue
+
+        const referenceSpot = input.referenceSpotCents ?? input.spotCents
+        if (referenceSpot != null) {
+          const years = Math.max(60, input.expiry - now) / (365.25 * 86_400)
+          const fair = predictMultiplier({
+            kind: input.kind,
+            spotCents: referenceSpot,
+            lineCents: input.lineCents,
+            years,
+            vol: input.vol ?? 0.55,
+          })
+          if (fair == null || payoutMultiplier(input.stakeSats, payoutSats) < fair * MIN_FAIR_MULTIPLIER_RATIO) {
+            continue
+          }
+        }
 
         let bound
         try {
@@ -292,78 +382,93 @@ export function createLivePredictEngine(config: PredictConfig, svcWallet: IWalle
       return { quotes, note: '' }
     },
 
-    async fundQuote(quote, holderAddress, holderPubkey) {
+    async fundQuote(quote, holderAddress, holderPubkey, options) {
       if (!svcWallet) throw new Error('Wallet is not ready')
-      const fundingTxid = await fundPredictOffChain(svcWallet, Number(quote.stakeSats), quote.intentAddress)
+      const nowSec = Math.floor(Date.now() / 1000)
+      if (quote.validUntil <= nowSec) throw new Error('Quote expired — get a fresh quote')
+      if (quote.deadline <= nowSec) throw new Error('Fill deadline passed — get a fresh quote')
+      if (quote.validUntil > quote.deadline) throw new Error('Quote validity exceeds fill deadline')
+      if (quote.deadline > Math.min(quote.expiry - 30, nowSec + PREDICT_LOCK_S + PREDICT_DEADLINE_SKEW_S)) {
+        throw new Error('Quote fill deadline is too far in the future')
+      }
 
-      // Fire-and-forget best-effort executord delegations so unfilled intents auto-refund & vaults reboard.
-      void (async () => {
-        try {
-          const { client } = await connectPredictClient(config.profile)
-          if (!client.emulatorKey) return
-          const decoded = ArkAddress.decode(holderAddress)
-          const payoutKey = xOnly(decoded.vtxoTaprootKey)
-          const signerKey = verifiedSignerKey(holderAddress, holderPubkey, client.serverKey, BigInt(quote.exit))
-          const bound = bindPredictContracts({
-            kind: quote.kind,
-            strike: BigInt(quote.lineCents),
-            collateral: quote.payoutSats,
-            stake: quote.stakeSats,
-            expiry: BigInt(quote.expiry),
-            deadline: BigInt(quote.deadline),
-            exit: BigInt(quote.exit),
-            writerPk: hexToBytes(quote.deskPkHex),
-            holderPk: signerKey ?? payoutKey,
-            holderPayoutKey: signerKey ? undefined : payoutKey,
-            oraclePk: hexToBytes(quote.oraclePkHex),
-            backupPk: hexToBytes(quote.backupPkHex),
-            voidAfter: BigInt(quote.voidAfter),
-            fallbackDelay: BigInt(quote.fallbackDelay),
-            finalExitDelay: BigInt(quote.finalExitDelay),
-            readFee: PREDICT_READ_FEE,
-            serverKey: client.serverKey,
-            emulatorKey: client.emulatorKey,
-            hrp: config.profile.hrp,
-          })
-          await registerPredictExecutorDelegations({
-            executorUrl: config.profile.executorUrl,
-            serverKey: client.serverKey,
-            emulatorKey: client.emulatorKey,
-            bound,
-          })
-        } catch {
-          // Non-fatal: manual cancel/reboard remain available in Positions.
-        }
-      })()
-
-      return {
-        id: quote.rfqId,
-        rfqId: quote.rfqId,
-        network: config.profile.id,
-        mode: 'live',
-        kind: quote.kind,
-        strikeCents: quote.lineCents.toString(),
-        stakeSats: quote.stakeSats.toString(),
-        payoutSats: quote.payoutSats.toString(),
-        multiplier: quote.multiplier,
-        expiry: quote.expiry,
-        deadline: quote.deadline,
-        exit: quote.exit,
-        voidAfter: quote.voidAfter,
-        fallbackDelay: quote.fallbackDelay,
-        finalExitDelay: quote.finalExitDelay,
+      // Persist the open position with full quote terms BEFORE funds move so a
+      // lost finalizeTx / tab crash never orphans the intent script parameters.
+      const openPosition = buildOpenPredictPosition(
+        quote,
+        config.profile.id,
+        'live',
         holderAddress,
         holderPubkey,
-        deskName: quote.deskName,
-        deskPkHex: quote.deskPkHex,
-        backupPkHex: quote.backupPkHex,
-        oraclePkHex: quote.oraclePkHex,
-        intentAddress: quote.intentAddress,
-        vaultAddress: quote.vaultAddress,
+        nowSec,
+      )
+      options?.onBeforeSend?.(openPosition)
+
+      // Register auto-cancel & vault reboard delegations BEFORE sending funds
+      // (bounded so an unreachable executor never blocks funding).
+      if (config.profile.executorUrl) {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          await Promise.race([
+            (async () => {
+              const { client } = await connectPredictClient(config.profile)
+              if (!client.emulatorKey) return
+              const decoded = ArkAddress.decode(holderAddress)
+              const payoutKey = xOnly(decoded.vtxoTaprootKey)
+              const signerKey = verifiedSignerKey(holderAddress, holderPubkey, client.serverKey, BigInt(quote.exit))
+              const bound = bindPredictContracts({
+                kind: quote.kind,
+                strike: BigInt(quote.lineCents),
+                collateral: quote.payoutSats,
+                stake: quote.stakeSats,
+                expiry: BigInt(quote.expiry),
+                deadline: BigInt(quote.deadline),
+                exit: BigInt(quote.exit),
+                writerPk: hexToBytes(quote.deskPkHex),
+                holderPk: signerKey ?? payoutKey,
+                holderPayoutKey: signerKey ? undefined : payoutKey,
+                oraclePk: hexToBytes(quote.oraclePkHex),
+                backupPk: hexToBytes(quote.backupPkHex),
+                voidAfter: BigInt(quote.voidAfter),
+                fallbackDelay: BigInt(quote.fallbackDelay),
+                finalExitDelay: BigInt(quote.finalExitDelay),
+                readFee: PREDICT_READ_FEE,
+                serverKey: client.serverKey,
+                emulatorKey: client.emulatorKey,
+                hrp: config.profile.hrp,
+              })
+              await registerPredictExecutorDelegations({
+                executorUrl: config.profile.executorUrl,
+                serverKey: client.serverKey,
+                emulatorKey: client.emulatorKey,
+                bound,
+              })
+            })(),
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, 3_000)
+            }),
+          ])
+        } catch {
+          // Non-fatal: manual cancel/reboard remain available in Positions.
+        } finally {
+          if (timer) clearTimeout(timer)
+        }
+      }
+
+      let fundingTxid: string
+      try {
+        fundingTxid = await fundPredictOffChain(svcWallet, Number(quote.stakeSats), quote.intentAddress)
+      } catch (err) {
+        const definitePreSubmit =
+          isPreSubmitSelectionError(err) || (err instanceof Error && /insufficient/i.test(err.message))
+        if (definitePreSubmit) throw err
+        throw new PredictFundingUncertain(openPosition, err)
+      }
+
+      return {
+        ...openPosition,
         phase: 'funded',
-        refundable: false,
         fundingTxid,
-        createdAt: Math.floor(Date.now() / 1000),
       }
     },
 
@@ -380,6 +485,15 @@ export function createLivePredictEngine(config: PredictConfig, svcWallet: IWalle
     },
 
     async refundVoidPosition(position) {
+      // Attempt settlement against a verified oracle fixing first so a winning
+      // vault is never downgraded to a stake-only void refund while a fixing exists.
+      const settled = await settleLivePredictVault(
+        position,
+        config.profile,
+        config.oracleFixingUrl,
+        config.oraclePubkey,
+      )
+      if (settled.result !== 'unfixed') return settled
       return refundLivePredictVault(position, config.profile)
     },
 

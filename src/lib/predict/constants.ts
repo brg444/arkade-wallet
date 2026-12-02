@@ -19,6 +19,8 @@ export type PredictKind = 2 | 3 // 2 = Higher, 3 = Lower
 
 export const PREDICT_GRID_S = 300
 export const PREDICT_LOCK_S = 30
+/** Max clock/network skew tolerated above `PREDICT_LOCK_S` for a quote's fill deadline. */
+export const PREDICT_DEADLINE_SKEW_S = 15
 export const PREDICT_MIN_LEFT_S = 30
 export const PREDICT_MAX_AHEAD_S = 3600
 export const STAKE_MIN = 25_000n

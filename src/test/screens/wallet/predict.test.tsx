@@ -9,8 +9,11 @@ import { NavigationContext, Pages } from '../../../providers/navigation'
 import { OptionsContext } from '../../../providers/options'
 import { WalletContext } from '../../../providers/wallet'
 import Predict from '../../../screens/Wallet/Predict/Index'
+import PositionDetail from '../../../screens/Wallet/Predict/PositionDetail'
 import PositionsList from '../../../screens/Wallet/Predict/PositionsList'
+import ReviewSheet from '../../../screens/Wallet/Predict/ReviewSheet'
 import PredictSection from '../../../screens/Wallet/PredictSection'
+import { PredictFundingUncertain, type PredictQuote } from '../../../lib/predict/engine'
 import { writePredictPositions, type PredictPosition } from '../../../lib/predict/storage'
 import {
   mockAspContextValue,
@@ -387,7 +390,7 @@ describe('Predict screen & desktop navigation', () => {
         payoutSats: 47_500n,
         multiplier: 1.9,
         validUntil: openWindow + 30,
-        deadline: openWindow + 120,
+        deadline: openWindow + 30,
         expiry: openWindow + 300,
         exit: 605_184,
         voidAfter: 86_400,
@@ -401,5 +404,149 @@ describe('Predict screen & desktop navigation', () => {
 
     expect(send).toHaveBeenCalledWith({ address: 'ark1intent', amount: 25_000 })
     expect(reloadWallet).toHaveBeenCalledTimes(1)
+  })
+
+  it('PositionDetail offers Settle now alongside Claim refund once past expiry + voidAfter', async () => {
+    const expiry = openWindow - 90_000
+    const filledPastVoid: PredictPosition = {
+      id: 'void-window-1',
+      network: 'bitcoin',
+      mode: 'live',
+      kind: 2,
+      strikeCents: '6500000',
+      stakeSats: '25000',
+      payoutSats: '47500',
+      multiplier: 1.9,
+      expiry,
+      deadline: expiry - 30,
+      exit: 605_184,
+      voidAfter: 86_400,
+      fallbackDelay: 605_184,
+      finalExitDelay: 691_200,
+      holderAddress: 'ark1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq',
+      holderPubkey: '02'.repeat(32),
+      deskName: 'COINFLIP',
+      deskPkHex: '0'.repeat(64),
+      backupPkHex: '1'.repeat(64),
+      oraclePkHex: '2'.repeat(64),
+      intentAddress: 'ark1intent',
+      vaultAddress: 'ark1vault',
+      phase: 'filled',
+      refundable: false,
+      createdAt: expiry - 300,
+    }
+    const onSettle = vi.fn(async () => ({
+      position: { ...filledPastVoid, phase: 'settled' as const },
+      result: 'settled',
+    }))
+    const onRefundVoid = vi.fn(async () => ({ position: filledPastVoid, result: 'refunded' }))
+
+    render(
+      <NavigationContext.Provider value={mockNavigationContextValue}>
+        <PositionDetail
+          position={filledPastVoid}
+          market={null}
+          nowSec={openWindow}
+          onBack={vi.fn()}
+          onCancel={vi.fn()}
+          onSettle={onSettle}
+          onRefundVoid={onRefundVoid}
+        />
+      </NavigationContext.Provider>,
+    )
+
+    const settleBtn = screen.getByTestId('predict-settle-btn')
+    const refundBtn = screen.getByTestId('predict-void-refund-btn')
+    expect(settleBtn).toBeInTheDocument()
+    expect(refundBtn).toBeInTheDocument()
+    expect(screen.queryByText(/No closing price was recorded/i)).not.toBeInTheDocument()
+
+    fireEvent.click(settleBtn)
+    await waitFor(() => expect(onSettle).toHaveBeenCalledWith(filledPastVoid))
+  })
+
+  it('ReviewSheet shows fill deadline and navigates to the open position on PredictFundingUncertain instead of re-arming Confirm', async () => {
+    const quote: PredictQuote = {
+      rfqId: 'rfq-uncertain',
+      deskName: 'COINFLIP',
+      deskPkHex: '0'.repeat(64),
+      backupPkHex: '1'.repeat(64),
+      kind: 2,
+      lineCents: 6_500_000,
+      stakeSats: 25_000n,
+      payoutSats: 47_500n,
+      multiplier: 1.9,
+      validUntil: openWindow + 25,
+      deadline: openWindow + 30,
+      expiry: openWindow + 300,
+      exit: 605_184,
+      voidAfter: 86_400,
+      fallbackDelay: 605_184,
+      finalExitDelay: 691_200,
+      oraclePkHex: '2'.repeat(64),
+      intentAddress: 'ark1intent',
+      vaultAddress: 'ark1vault',
+    }
+    const openPos: PredictPosition = {
+      id: quote.rfqId,
+      rfqId: quote.rfqId,
+      network: 'bitcoin',
+      mode: 'live',
+      kind: 2,
+      strikeCents: '6500000',
+      stakeSats: '25000',
+      payoutSats: '47500',
+      multiplier: 1.9,
+      expiry: quote.expiry,
+      deadline: quote.deadline,
+      exit: quote.exit,
+      voidAfter: quote.voidAfter,
+      fallbackDelay: quote.fallbackDelay,
+      finalExitDelay: quote.finalExitDelay,
+      holderAddress: 'ark1holder',
+      holderPubkey: '02'.repeat(32),
+      deskName: quote.deskName,
+      deskPkHex: quote.deskPkHex,
+      backupPkHex: quote.backupPkHex,
+      oraclePkHex: quote.oraclePkHex,
+      intentAddress: quote.intentAddress,
+      vaultAddress: quote.vaultAddress,
+      phase: 'open',
+      refundable: false,
+      createdAt: openWindow,
+    }
+    const onPlaced = vi.fn()
+    const requestQuote = vi.fn(async () => ({ quotes: [quote], note: '' }))
+    const fundQuote = vi.fn(async () => {
+      throw new PredictFundingUncertain(openPos, new Error('network timeout'))
+    })
+
+    render(
+      <ConfigContext.Provider value={mockConfigContextValue as any}>
+        <ReviewSheet
+          isOpen
+          onClose={vi.fn()}
+          kind={2}
+          lineCents={6_500_000}
+          expiry={quote.expiry}
+          stakeSats={25_000n}
+          demoMode={false}
+          nowSec={openWindow}
+          requestQuote={requestQuote}
+          fundQuote={fundQuote}
+          onPlaced={onPlaced}
+        />
+      </ConfigContext.Provider>,
+    )
+
+    const deadlineEl = await screen.findByTestId('predict-quote-deadline')
+    expect(deadlineEl).toHaveTextContent('0:30')
+
+    fireEvent.click(screen.getByTestId('predict-ack'))
+    const confirmBtn = screen.getByTestId('predict-confirm-btn')
+    expect(confirmBtn).toBeEnabled()
+    fireEvent.click(confirmBtn)
+
+    await waitFor(() => expect(onPlaced).toHaveBeenCalledWith(openPos))
   })
 })

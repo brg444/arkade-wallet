@@ -6,7 +6,7 @@ import Glyph from '../../../icons/Glyph'
 import { prettyFiatAmount, prettyNumber } from '../../../lib/format'
 import { hapticLight, hapticSuccess } from '../../../lib/haptics'
 import { type PredictKind } from '../../../lib/predict/constants'
-import type { PredictQuote } from '../../../lib/predict/engine'
+import { PredictFundingUncertain, type PredictQuote } from '../../../lib/predict/engine'
 import { formatCountdown, usdFromCents } from '../../../lib/predict/pricing'
 import type { PredictPosition } from '../../../lib/predict/storage'
 import { Currencies } from '../../../lib/types'
@@ -91,6 +91,7 @@ export default function ReviewSheet({
   }, [isOpen, expiry, fetchQuote])
 
   const ttlLeft = quote ? Math.max(0, quote.validUntil - nowSec) : 0
+  const deadlineLeft = quote ? Math.max(0, quote.deadline - nowSec) : 0
   const quoteExpired = Boolean(quote && ttlLeft <= 0)
   const winSats = quote ? netPayout(quote.payoutSats) : 0n
   const showFiat = config.currency !== Currencies.BTC && toFiat(100_000_000) > 0
@@ -108,6 +109,12 @@ export default function ReviewSheet({
       hapticSuccess()
       onPlaced(pos)
     } catch (err) {
+      if (err instanceof PredictFundingUncertain) {
+        // The transfer may already have reached the operator; navigate to the
+        // persisted open position instead of re-arming Confirm for a duplicate bet.
+        onPlaced(err.position)
+        return
+      }
       setError(err instanceof Error ? err.message : t('predict.placeFailed'))
       setFunding(false)
     }
@@ -159,6 +166,12 @@ export default function ReviewSheet({
               <span className='predict-field__label'>{t('predict.quoteHolds')}</span>
               <span className='predict-field__value' data-testid='predict-quote-ttl'>
                 {quoteExpired ? t('predict.quoteExpired') : formatCountdown(ttlLeft)}
+              </span>
+            </div>
+            <div className='predict-field'>
+              <span className='predict-field__label'>{t('predict.fillDeadline')}</span>
+              <span className='predict-field__value' data-testid='predict-quote-deadline'>
+                {formatCountdown(deadlineLeft)}
               </span>
             </div>
           </div>

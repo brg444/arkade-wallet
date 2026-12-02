@@ -354,7 +354,11 @@ function parseHexBytes(value: unknown, size: number): Uint8Array | null {
 }
 
 /** Parse and cryptographically verify a signed fixing payload from `GET /api/fixing?expiry=...`. */
-export function parseOracleFixing(body: unknown, expectedOraclePkHex?: string): OracleFixing | null {
+export function parseOracleFixing(
+  body: unknown,
+  expectedOraclePkHex?: string,
+  diaPubkey: Uint8Array = DIA_PUBKEY,
+): OracleFixing | null {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null
   const root = body as Record<string, unknown>
   const expiry =
@@ -389,7 +393,7 @@ export function parseOracleFixing(body: unknown, expectedOraclePkHex?: string): 
   } catch {
     return null
   }
-  if (!intentSigned({ price, time, nonce, intentExpiry, sig })) return null
+  if (!intentSigned({ price, time, nonce, intentExpiry, sig }, diaPubkey)) return null
   const digest = predictFixDigest({ expiry: BigInt(expiry), cents, time: BigInt(time) })
   if (!schnorr.verify(oracleSig, digest, oraclePk)) return null
   return { expiry, cents, price, time, nonce, intentExpiry, sig, oracleSig, oraclePk, oraclePkHex }
@@ -401,12 +405,13 @@ export async function fetchOracleFixing(
   expiry: number,
   expectedOraclePkHex?: string,
   signal?: AbortSignal,
+  diaPubkey: Uint8Array = DIA_PUBKEY,
 ): Promise<{ status: number; fixing: OracleFixing | null; error?: string }> {
   const endpoint = `${url}${url.includes('?') ? '&' : '?'}expiry=${expiry}`
   const res = await fetch(endpoint, { signal, cache: 'no-store' })
   const raw = (await res.json().catch(() => null)) as { error?: string } | null
   if (!res.ok) return { status: res.status, fixing: null, error: raw?.error ?? `oracle fixing ${res.status}` }
-  const fixing = parseOracleFixing(raw, expectedOraclePkHex)
+  const fixing = parseOracleFixing(raw, expectedOraclePkHex, diaPubkey)
   if (!fixing) return { status: 502, fixing: null, error: 'invalid fixing signature' }
   return { status: 200, fixing }
 }

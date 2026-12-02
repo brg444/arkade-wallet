@@ -48,6 +48,7 @@ export default function Predict() {
     requestQuote,
     fundQuote,
     cancelPosition,
+    settlePosition,
     refundVoidPosition,
   } = usePredict()
 
@@ -139,6 +140,7 @@ export default function Predict() {
           nowSec={nowSec}
           onBack={() => setView({ name: 'positions' })}
           onCancel={cancelPosition}
+          onSettle={settlePosition}
           onRefundVoid={refundVoidPosition}
         />
       )

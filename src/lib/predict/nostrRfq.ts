@@ -1,7 +1,18 @@
+import { ArkAddress } from '@arkade-os/sdk'
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import { decrypt, encrypt, getConversationKey } from 'nostr-tools/nip44'
-import { PAIR, POSITION_KIND, POSITION_TAG, PREDICT_VAULT_PROGRAM_ID, RFQ_KIND, type PredictKind } from './constants'
-import { bytesToHex } from './hex'
+import {
+  PAIR,
+  POSITION_KIND,
+  POSITION_TAG,
+  PREDICT_READ_FEE,
+  PREDICT_VAULT_PROGRAM_ID,
+  RFQ_KIND,
+  type PredictKind,
+  type PredictNetworkProfile,
+} from './constants'
+import { backupKeyMatches, bindPredictContracts, oracleKeyMatches, verifiedSignerKey } from './contracts'
+import { bytesToHex, hexToBytes, xOnly } from './hex'
 
 const ARKADE_RELAY = 'wss://nostr.arkade.sh'
 const HEX64 = /^[0-9a-f]{64}$/
@@ -253,7 +264,7 @@ function sealRequest(secretKey: Uint8Array, recipientPubkey: string, payload: Pr
   )
 }
 
-function openReply(secretKey: Uint8Array, event: { pubkey: string; content: string }): WireReply | null {
+export function openReply(secretKey: Uint8Array, event: { pubkey: string; content: string }): WireReply | null {
   try {
     const conversationKey = getConversationKey(secretKey, event.pubkey)
     const text = decrypt(event.content, conversationKey)
@@ -434,6 +445,67 @@ export function acceptNostrPredictPosition(
   )
   if (!isTrustedWriter && !isHolderSelf) return null
   return pos
+}
+
+/**
+ * Re-derives `PredictVaultV3` from a kind-30078 event's claimed terms plus the
+ * local server, emulator, oracle, and backup keys. Drops any event whose
+ * parameters, scripts, or derived `vault_address` do not match.
+ */
+export function verifyNostrPredictPosition(
+  pos: NostrPredictPosition,
+  opts: {
+    holderAddress: string
+    profile: PredictNetworkProfile
+    serverKey: Uint8Array
+    emulatorKey: Uint8Array
+    expectedOraclePubkey: string
+    backupPubkey: string | null
+  },
+): boolean {
+  if (pos.exit !== Number(opts.profile.exit)) return false
+  if (pos.void_after !== Number(opts.profile.voidAfter)) return false
+  if (pos.fallback_delay !== Number(opts.profile.fallbackDelay)) return false
+  if (pos.final_exit_delay !== Number(opts.profile.finalExitDelay)) return false
+  if (!oracleKeyMatches(pos.oracle_pubkey, opts.expectedOraclePubkey)) return false
+  if (!backupKeyMatches(pos.backup_pubkey, pos.writer_pubkey, opts.emulatorKey, opts.backupPubkey, opts.profile.id)) {
+    return false
+  }
+  try {
+    const decoded = ArkAddress.decode(opts.holderAddress)
+    const exit = BigInt(pos.exit)
+    const signerKey = verifiedSignerKey(opts.holderAddress, pos.holder_pubkey, opts.serverKey, exit)
+    const payoutKey = xOnly(decoded.vtxoTaprootKey)
+    const bound = bindPredictContracts({
+      kind: pos.kind,
+      strike: BigInt(pos.strike),
+      collateral: BigInt(pos.collateral),
+      stake: BigInt(pos.stake),
+      expiry: BigInt(pos.expiry),
+      // `deadline` only enters OptionIntent, not PredictVaultV3.
+      deadline: BigInt(Math.max(1, pos.expiry - 30)),
+      exit,
+      writerPk: hexToBytes(pos.writer_pubkey),
+      holderPk: signerKey ?? payoutKey,
+      holderPayoutKey: signerKey ? undefined : payoutKey,
+      oraclePk: hexToBytes(pos.oracle_pubkey),
+      backupPk: hexToBytes(pos.backup_pubkey),
+      voidAfter: BigInt(pos.void_after),
+      fallbackDelay: BigInt(pos.fallback_delay),
+      finalExitDelay: BigInt(pos.final_exit_delay),
+      readFee: PREDICT_READ_FEE,
+      serverKey: opts.serverKey,
+      emulatorKey: opts.emulatorKey,
+      hrp: opts.profile.hrp,
+    })
+    return (
+      bound.vaultAddress === pos.vault_address &&
+      bytesToHex(bound.writerPkScript) === pos.writer_pk_script &&
+      bytesToHex(bound.holderPkScript) === pos.holder_pk_script
+    )
+  } catch {
+    return false
+  }
 }
 
 export function watchNostrPredictPositions(opts: {
