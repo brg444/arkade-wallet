@@ -1067,7 +1067,7 @@ export const translations = {
       detailsRow: 'Details',
       driftWarning: 'The firm price is {pct}% off the live estimate. Check it first.',
       earnLede: 'Lock Bitcoin in a contract until a date you choose and earn a yield on it, paid to you up front.',
-      earnTitle: 'Be paid today on Bitcoin you hold',
+      earnTitle: 'Get paid today on the Bitcoin you hold',
       errorAlreadySpent: 'This contract’s coin was already spent.',
       errorCancelRefused: 'It can be taken back once the fill deadline has passed.',
       errorInvalidSignature: 'The contract’s signature did not check out.',

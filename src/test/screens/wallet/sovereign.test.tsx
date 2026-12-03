@@ -183,7 +183,7 @@ describe('Sovereign Options screens & navigation', () => {
         </AspContext.Provider>
       </NavigationContext.Provider>,
     )
-    expect(screen.getByText('Be paid today on Bitcoin you hold')).toBeInTheDocument()
+    expect(screen.getByText('Get paid today on the Bitcoin you hold')).toBeInTheDocument()
     expect(screen.getByTestId('sovereign-pick-carry')).toHaveTextContent('Sell downside protection')
   })
 
