@@ -145,6 +145,16 @@ export type PredictTxActivity = {
   phase: 'open' | 'funded' | 'filled' | 'expired' | 'refunded' | 'settled'
 }
 
+export type SovereignTxActivity = {
+  positionId: string
+  role: 'lock' | 'cost' | 'premium' | 'returned' | 'payout' | 'refund'
+  side: 0 | 1
+  kind: 0 | 1 | 2 | 3 | 4
+  strikeCents: string
+  expiry: number
+  status: string
+}
+
 export type Tx = {
   amount: number
   assetAction?: 'issued' | 'reissued' | 'burned'
@@ -187,6 +197,8 @@ export type Tx = {
   networkFee?: number
   /** Present on a row correlated with a live Predict position (stake, win payout, or refund). */
   predict?: PredictTxActivity
+  /** Present on a row correlated with a Sovereign Options position (lock, cost, premium, returned, payout, or refund). */
+  sovereign?: SovereignTxActivity
   preconfirmed: boolean
   redeemTxid: string
   roundTxid: string

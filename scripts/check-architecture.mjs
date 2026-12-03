@@ -115,6 +115,12 @@ for (const file of prodFiles) {
   const sf = ts.createSourceFile(file, fs.readFileSync(path.join(ROOT, file), 'utf8'), ts.ScriptTarget.Latest, true)
   const deps = new Set()
   const record = (spec) => {
+    if (
+      (spec === '@arkade-os/sovereign-client' || spec.startsWith('@arkade-os/sovereign-client/')) &&
+      !file.startsWith('src/lib/sovereign/')
+    ) {
+      violations.push(`bare-specifier violation (sovereign client confined to src/lib/sovereign/): ${file} -> ${spec}`)
+    }
     const target = resolveLocal(file, spec)
     if (!target) return
     deps.add(target)
@@ -134,6 +140,12 @@ for (const file of prodFiles) {
     }
     if (file.startsWith('src/lib/usdc/') && target.startsWith('src/lib/predict/')) {
       violations.push(`cross-vertical leak (usdc -> predict): ${file} -> ${target}`)
+    }
+    if (file.startsWith('src/lib/sovereign/') && (target.startsWith('src/lib/predict/') || target.startsWith('src/lib/usdc/'))) {
+      violations.push(`cross-vertical leak (sovereign -> other vertical): ${file} -> ${target}`)
+    }
+    if ((file.startsWith('src/lib/predict/') || file.startsWith('src/lib/usdc/')) && target.startsWith('src/lib/sovereign/')) {
+      violations.push(`cross-vertical leak (other vertical -> sovereign): ${file} -> ${target}`)
     }
   }
   const visit = (node) => {

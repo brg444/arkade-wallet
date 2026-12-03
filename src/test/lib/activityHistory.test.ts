@@ -1266,4 +1266,156 @@ describe('activitiesToTxs — Satora USDC swaps and Predict positions', () => {
     expect(rows.filter((r) => r.type === 'swap')).toHaveLength(150)
     expect(rows.filter((r) => r.predict?.role === 'payout')).toHaveLength(150)
   })
+
+  it('tags Sovereign Options rows by exact txid before Predict fallback heuristics and distinguishes all 6 roles', () => {
+    const baseSovereign = (overrides: Record<string, unknown> = {}) =>
+      ({
+        network: 'bitcoin' as const,
+        rfqId: 'sov-1',
+        desk: 'Desk',
+        deskPubkey: '11'.repeat(32),
+        validUntil: 1_700_000_060,
+        side: 0 as const,
+        kind: 0 as const,
+        strike: '10000000',
+        limit: '0',
+        collateral: '1000000',
+        premium: '25000',
+        expiry: 1_700_100_000,
+        deadline: 1_700_000_300,
+        exit: 605_184,
+        voidAfter: 86_400,
+        fallbackDelay: 605_184,
+        finalExitDelay: 691_200,
+        writerPubkey: 'aa'.repeat(32),
+        writerPkScript: `5120${'aa'.repeat(32)}`,
+        holderPubkey: '11'.repeat(32),
+        holderPkScript: `5120${'11'.repeat(32)}`,
+        oraclePubkey: '33'.repeat(32),
+        backupPubkey: '44'.repeat(32),
+        intentAddress: 'ark1intent',
+        vaultAddress: 'ark1vault',
+        userAddress: 'ark1user',
+        userPubkey: 'aa'.repeat(32),
+        userPkScript: `5120${'aa'.repeat(32)}`,
+        sendSats: '1000000',
+        status: 'settled' as const,
+        refundable: false,
+        createdAt: 1_700_000_000,
+        spotCents: '9000000',
+        fundingTxid: '',
+        fillTxid: '',
+        refundTxid: '',
+        vaultTxid: '',
+        settleTxid: '',
+        walletTxid: '',
+        received: '',
+        fixCents: '',
+        unrolled: false,
+        uri: '',
+        notional: '1000000',
+        ...overrides,
+      }) as any
+
+    const earnLock = arkTx('sov-earn-lock', {
+      type: 'SENT' as ArkTransaction['type'],
+      amount: 1_000_000,
+      createdAt: 1_700_000_005_000,
+    })
+    const earnPremium = arkTx('sov-earn-fill', {
+      type: 'RECEIVED' as ArkTransaction['type'],
+      amount: 25_000,
+      createdAt: 1_700_000_010_000,
+    })
+    const earnReturned = arkTx('sov-earn-settle', {
+      type: 'RECEIVED' as ArkTransaction['type'],
+      amount: 1_000_000,
+      createdAt: 1_700_100_100_000,
+    })
+    // Same amount & timestamp as a Predict position without fundingTxid — Sovereign exact-txid MUST win!
+    const protectCost = arkTx('sov-protect-cost', {
+      type: 'SENT' as ArkTransaction['type'],
+      amount: 25_000,
+      createdAt: 1_700_000_020_000,
+    })
+    // Side-1 fill returning change to user MUST NOT be tagged `premium`!
+    const protectFillChange = arkTx('sov-protect-fill', {
+      type: 'RECEIVED' as ArkTransaction['type'],
+      amount: 5_000,
+      createdAt: 1_700_000_025_000,
+    })
+    const protectPayout = arkTx('sov-protect-settle', {
+      type: 'RECEIVED' as ArkTransaction['type'],
+      amount: 250_000,
+      createdAt: 1_700_100_120_000,
+    })
+    const cancelRefund = arkTx('sov-cancel-refund', {
+      type: 'RECEIVED' as ArkTransaction['type'],
+      amount: 500_000,
+      createdAt: 1_700_000_400_000,
+    })
+
+    const rows = activitiesToTxs(
+      [
+        activity('tx:el', [earnLock]),
+        activity('tx:ep', [earnPremium]),
+        activity('tx:er', [earnReturned]),
+        activity('tx:pc', [protectCost]),
+        activity('tx:pf', [protectFillChange]),
+        activity('tx:pp', [protectPayout]),
+        activity('tx:cr', [cancelRefund]),
+      ],
+      {
+        ...empty,
+        sovereignPositions: [
+          baseSovereign({
+            rfqId: 'earn-1',
+            side: 0,
+            kind: 0,
+            status: 'settled',
+            fundingTxid: 'sov-earn-lock',
+            fillTxid: 'sov-earn-fill',
+            settleTxid: 'sov-earn-settle',
+          }),
+          baseSovereign({
+            rfqId: 'protect-1',
+            side: 1,
+            kind: 1,
+            status: 'settled',
+            fundingTxid: 'sov-protect-cost',
+            fillTxid: 'sov-protect-fill',
+            settleTxid: 'sov-protect-settle',
+          }),
+          baseSovereign({
+            rfqId: 'cancel-1',
+            side: 0,
+            kind: 0,
+            status: 'returned',
+            refundTxid: 'sov-cancel-refund',
+          }),
+        ],
+        predictPositions: [
+          // Fallback Predict position with matching 25_000 sats stake & timestamp should NOT steal `sov-protect-cost`!
+          predictPos({
+            id: 'predict-heuristic',
+            phase: 'filled',
+            stakeSats: '25000',
+            fundingTxid: undefined,
+            settleTxid: undefined,
+          }),
+        ],
+      },
+    )
+
+    const byId = new Map(rows.map((r) => [r.redeemTxid, r]))
+    expect(byId.get('sov-earn-lock')?.sovereign?.role).toBe('lock')
+    expect(byId.get('sov-earn-fill')?.sovereign?.role).toBe('premium')
+    expect(byId.get('sov-earn-settle')?.sovereign?.role).toBe('returned')
+    expect(byId.get('sov-protect-cost')?.sovereign?.role).toBe('cost')
+    expect(byId.get('sov-protect-cost')?.predict).toBeUndefined()
+    // Side-1 fill change stays untagged (never mislabeled as Options yield received).
+    expect(byId.get('sov-protect-fill')?.sovereign).toBeUndefined()
+    expect(byId.get('sov-protect-settle')?.sovereign?.role).toBe('payout')
+    expect(byId.get('sov-cancel-refund')?.sovereign?.role).toBe('refund')
+  })
 })

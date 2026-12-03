@@ -8,10 +8,11 @@ import { buildAssetSwapActivityTx } from './swapDisplay'
 import type { ExitRecord } from './exitHistory'
 import type { WalletAssetSwap } from './swapRepository'
 import { arkTransactionToTx, sortLocalTxs, txidOfArkTransaction } from './transactionHistory'
-import { Currencies, type PredictTxActivity, type Tx } from './types'
+import { Currencies, type PredictTxActivity, type SovereignTxActivity, type Tx } from './types'
 import { USDC_DECIMALS } from './usdc/config'
 import { swapPhase, type UsdcSwapRecord } from './usdc/swaps'
 import type { PredictPosition } from './predict/storage'
+import { SOVEREIGN_STATUS_RANK, type WalletSovereignPosition } from './sovereign/storage'
 
 export interface ActivityHistoryOptions {
   /** Live records — the resolver only correlated txids to swap ids. */
@@ -20,6 +21,8 @@ export interface ActivityHistoryOptions {
   usdcSwaps?: UsdcSwapRecord[]
   /** Persisted live Predict positions for this wallet and network, so stakes/payouts/refunds render as predictions. */
   predictPositions?: PredictPosition[]
+  /** Persisted Sovereign Options positions for this wallet and network, matched by exact txids before Predict heuristics. */
+  sovereignPositions?: WalletSovereignPosition[]
   /** The Lightning sends, as stored. `RfqSwapManager` owns their state; this
    * is the read side of it, and the only source of a row's outcome detail and
    * of the receipt's second txid — and, for a send Arkade's history does not
@@ -275,6 +278,7 @@ const isPlainBtcRow = (tx: Tx): boolean =>
   !tx.lnSwap &&
   !tx.lnurl &&
   !tx.predict &&
+  !tx.sovereign &&
   (tx.type === 'sent' || tx.type === 'received')
 
 const buildUsdcSwapActivityTx = (swap: UsdcSwapRecord, primary?: Tx, refund?: Tx): Tx => {
@@ -499,6 +503,88 @@ const applyUsdcSwaps = (rows: Tx[], usdcSwaps: UsdcSwapRecord[]): Tx[] => {
   return next
 }
 
+const sovereignPayload = (pos: WalletSovereignPosition, role: SovereignTxActivity['role']): SovereignTxActivity => ({
+  positionId: pos.rfqId,
+  role,
+  side: pos.side,
+  kind: pos.kind,
+  strikeCents: pos.strike,
+  expiry: pos.expiry,
+  status: pos.status,
+})
+
+/**
+ * Tag Arkade rows belonging to Sovereign Options positions using exact txids only.
+ * Runs BEFORE `applyPredictPositions` so Predict's amount-and-time fallback heuristics
+ * never steal Sovereign rows.
+ */
+const applySovereignPositions = (rows: Tx[], positions: WalletSovereignPosition[]): Tx[] => {
+  if (positions.length === 0 || rows.length === 0) return rows
+  const out = [...rows]
+  const claimed = new Set<number>()
+  const index = indexPlainBtcRows(out)
+
+  const tag = (idx: number, pos: WalletSovereignPosition, role: SovereignTxActivity['role']) => {
+    claimed.add(idx)
+    out[idx] = { ...out[idx], sovereign: sovereignPayload(pos, role) }
+  }
+
+  for (const pos of positions) {
+    // 1. Outgoing funding leg (collateral lock on side 0; protection premium cost on side 1).
+    let matchedSend = false
+    const fundingId = pos.fundingTxid?.trim().toLowerCase()
+    if (fundingId) {
+      const idx = findUnclaimedByTxid(index, out, claimed, fundingId, 'sent')
+      if (idx !== undefined) {
+        tag(idx, pos, pos.side === 0 ? 'lock' : 'cost')
+        matchedSend = true
+      }
+    }
+    const walletId = pos.walletTxid?.trim().toLowerCase()
+    if (!matchedSend && walletId && walletId !== fundingId) {
+      const idx = findUnclaimedByTxid(index, out, claimed, walletId, 'sent')
+      if (idx !== undefined) {
+        tag(idx, pos, pos.side === 0 ? 'lock' : 'cost')
+      }
+    }
+
+    // 2. Upfront Earn yield received — strictly gated on side 0 + filled/active rank
+    // so side-1 fill change or cancel-refunds are never mislabeled as yield!
+    const fillId = pos.fillTxid?.trim().toLowerCase()
+    if (fillId && pos.side === 0 && SOVEREIGN_STATUS_RANK[pos.status] >= SOVEREIGN_STATUS_RANK.active) {
+      const idx = findUnclaimedByTxid(index, out, claimed, fillId, 'received')
+      if (idx !== undefined) {
+        tag(idx, pos, 'premium')
+      }
+    }
+
+    // 3. Intent cancel-refund leg (returned unfilled deposit).
+    const refundId = pos.refundTxid?.trim().toLowerCase()
+    if (refundId) {
+      const idx = findUnclaimedByTxid(index, out, claimed, refundId, 'received')
+      if (idx !== undefined) {
+        tag(idx, pos, 'refund')
+      }
+    }
+
+    // 4. Vault settlement / void-refund leg.
+    // Earn settlements return collateral (`returned`), never misread as profit (`payout`).
+    const settleId = pos.settleTxid?.trim().toLowerCase()
+    if (settleId) {
+      const idx = findUnclaimedByTxid(index, out, claimed, settleId, 'received')
+      if (idx !== undefined) {
+        if (pos.status === 'refunded') {
+          tag(idx, pos, 'refund')
+        } else {
+          tag(idx, pos, pos.side === 0 ? 'returned' : 'payout')
+        }
+      }
+    }
+  }
+
+  return out
+}
+
 const predictPayload = (pos: PredictPosition, role: PredictTxActivity['role']): PredictTxActivity => ({
   positionId: pos.id,
   role,
@@ -625,6 +711,7 @@ export const activitiesToTxs = (activities: Activity[], options: ActivityHistory
     swaps,
     usdcSwaps = [],
     predictPositions = [],
+    sovereignPositions = [],
     metadata,
     network,
     assetDisplay,
@@ -715,7 +802,8 @@ export const activitiesToTxs = (activities: Activity[], options: ActivityHistory
   // Exits last, for the same reason: history reports none of them either.
   for (const exit of exits) rows.push(exitTx(exit))
   const withUsdcSwaps = applyUsdcSwaps(rows, usdcSwaps)
-  const enriched = applyPredictPositions(withUsdcSwaps, predictPositions)
+  const withSovereign = applySovereignPositions(withUsdcSwaps, sovereignPositions)
+  const enriched = applyPredictPositions(withSovereign, predictPositions)
   return sortLocalTxs(enriched)
 }
 

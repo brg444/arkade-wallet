@@ -10,6 +10,7 @@ import { NavigationContext, Pages } from '../providers/navigation'
 import { OptionsContext } from '../providers/options'
 import { AspContext } from '../providers/asp'
 import { getPredictConfig } from '../lib/predict/constants'
+import { isSovereignEnabled } from '../lib/sovereign/storage'
 import UsersRound from '../icons/UsersRound'
 
 interface DesktopWalletShellProps {
@@ -25,10 +26,12 @@ export default function DesktopWalletShell({ logoVisible, page }: DesktopWalletS
   const { t } = useTranslation()
 
   const predictEnabled = getPredictConfig(aspInfo.network, aspInfo.url || undefined).enabled
+  const sovereignEnabled = isSovereignEnabled(aspInfo.network)
   const predictActive = page === Pages.Predict
+  const sovereignActive = page === Pages.Sovereign
   const activityActive = page === Pages.Activity || page === Pages.Transaction
   const settingsActive = page === Pages.Settings || page === Pages.Vtxos
-  const homeActive = !predictActive && !activityActive && !settingsActive
+  const homeActive = !predictActive && !sovereignActive && !activityActive && !settingsActive
 
   const goHome = () => {
     hapticLight()
@@ -38,6 +41,11 @@ export default function DesktopWalletShell({ logoVisible, page }: DesktopWalletS
   const goToPredict = () => {
     hapticLight()
     navigate(Pages.Predict)
+  }
+
+  const goToSovereign = () => {
+    hapticLight()
+    navigate(Pages.Sovereign)
   }
 
   const goToActivity = () => {
@@ -83,6 +91,20 @@ export default function DesktopWalletShell({ logoVisible, page }: DesktopWalletS
           >
             <Glyph name='predict' size={20} strokeWidth={1.8} />
             <span>{t('predict.title')}</span>
+          </button>
+        ) : null}
+        {sovereignEnabled ? (
+          <button
+            type='button'
+            className={
+              sovereignActive ? 'desktop-wallet-nav__item desktop-wallet-nav__item--active' : 'desktop-wallet-nav__item'
+            }
+            aria-current={sovereignActive ? 'page' : undefined}
+            data-testid='desktop-nav-sovereign'
+            onClick={goToSovereign}
+          >
+            <Glyph name='options' size={20} strokeWidth={1.8} />
+            <span>{t('sovereign.title')}</span>
           </button>
         ) : null}
         <button

@@ -42,6 +42,7 @@ const DESKTOP_WALLET_PAGES = new Set([
   Pages.NotesForm,
   Pages.NotesSuccess,
   Pages.Predict,
+  Pages.Sovereign,
   Pages.ReceiveQRCode,
   Pages.ReceiveSuccess,
   Pages.SendForm,

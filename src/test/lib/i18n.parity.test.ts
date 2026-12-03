@@ -41,6 +41,8 @@ const keepEnglishTermAllowList = new Set([
   'solvers.fieldBase',
   'solvers.fieldRelays',
   'solvers.originalLabel',
+  'sovereign.apyRange',
+  'sovereign.fullHalfStrike',
   'transaction.boarding',
   'transaction.swap',
   'transaction.totalTicker',

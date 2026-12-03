@@ -5406,3 +5406,886 @@ button.predict-field:active {
   font-size: 1rem;
   font-variant-numeric: tabular-nums;
 }
+
+/* Sovereign Options — native wallet integration */
+
+.sovereign-wrap {
+  container-type: inline-size;
+  padding-bottom: 1.5rem;
+}
+
+.sovereign-home {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: 18px;
+  background: var(--surface);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sovereign-home:active {
+  opacity: 0.7;
+}
+
+.sovereign-home__icon {
+  display: inline-flex;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--brand-tint);
+  color: var(--brand-text);
+}
+
+.sovereign-home__title {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.sovereign-hub-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.sovereign-how-btn {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.sovereign-note {
+  color: var(--ink-3);
+  font-size: 0.875rem;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 0.1875rem 0.5rem;
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-family: var(--font-family-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-pill--brand {
+  background: var(--brand-tint);
+  color: var(--brand-text);
+}
+
+.sovereign-banner {
+  padding: 0.75rem 0.875rem;
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+
+.sovereign-warning {
+  padding: 0.75rem 0.875rem;
+  border-radius: 14px;
+  background: var(--orangebg);
+  color: var(--warning);
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+
+.sovereign-error {
+  margin-top: 0.5rem;
+  padding: 0.75rem 0.875rem;
+  border-radius: 14px;
+  background: var(--danger-tint);
+  color: var(--danger);
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+
+.sovereign-picker__lead {
+  margin-bottom: 1rem;
+  color: var(--ink-2);
+  font-size: 0.9375rem;
+  line-height: 1.4;
+}
+
+.sovereign-cards {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.sovereign-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 1rem;
+  border-radius: 18px;
+  background: var(--surface);
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sovereign-choice:active {
+  opacity: 0.72;
+}
+
+.sovereign-choice__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.sovereign-choice__title {
+  font-family: var(--font-family-heading);
+  font-size: 1.125rem;
+  font-weight: 500;
+}
+
+.sovereign-choice__body {
+  color: var(--ink-2);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.sovereign-choice__cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-top: 0.25rem;
+  color: var(--brand-text);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.sovereign-guarantees {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: 1.25rem;
+  color: var(--ink-3);
+  font-size: 0.8125rem;
+}
+
+.sovereign-layout {
+  display: grid;
+  gap: 1.25rem;
+}
+
+@container (min-width: 820px) {
+  .sovereign-layout {
+    grid-template-columns: minmax(0, 1fr) 360px;
+    gap: 2.5rem;
+    align-items: start;
+  }
+
+  .sovereign-flow__preview {
+    position: sticky;
+    top: 1rem;
+  }
+}
+
+.sovereign-progress {
+  display: flex;
+  gap: 0.375rem;
+  margin-bottom: 1rem;
+}
+
+.sovereign-progress__seg {
+  height: 4px;
+  flex: 1 1 0;
+  border-radius: 2px;
+  background: var(--surface-strong);
+}
+
+.sovereign-progress__seg--on {
+  background: var(--brand);
+}
+
+.sovereign-answered {
+  margin-bottom: 1rem;
+  border-radius: 14px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.sovereign-answered__row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.625rem 0.875rem;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 0.875rem;
+}
+
+.sovereign-answered__row:last-child {
+  border-bottom: 0;
+}
+
+.sovereign-answered__label {
+  color: var(--ink-3);
+}
+
+.sovereign-answered__value {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-step {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.sovereign-step__title {
+  font-family: var(--font-family-heading);
+  font-size: var(--heading-md-size);
+  font-weight: 500;
+  letter-spacing: var(--heading-md-tracking);
+  line-height: var(--heading-md-line);
+}
+
+.sovereign-amount-btn {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 1rem 1.125rem;
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.sovereign-amount-btn__value {
+  font-family: var(--font-family-heading);
+  font-size: 1.75rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-amount-btn__edit {
+  color: var(--brand-text);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.sovereign-chips,
+.sovereign-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.sovereign-presets {
+  padding: 0 1rem;
+}
+
+.sovereign-chips .predict-preset,
+.sovereign-presets .predict-preset {
+  padding: 0 0.875rem;
+}
+
+.sovereign-radios {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.sovereign-radio {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.875rem 1rem;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px transparent;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sovereign-radio[aria-checked='true'] {
+  background: var(--brand-tint);
+  box-shadow: inset 0 0 0 1.5px var(--brand);
+}
+
+.sovereign-radio__title {
+  display: flex;
+  align-items: baseline;
+  gap: 0.375rem;
+  font-size: 1rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-radio__pct {
+  color: var(--ink-3);
+  font-family: var(--font-family-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.sovereign-radio__sub {
+  display: block;
+  margin-top: 0.125rem;
+  color: var(--ink-3);
+  font-size: 0.8125rem;
+}
+
+.sovereign-radio__metric {
+  flex: none;
+  color: var(--brand-text);
+  font-family: var(--font-family-mono);
+  font-size: 0.875rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-callout {
+  color: var(--ink-3);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.sovereign-flow__preview {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem;
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.sovereign-sentence {
+  color: var(--fg);
+  font-size: 0.9375rem;
+  line-height: 1.4;
+}
+
+.sovereign-preview-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+
+.sovereign-preview-hero__label,
+.sovereign-deal__hero-label {
+  color: var(--ink-3);
+  font-size: 0.8125rem;
+}
+
+.sovereign-preview-hero__figure {
+  font-family: var(--font-family-heading);
+  font-size: 1.625rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-radius: 16px;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+.sovereign-chart--compact {
+  padding: 0.625rem;
+}
+
+.sovereign-chart__readout {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.sovereign-chart__readout-label {
+  display: block;
+  color: var(--ink-3);
+  font-size: 0.75rem;
+}
+
+.sovereign-chart__readout-price,
+.sovereign-chart__readout-val {
+  display: block;
+  font-family: var(--font-family-mono);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-chart__readout-sub {
+  display: block;
+  color: var(--ink-3);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-chart__svg {
+  width: 100%;
+  height: auto;
+  touch-action: none;
+  user-select: none;
+  cursor: crosshair;
+}
+
+.sovereign-chart__area {
+  fill: var(--brand-tint);
+  opacity: 0.55;
+}
+
+.sovereign-chart__baseline {
+  stroke: var(--hairline);
+  stroke-width: 1;
+}
+
+.sovereign-chart__strike {
+  stroke: var(--ink-4);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+.sovereign-chart__spot {
+  stroke: var(--ink-3);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.sovereign-chart__fix {
+  stroke: var(--green-600);
+  stroke-width: 1.5;
+}
+
+.sovereign-chart__hold {
+  fill: none;
+  stroke: var(--ink-4);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+}
+
+.sovereign-chart__curve {
+  fill: none;
+  stroke: var(--brand);
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sovereign-chart__cursor {
+  stroke: var(--brand);
+  stroke-width: 1;
+  opacity: 0.5;
+}
+
+.sovereign-chart__halo {
+  fill: var(--brand);
+  opacity: 0.2;
+}
+
+.sovereign-chart__dot {
+  fill: var(--brand);
+  stroke: var(--bg);
+  stroke-width: 2;
+}
+
+.sovereign-chart__axis {
+  fill: var(--ink-3);
+  font-family: var(--font-family-mono);
+  font-size: 10px;
+}
+
+.sovereign-chart__legend {
+  display: flex;
+  gap: 1rem;
+  color: var(--ink-3);
+  font-size: 0.75rem;
+}
+
+.sovereign-chart__legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.sovereign-chart__swatch {
+  display: inline-block;
+  width: 12px;
+  height: 2.5px;
+  border-radius: 2px;
+}
+
+.sovereign-chart__swatch--brand {
+  background: var(--brand);
+}
+
+.sovereign-chart__swatch--hold {
+  background: var(--ink-4);
+}
+
+.sovereign-deal,
+.sovereign-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding-bottom: 1.5rem;
+}
+
+.sovereign-deal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.sovereign-deal__hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.75rem 0;
+  text-align: center;
+}
+
+.sovereign-deal__hero-figure {
+  font-family: var(--font-family-heading);
+  font-size: 2.25rem;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-section-title {
+  margin-bottom: 0.5rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.sovereign-outcomes {
+  padding: 1rem;
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.sovereign-bullets {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-left: 1.125rem;
+  list-style: disc;
+  color: var(--ink-2);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.sovereign-link-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.875rem 1rem;
+  border-radius: 14px;
+  background: var(--surface);
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+
+.sovereign-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
+.sovereign-sheet__title {
+  font-family: var(--font-family-heading);
+  font-size: var(--heading-md-size);
+  font-weight: 500;
+}
+
+.sovereign-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.sovereign-tab {
+  min-height: 2.25rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: 9px;
+  color: var(--ink-3);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.sovereign-tab[aria-selected='true'] {
+  background: var(--bg);
+  color: var(--fg);
+  font-weight: 600;
+  box-shadow: var(--elevation-sm);
+}
+
+.sovereign-terms-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.sovereign-table {
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.sovereign-table__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 0.875rem;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.sovereign-table__row:last-child {
+  border-bottom: 0;
+}
+
+.sovereign-table__primary {
+  display: block;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-table__sub {
+  display: block;
+  color: var(--ink-3);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-dl {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.sovereign-dl__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 0.875rem;
+}
+
+.sovereign-dl__row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.sovereign-dl__row dt {
+  color: var(--ink-3);
+}
+
+.sovereign-dl__row dd {
+  font-weight: 500;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-quote-loading {
+  padding: 2rem 0;
+  text-align: center;
+}
+
+.sovereign-ttl__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sovereign-ttl__clock {
+  font-family: var(--font-family-mono);
+  font-size: 0.875rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-steps-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  padding: 0.875rem 1rem 0.875rem 1.75rem;
+  border-radius: 14px;
+  background: var(--surface);
+  list-style: decimal;
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.sovereign-pos-row {
+  display: block;
+  width: 100%;
+  padding: 0.875rem 0;
+  border-bottom: 1px solid var(--hairline);
+  text-align: left;
+}
+
+.sovereign-pos-row:last-child {
+  border-bottom: 0;
+}
+
+.sovereign-pos-row__title {
+  font-size: 1rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-pos-row__sub {
+  margin-top: 0.125rem;
+  color: var(--ink-2);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-pos-row__foot {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 0.375rem;
+  color: var(--ink-3);
+  font-family: var(--font-family-mono);
+  font-size: 0.75rem;
+}
+
+.sovereign-detail__hero {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.375rem;
+}
+
+.sovereign-detail__headline {
+  font-family: var(--font-family-heading);
+  font-size: 1.5rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 0.875rem 1rem;
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.sovereign-timeline__step {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  color: var(--ink-3);
+  font-size: 0.875rem;
+}
+
+.sovereign-timeline__step--done {
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.sovereign-timeline__dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--ink-4);
+}
+
+.sovereign-timeline__step--done .sovereign-timeline__dot {
+  background: var(--brand);
+}
+
+.sovereign-card-panel {
+  padding: 0.875rem 1rem;
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.sovereign-card-panel__val {
+  margin-top: 0.25rem;
+  font-family: var(--font-family-heading);
+  font-size: 1.25rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-details {
+  padding: 0.875rem 1rem;
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.sovereign-details__summary {
+  cursor: pointer;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.sovereign-how-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.sovereign-how-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.sovereign-how-item__title {
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.sovereign-privacy-note {
+  padding: 0.75rem;
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink-3);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+@media (hover: hover) {
+  .sovereign-home:hover,
+  .sovereign-choice:hover,
+  .sovereign-link-row:hover {
+    background: var(--surface-strong);
+  }
+}

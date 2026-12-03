@@ -61,6 +61,7 @@ const TransactionLine = memo(function TransactionLine({
   const swap = tx.type === 'swap'
   const swapStatus = swap ? swapStatusForTx(tx) : undefined
   const predict = tx.predict
+  const sovereign = tx.sovereign
   const issuance = isIssuance(tx)
   const burn = isBurn(tx)
   // A unilateral exit: the money left the Ark layer for the chain. Debited like
@@ -103,6 +104,8 @@ const TransactionLine = memo(function TransactionLine({
       />
     ) : predict ? (
       <GlyphWell name={predict.kind === 2 ? 'trendUp' : 'trendDown'} />
+    ) : sovereign ? (
+      <GlyphWell name='options' />
     ) : issuance ? (
       <ReceivedIcon />
     ) : burn || exit ? (
@@ -126,7 +129,21 @@ const TransactionLine = memo(function TransactionLine({
           ? t('transaction.predictRefund')
           : t('transaction.predict')
     : undefined
+  const sovereignKind = sovereign
+    ? sovereign.role === 'lock'
+      ? t('transaction.sovereignLock')
+      : sovereign.role === 'cost'
+        ? t('transaction.sovereignCost')
+        : sovereign.role === 'premium'
+          ? t('transaction.sovereignPremium')
+          : sovereign.role === 'returned'
+            ? t('transaction.sovereignReturned')
+            : sovereign.role === 'payout'
+              ? t('transaction.sovereignPayout')
+              : t('transaction.sovereignRefund')
+    : undefined
   const kind =
+    sovereignKind ??
     predictKind ??
     (contactName ? t('settings.contactSent', { name: contactName }) : undefined) ??
     lnSwapKind ??
@@ -165,7 +182,19 @@ const TransactionLine = memo(function TransactionLine({
       return ''
     }
   })()
-  const metaPrefix = swapRoute || predictSummary
+  const sovereignSummary = (() => {
+    if (!sovereign) return ''
+    try {
+      const dollars = Math.round(Number(BigInt(sovereign.strikeCents)) / 100)
+      const strike = `$${dollars.toLocaleString('en-US')}`
+      return sovereign.side === 0
+        ? t('sovereign.activityEarnMeta', { strike })
+        : t('sovereign.activityProtectMeta', { strike })
+    } catch {
+      return ''
+    }
+  })()
+  const metaPrefix = swapRoute || sovereignSummary || predictSummary
   const When = () => <span className='activity-row__meta'>{metaPrefix ? `${metaPrefix} · ${date}` : date}</span>
 
   const RawAmounts = () => {

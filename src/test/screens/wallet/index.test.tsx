@@ -227,4 +227,28 @@ describe('Wallet screen', () => {
     expect(within(recentSection).queryByText('Sent')).not.toBeInTheDocument()
     expect(within(recentSection).queryByText('Received')).not.toBeInTheDocument()
   })
+
+  it('renders the Sovereign Options card below Predict on Home and navigates to Pages.Sovereign', async () => {
+    const user = userEvent.setup()
+    const navigate = vi.fn()
+
+    render(
+      <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate }}>
+        <AspContext.Provider
+          value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+        >
+          <SwapsContext.Provider value={{ swapAvailable: true, swaps: [] } as any}>
+            <Wallet />
+          </SwapsContext.Provider>
+        </AspContext.Provider>
+      </NavigationContext.Provider>,
+    )
+
+    const predictCard = screen.getByTestId('home-action-predict')
+    const optionsCard = screen.getByTestId('home-action-sovereign')
+    expect(predictCard.compareDocumentPosition(optionsCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    await user.click(optionsCard)
+    expect(navigate).toHaveBeenCalledWith(Pages.Sovereign)
+  })
 })

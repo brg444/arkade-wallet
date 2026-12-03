@@ -219,9 +219,9 @@ export default function Transaction() {
   if (!tx) return <></>
 
   // Only a reusable destination that is not already a contact earns the action;
-  // an invoice, Lightning-only send, or single-use prediction covenant has nothing stable to name.
+  // an invoice, Lightning-only send, or single-use option/prediction covenant has nothing stable to name.
   const destinationAddress =
-    tx.type === 'sent' && !tx.boardingTxid && !tx.predict ? savableActivityAddress(tx) : undefined
+    tx.type === 'sent' && !tx.boardingTxid && !tx.predict && !tx.sovereign ? savableActivityAddress(tx) : undefined
   const destinationContact = contactForAddress(destinationAddress)
   const canSaveContact = Boolean(destinationAddress && !destinationContact && !savedContact)
   const contactBadge = destinationContact ? destinationContact.name?.trim() || t('contacts.badge') : undefined
@@ -257,25 +257,37 @@ export default function Transaction() {
   // The asset-aware rows below replace the legacy Amount/Total rows.
   const assetTransfer = Boolean(tx.assets?.length)
   const summaryLabel =
-    tx.predict?.role === 'payout'
-      ? t('transaction.predictPayout')
-      : tx.predict?.role === 'lost'
-        ? t('transaction.predictLost')
-        : tx.predict?.role === 'refund'
-          ? t('transaction.predictRefund')
-          : tx.predict
-            ? t('transaction.predictStake')
-            : tx.assetAction === 'reissued'
-              ? t('transaction.amountReissued')
-              : issuanceTx
-                ? t('transaction.amountIssued')
-                : burnTx
-                  ? t('transaction.amountBurned')
-                  : exitTx
-                    ? t('transaction.amountExited')
-                    : tx.type === 'sent'
-                      ? t('transaction.amountSent')
-                      : t('transaction.amountReceived')
+    tx.sovereign?.role === 'lock'
+      ? t('transaction.sovereignLock')
+      : tx.sovereign?.role === 'cost'
+        ? t('transaction.sovereignCost')
+        : tx.sovereign?.role === 'premium'
+          ? t('transaction.sovereignPremium')
+          : tx.sovereign?.role === 'returned'
+            ? t('transaction.sovereignReturned')
+            : tx.sovereign?.role === 'payout'
+              ? t('transaction.sovereignPayout')
+              : tx.sovereign?.role === 'refund'
+                ? t('transaction.sovereignRefund')
+                : tx.predict?.role === 'payout'
+                  ? t('transaction.predictPayout')
+                  : tx.predict?.role === 'lost'
+                    ? t('transaction.predictLost')
+                    : tx.predict?.role === 'refund'
+                      ? t('transaction.predictRefund')
+                      : tx.predict
+                        ? t('transaction.predictStake')
+                        : tx.assetAction === 'reissued'
+                          ? t('transaction.amountReissued')
+                          : issuanceTx
+                            ? t('transaction.amountIssued')
+                            : burnTx
+                              ? t('transaction.amountBurned')
+                              : exitTx
+                                ? t('transaction.amountExited')
+                                : tx.type === 'sent'
+                                  ? t('transaction.amountSent')
+                                  : t('transaction.amountReceived')
   const date = tx.createdAt
     ? prettyDate(tx.createdAt, language)
     : !unconfirmedBoardingTx
