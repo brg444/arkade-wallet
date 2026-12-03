@@ -80,6 +80,8 @@ export function useSovereign(): UseSovereignResult {
   const [service, setService] = useState<WalletSovereignService | null>(null)
   const [sovereignAddress, setSovereignAddress] = useState('')
   const [sovereignPkScript, setSovereignPkScript] = useState('')
+  const [displayedAddress, setDisplayedAddress] = useState('')
+  const [displayedPkScript, setDisplayedPkScript] = useState('')
   const [addressError, setAddressError] = useState<string | null>(null)
   const [spotCents, setSpotCents] = useState<number | null>(null)
   const [surface, setSurface] = useState<SurfacePoint[] | null>(null)
@@ -108,11 +110,15 @@ export function useSovereign(): UseSovereignResult {
     }
   }, [config, initialized, svcWallet])
 
-  // Resolve canonical baseline DefaultVtxo address (works identically across Static, Delegate, HD).
+  // Resolve canonical baseline DefaultVtxo address (works identically across Static, Delegate, HD)
+  // plus the active displayed address so positions opened in standalone Sovereign with a delegate
+  // address are also recovered and permissionlessly settled.
   useEffect(() => {
     if (!service || !signerPubkey) {
       setSovereignAddress('')
       setSovereignPkScript('')
+      setDisplayedAddress('')
+      setDisplayedPkScript('')
       setAddressError(null)
       return
     }
@@ -123,12 +129,16 @@ export function useSovereign(): UseSovereignResult {
         if (cancelled) return
         setSovereignAddress(resolved.address)
         setSovereignPkScript(resolved.pkScript)
+        setDisplayedAddress(resolved.displayedAddress)
+        setDisplayedPkScript(resolved.displayedPkScript)
         setAddressError(null)
       })
       .catch((err) => {
         if (cancelled) return
         setSovereignAddress('')
         setSovereignPkScript('')
+        setDisplayedAddress('')
+        setDisplayedPkScript('')
         setAddressError(err instanceof Error ? err.message : String(err))
       })
     return () => {
@@ -256,28 +266,48 @@ export function useSovereign(): UseSovereignResult {
   }, [config.profile.id, reloadWallet, service, signerPubkey])
 
   // NIP-78 recovery filtered by pinned desk authors, verified locally via client SDK.
+  // Watches both the canonical baseline pkScript and (when delegate mode is active) the displayed
+  // wallet pkScript so vaults opened in the standalone Sovereign app are also recovered & settled.
   useEffect(() => {
     if (!service || !config.rfqReady || !sovereignPkScript || !sovereignAddress || !signerPubkey) return
-    const sub = service.watchAnnouncements(sovereignPkScript, (announcement) => {
-      const merged = recoverAnnouncement(positionsRef.current, announcement, {
-        address: sovereignAddress,
-        pubkey: signerPubkey,
-        pkScript: sovereignPkScript,
-      })
-      if (!merged.added && !merged.updated) return
-      const next: WalletSovereignPosition[] = merged.positions.map((p) => ({
-        ...p,
-        network: (p as WalletSovereignPosition).network ?? config.profile.id,
-      }))
-      positionsRef.current = next
-      writeSovereignPositions(config.profile.id, signerPubkey, next)
-      setPositions(next)
-      void refreshPositions()
-    })
-    return () => {
-      sub.close()
+    const targets: { address: string; pkScript: string }[] = [
+      { address: sovereignAddress, pkScript: sovereignPkScript },
+    ]
+    if (displayedPkScript && displayedAddress && displayedPkScript !== sovereignPkScript) {
+      targets.push({ address: displayedAddress, pkScript: displayedPkScript })
     }
-  }, [config.profile.id, config.rfqReady, refreshPositions, service, signerPubkey, sovereignAddress, sovereignPkScript])
+    const subs = targets.map((target) =>
+      service.watchAnnouncements(target.pkScript, (announcement) => {
+        const merged = recoverAnnouncement(positionsRef.current, announcement, {
+          address: target.address,
+          pubkey: signerPubkey,
+          pkScript: target.pkScript,
+        })
+        if (!merged.added && !merged.updated) return
+        const next: WalletSovereignPosition[] = merged.positions.map((p) => ({
+          ...p,
+          network: (p as WalletSovereignPosition).network ?? config.profile.id,
+        }))
+        positionsRef.current = next
+        writeSovereignPositions(config.profile.id, signerPubkey, next)
+        setPositions(next)
+        void refreshPositions()
+      }),
+    )
+    return () => {
+      for (const sub of subs) sub.close()
+    }
+  }, [
+    config.profile.id,
+    config.rfqReady,
+    displayedAddress,
+    displayedPkScript,
+    refreshPositions,
+    service,
+    signerPubkey,
+    sovereignAddress,
+    sovereignPkScript,
+  ])
 
   const watchKey = useMemo(
     () =>

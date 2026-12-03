@@ -6,16 +6,16 @@ import {
   type NetworkProfile,
   type ResolvedSovereignConfig,
   type SovereignClientConfig,
-  type SovereignDeskConfig,
 } from '@arkade-os/sovereign-client'
 import { fromRuntimeEnv } from '../constants'
-import { isSovereignEnabled, normalizeSovereignNetwork } from './storage'
+import { readSovereignEnvPins, type SovereignConfigWarning } from './env'
 
-const HEX64 = /^[0-9a-f]{64}$/
+export { parseSovereignDesks, type SovereignConfigWarning } from './env'
 
 export interface SovereignWalletConfig {
   enabled: boolean
   rfqReady: boolean
+  configWarning: SovereignConfigWarning | null
   clientConfig: SovereignClientConfig
   resolved: ResolvedSovereignConfig
   profile: NetworkProfile
@@ -32,40 +32,11 @@ function normalizeUrl(url: string | undefined): string | undefined {
   return withScheme.replace(/\/+$/, '')
 }
 
-function parseHex64(raw: string | undefined): string | null {
-  const clean = raw?.trim().toLowerCase() ?? ''
-  return HEX64.test(clean) ? clean : null
-}
-
-/**
- * Parse comma-separated `name:pubkey` or `pubkey` desk pins (matching Sovereign's `VITE_DESKS` format).
- */
-export function parseSovereignDesks(raw: string | undefined): SovereignDeskConfig[] {
-  if (!raw) return []
-  const desks: SovereignDeskConfig[] = []
-  const seen = new Set<string>()
-  for (const part of raw.split(',')) {
-    const entry = part.trim()
-    if (!entry) continue
-    const sep = entry.indexOf(':')
-    const name = sep > 0 ? entry.slice(0, sep).trim() : ''
-    const pubkey = (sep > 0 ? entry.slice(sep + 1) : entry).trim().toLowerCase()
-    if (!HEX64.test(pubkey) || seen.has(pubkey)) continue
-    seen.add(pubkey)
-    desks.push({ name: name || 'Desk', pubkey })
-  }
-  return desks
-}
-
 export function getSovereignConfig(
   network?: NetworkName | string | null,
   arkServerUrl?: string,
 ): SovereignWalletConfig {
-  const networkId = normalizeSovereignNetwork(network)
-  const enabled = isSovereignEnabled(networkId)
-  const desks = parseSovereignDesks(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_DESKS))
-  const oraclePubkey = parseHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_ORACLE_PUBKEY))
-  const backupPubkey = parseHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_BACKUP_PUBKEY))
+  const pins = readSovereignEnvPins(network)
   const envRelays = fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_RELAYS)
     ?.split(',')
     .map((s) => s.trim())
@@ -76,10 +47,10 @@ export function getSovereignConfig(
   const oracleFixingUrl = normalizeUrl(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_ORACLE_FIXING_URL))
 
   const clientConfig: SovereignClientConfig = {
-    network: networkId,
-    desks,
-    oraclePubkey,
-    backupPubkey,
+    network: pins.networkId,
+    desks: pins.desks,
+    oraclePubkey: pins.oraclePubkey,
+    backupPubkey: pins.backupPubkey,
     relays: envRelays && envRelays.length > 0 ? envRelays : [...DEFAULT_RELAYS],
     arkUrl: normalizeUrl(arkServerUrl),
     emulatorUrl,
@@ -90,8 +61,9 @@ export function getSovereignConfig(
 
   const resolved = resolveClientConfig(clientConfig)
   return {
-    enabled,
+    enabled: pins.enabled,
     rfqReady: isRfqReady(resolved),
+    configWarning: pins.configWarning,
     clientConfig,
     resolved,
     profile: resolved.profile,

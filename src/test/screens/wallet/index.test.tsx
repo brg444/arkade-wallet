@@ -228,11 +228,11 @@ describe('Wallet screen', () => {
     expect(within(recentSection).queryByText('Received')).not.toBeInTheDocument()
   })
 
-  it('renders the Sovereign Options card below Predict on Home and navigates to Pages.Sovereign', async () => {
+  it('hides the Sovereign Options card by default when unpinned and renders it below Predict when enabled', async () => {
     const user = userEvent.setup()
     const navigate = vi.fn()
 
-    render(
+    const { unmount } = render(
       <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate }}>
         <AspContext.Provider
           value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
@@ -243,12 +243,31 @@ describe('Wallet screen', () => {
         </AspContext.Provider>
       </NavigationContext.Provider>,
     )
+    expect(screen.queryByTestId('home-action-sovereign')).not.toBeInTheDocument()
+    unmount()
 
-    const predictCard = screen.getByTestId('home-action-predict')
-    const optionsCard = screen.getByTestId('home-action-sovereign')
-    expect(predictCard.compareDocumentPosition(optionsCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    vi.stubEnv('VITE_SOVEREIGN_ENABLED', 'true')
+    try {
+      render(
+        <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate }}>
+          <AspContext.Provider
+            value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+          >
+            <SwapsContext.Provider value={{ swapAvailable: true, swaps: [] } as any}>
+              <Wallet />
+            </SwapsContext.Provider>
+          </AspContext.Provider>
+        </NavigationContext.Provider>,
+      )
 
-    await user.click(optionsCard)
-    expect(navigate).toHaveBeenCalledWith(Pages.Sovereign)
+      const predictCard = screen.getByTestId('home-action-predict')
+      const optionsCard = screen.getByTestId('home-action-sovereign')
+      expect(predictCard.compareDocumentPosition(optionsCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+      await user.click(optionsCard)
+      expect(navigate).toHaveBeenCalledWith(Pages.Sovereign)
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })

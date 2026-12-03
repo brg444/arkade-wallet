@@ -26,8 +26,8 @@ importers:
         specifier: 0.3.0
         version: 0.3.0
       '@arkade-os/sovereign-client':
-        specifier: https://github.com/brg444/sovereign/releases/download/client-v0.1.0/arkade-os-sovereign-client-0.1.0.tgz
-        version: https://github.com/brg444/sovereign/releases/download/client-v0.1.0/arkade-os-sovereign-client-0.1.0.tgz(@arkade-os/sdk@0.5.13)(@noble/curves@2.0.1)(@noble/hashes@2.0.1)(@scure/base@2.0.0)(nostr-tools@2.24.1(typescript@5.9.3))
+        specifier: file:./vendor/arkade-os-sovereign-client-0.1.0.tgz
+        version: file:vendor/arkade-os-sovereign-client-0.1.0.tgz(@arkade-os/sdk@0.5.13)(@noble/curves@2.0.1)(@noble/hashes@2.0.1)(@scure/base@2.0.0)(nostr-tools@2.24.1(typescript@5.9.3))
       '@arkade-os/swap':
         specifier: 0.1.6
         version: 0.1.6(nostr-tools@2.24.1(typescript@5.9.3))
@@ -282,8 +282,8 @@ packages:
     resolution: {integrity: sha512-FMAhWG3vZrKIlCP1U8E5iAgB6O1wc6O1CMk+HlQ4xUf066p/S8PuRgmHtkHcL1YrGsdWhKfP/SSFwgLIbGTQjg==}
     engines: {node: '>=20.19'}
 
-  '@arkade-os/sovereign-client@https://github.com/brg444/sovereign/releases/download/client-v0.1.0/arkade-os-sovereign-client-0.1.0.tgz':
-    resolution: {tarball: https://github.com/brg444/sovereign/releases/download/client-v0.1.0/arkade-os-sovereign-client-0.1.0.tgz}
+  '@arkade-os/sovereign-client@file:vendor/arkade-os-sovereign-client-0.1.0.tgz':
+    resolution: {integrity: sha512-t4u1kOMUhQL2TzMvgO0Mgs1J+uCAaSsOlNmYCmO6bhhNBloXHPOi3ZpGYjKBKU1DnQEO7GlMhtqdBlnUnTdhZA==, tarball: file:vendor/arkade-os-sovereign-client-0.1.0.tgz}
     version: 0.1.0
     peerDependencies:
       '@arkade-os/sdk': 0.5.13
@@ -3522,7 +3522,7 @@ snapshots:
       '@noble/curves': 2.4.0
       '@noble/hashes': 2.4.0
 
-  '@arkade-os/sovereign-client@https://github.com/brg444/sovereign/releases/download/client-v0.1.0/arkade-os-sovereign-client-0.1.0.tgz(@arkade-os/sdk@0.5.13)(@noble/curves@2.0.1)(@noble/hashes@2.0.1)(@scure/base@2.0.0)(nostr-tools@2.24.1(typescript@5.9.3))':
+  '@arkade-os/sovereign-client@file:vendor/arkade-os-sovereign-client-0.1.0.tgz(@arkade-os/sdk@0.5.13)(@noble/curves@2.0.1)(@noble/hashes@2.0.1)(@scure/base@2.0.0)(nostr-tools@2.24.1(typescript@5.9.3))':
     dependencies:
       '@arkade-os/sdk': 0.5.13
       '@noble/curves': 2.0.1

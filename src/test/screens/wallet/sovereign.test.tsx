@@ -150,11 +150,27 @@ describe('Sovereign Options screens & navigation', () => {
   })
 
   afterEach(() => {
+    vi.unstubAllEnvs()
     cleanup()
   })
 
-  it('shows Options in DesktopWalletShell and navigates to Pages.Sovereign', () => {
+  it('hides Options in DesktopWalletShell by default without pins and shows it when enabled', () => {
     const navigate = vi.fn()
+    const { unmount } = render(
+      <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate }}>
+        <AspContext.Provider
+          value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+        >
+          <OptionsContext.Provider value={mockOptionsContextValue as any}>
+            <DesktopWalletShell logoVisible page={Pages.Wallet} />
+          </OptionsContext.Provider>
+        </AspContext.Provider>
+      </NavigationContext.Provider>,
+    )
+    expect(screen.queryByTestId('desktop-nav-sovereign')).not.toBeInTheDocument()
+    unmount()
+
+    vi.stubEnv('VITE_SOVEREIGN_ENABLED', 'true')
     render(
       <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate }}>
         <AspContext.Provider
@@ -171,6 +187,19 @@ describe('Sovereign Options screens & navigation', () => {
     expect(navBtn).toHaveTextContent('Options')
     fireEvent.click(navBtn)
     expect(navigate).toHaveBeenCalledWith(Pages.Sovereign)
+  })
+
+  it('displays an explicit warning banner when backupPubkey conflicts with desk or oracle key', () => {
+    mockHookState = buildHookState({
+      config: {
+        ...getSovereignConfig('bitcoin'),
+        enabled: true,
+        rfqReady: false,
+        configWarning: 'backup_key_conflict',
+      },
+    })
+    renderWithProviders(<Sovereign />)
+    expect(screen.getByTestId('sovereign-config-warning')).toBeInTheDocument()
   })
 
   it('shows preview banner in indicative-only mode, walks Earn Capped upside to DealView, scrubs PayoffChart, and opens sectioned TermSheetModal', () => {

@@ -19,33 +19,67 @@ describe('sovereign config & runtime env parsing', () => {
     ])
   })
 
-  it('defaults to indicative-only mode (rfqReady: false) when pins are unset or Docker placeholders', () => {
+  it('defaults to hidden (enabled: false) when pins are unset or Docker placeholders, and allows VITE_SOVEREIGN_ENABLED=true preview opt-in', () => {
     vi.stubEnv('VITE_SOVEREIGN_DESKS', '__VITE_SOVEREIGN_DESKS__')
     vi.stubEnv('VITE_SOVEREIGN_ORACLE_PUBKEY', '__VITE_SOVEREIGN_ORACLE_PUBKEY__')
     vi.stubEnv('VITE_SOVEREIGN_BACKUP_PUBKEY', '__VITE_SOVEREIGN_BACKUP_PUBKEY__')
 
-    const cfg = getSovereignConfig('bitcoin')
-    expect(cfg.enabled).toBe(true)
-    expect(cfg.rfqReady).toBe(false)
-    expect(cfg.clientConfig.desks).toEqual([])
-    expect(cfg.clientConfig.oraclePubkey).toBeNull()
-    expect(cfg.clientConfig.backupPubkey).toBeNull()
-    expect(cfg.clientConfig.storageMode).toBe('memory')
+    const hiddenCfg = getSovereignConfig('bitcoin')
+    expect(hiddenCfg.enabled).toBe(false)
+    expect(hiddenCfg.rfqReady).toBe(false)
+    expect(hiddenCfg.configWarning).toBeNull()
+    expect(hiddenCfg.clientConfig.desks).toEqual([])
+    expect(hiddenCfg.clientConfig.oraclePubkey).toBeNull()
+    expect(hiddenCfg.clientConfig.backupPubkey).toBeNull()
+    expect(hiddenCfg.clientConfig.storageMode).toBe('memory')
+
+    vi.stubEnv('VITE_SOVEREIGN_ENABLED', 'true')
+    const previewCfg = getSovereignConfig('bitcoin')
+    expect(previewCfg.enabled).toBe(true)
+    expect(previewCfg.rfqReady).toBe(false)
   })
 
-  it('requires backupPubkey on bitcoin mainnet for rfqReady() but allows mutinynet without backupPubkey', () => {
+  it('auto-enables on bitcoin and mutinynet when valid RFQ pins are configured, requiring distinct backupPubkey on mainnet', () => {
     vi.stubEnv('VITE_SOVEREIGN_DESKS', `Desk:${DESK_PK}`)
     vi.stubEnv('VITE_SOVEREIGN_ORACLE_PUBKEY', ORACLE_PK)
     vi.stubEnv('VITE_SOVEREIGN_BACKUP_PUBKEY', '')
 
-    expect(getSovereignConfig('mutinynet').rfqReady).toBe(true)
-    expect(getSovereignConfig('bitcoin').rfqReady).toBe(false)
+    const mutiny = getSovereignConfig('mutinynet')
+    expect(mutiny.enabled).toBe(true)
+    expect(mutiny.rfqReady).toBe(true)
+
+    const mainnetNoBackup = getSovereignConfig('bitcoin')
+    expect(mainnetNoBackup.enabled).toBe(false)
+    expect(mainnetNoBackup.rfqReady).toBe(false)
 
     vi.stubEnv('VITE_SOVEREIGN_BACKUP_PUBKEY', BACKUP_PK)
-    expect(getSovereignConfig('bitcoin').rfqReady).toBe(true)
+    const mainnetReady = getSovereignConfig('bitcoin')
+    expect(mainnetReady.enabled).toBe(true)
+    expect(mainnetReady.rfqReady).toBe(true)
+    expect(mainnetReady.configWarning).toBeNull()
   })
 
-  it('respects VITE_SOVEREIGN_ENABLED override and normalizes custom URLs', () => {
+  it('surfaces backup_key_conflict warning when backupPubkey equals the desk or oracle key', () => {
+    vi.stubEnv('VITE_SOVEREIGN_ENABLED', 'true')
+    vi.stubEnv('VITE_SOVEREIGN_DESKS', `Desk:${DESK_PK}`)
+    vi.stubEnv('VITE_SOVEREIGN_ORACLE_PUBKEY', ORACLE_PK)
+    vi.stubEnv('VITE_SOVEREIGN_BACKUP_PUBKEY', DESK_PK)
+
+    const conflictDesk = getSovereignConfig('bitcoin')
+    expect(conflictDesk.rfqReady).toBe(false)
+    expect(conflictDesk.clientConfig.backupPubkey).toBeNull()
+    expect(conflictDesk.configWarning).toBe('backup_key_conflict')
+
+    vi.stubEnv('VITE_SOVEREIGN_BACKUP_PUBKEY', ORACLE_PK)
+    const conflictOracle = getSovereignConfig('bitcoin')
+    expect(conflictOracle.rfqReady).toBe(false)
+    expect(conflictOracle.configWarning).toBe('backup_key_conflict')
+  })
+
+  it('respects VITE_SOVEREIGN_ENABLED=false kill switch even when pins exist and normalizes custom URLs', () => {
+    vi.stubEnv('VITE_SOVEREIGN_DESKS', `Desk:${DESK_PK}`)
+    vi.stubEnv('VITE_SOVEREIGN_ORACLE_PUBKEY', ORACLE_PK)
+    vi.stubEnv('VITE_SOVEREIGN_BACKUP_PUBKEY', BACKUP_PK)
     vi.stubEnv('VITE_SOVEREIGN_ENABLED', 'false')
     expect(getSovereignConfig('bitcoin').enabled).toBe(false)
 

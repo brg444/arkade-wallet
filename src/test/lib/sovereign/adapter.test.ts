@@ -1,18 +1,23 @@
 import { DelegateVtxo, type IWallet } from '@arkade-os/sdk'
 import { hex } from '@scure/base'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   QUOTE_SEND_MARGIN_S,
   SovereignFundingUncertain,
   baselineDefaultAddress,
   createWalletSovereignService,
   resolveSovereignAddress,
+  settleDueSovereignPositions,
   verifiedSignerKey,
   type FirmQuote,
   type SovereignClient,
 } from '../../../lib/sovereign/adapter'
 import { getSovereignConfig } from '../../../lib/sovereign/config'
-import type { WalletSovereignPosition } from '../../../lib/sovereign/storage'
+import {
+  readSovereignPositions,
+  writeSovereignPositions,
+  type WalletSovereignPosition,
+} from '../../../lib/sovereign/storage'
 
 const SIGNER_PK = '1111111111111111111111111111111111111111111111111111111111111111'
 const SERVER_PK = '2222222222222222222222222222222222222222222222222222222222222222'
@@ -100,6 +105,11 @@ function makeQuote(userAddress: string, userPkScript: string, exit: number, nowS
 }
 
 describe('sovereign wallet adapter', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    vi.useRealTimers()
+  })
+
   it('binds canonical baseline DefaultVtxo even when svcWallet.getAddress() returns a DelegateVtxo address (mainnet default)', async () => {
     const baseCfg = getSovereignConfig('bitcoin')
     const cfg = { ...baseCfg, rfqReady: true }
@@ -117,6 +127,8 @@ describe('sovereign wallet adapter', () => {
 
     expect(resolved.address).toBe(expected.address)
     expect(resolved.address).not.toBe(delegateAddr)
+    expect(resolved.displayedAddress).toBe(delegateAddr)
+    expect(resolved.displayedPkScript).not.toBe(resolved.pkScript)
     expect(verifiedSignerKey(resolved.address, SIGNER_PK, hex.decode(SERVER_PK), cfg.profile.exit)).toBeDefined()
 
     // Requesting a quote using the resolved baseline address succeeds cleanly.
@@ -223,7 +235,10 @@ describe('sovereign wallet adapter', () => {
     expect(onPreSubmitFailed).toHaveBeenCalledTimes(1)
   })
 
-  it('retries executord delegations on refresh until both cancel and reboard succeed', async () => {
+  it('retries executord delegations with exponential backoff and throttles auto-reboard on refresh', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_700_000_000_000)
+
     const base = getSovereignConfig('bitcoin')
     const cfg = { ...base, resolved: { ...base.resolved, executorUrl: 'https://executor.arkade.sh' } }
     const baseline = baselineDefaultAddress(SIGNER_PK, hex.decode(SERVER_PK), cfg.profile)
@@ -239,7 +254,7 @@ describe('sovereign wallet adapter', () => {
         refundTxid: '',
         vaultTxid: 'fill-tx',
         vault: 'live' as const,
-        unrolled: false,
+        unrolled: true,
         settleTxid: '',
         received: '',
         fixCents: '',
@@ -275,13 +290,126 @@ describe('sovereign wallet adapter', () => {
     const r1 = await service.refreshPosition(pos, { nowSec })
     expect(r1.position.status).toBe('active')
     expect(r1.position.delegations).toEqual({ cancel: true, reboard: false })
+    expect(mockClient.registerExecutorDelegations).toHaveBeenCalledTimes(1)
+    expect(mockClient.reboardVault).toHaveBeenCalledTimes(1)
 
-    const r2 = await service.refreshPosition(r1.position, { nowSec: nowSec + 15 })
+    // 15 seconds later: still inside 60s backoff / cooldown -> neither delegation nor reboard fires again!
+    vi.advanceTimersByTime(15_000)
+    await service.refreshPosition(r1.position, { nowSec: nowSec + 15 })
+    expect(mockClient.registerExecutorDelegations).toHaveBeenCalledTimes(1)
+    expect(mockClient.reboardVault).toHaveBeenCalledTimes(1)
+
+    // After 60 seconds total: backoff & cooldown elapsed -> both retry, delegation completes!
+    vi.advanceTimersByTime(45_000)
+    const r2 = await service.refreshPosition(r1.position, { nowSec: nowSec + 60 })
     expect(r2.position.delegations).toEqual({ cancel: true, reboard: true })
-
-    // Once both are true, no redundant executord registration calls occur.
-    await service.refreshPosition(r2.position, { nowSec: nowSec + 30 })
     expect(mockClient.registerExecutorDelegations).toHaveBeenCalledTimes(2)
+    expect(mockClient.reboardVault).toHaveBeenCalledTimes(2)
+
+    // Once both delegations are true, no further executord calls occur even after backoff.
+    vi.advanceTimersByTime(120_000)
+    await service.refreshPosition(r2.position, { nowSec: nowSec + 180 })
+    expect(mockClient.registerExecutorDelegations).toHaveBeenCalledTimes(2)
+  })
+
+  it('rejects settlement when position oracle key disagrees with configured network oracle pin', async () => {
+    const base = getSovereignConfig('mutinynet')
+    const cfg = { ...base, resolved: { ...base.resolved, oraclePubkey: 'aa'.repeat(32) } }
+    const baseline = baselineDefaultAddress(SIGNER_PK, hex.decode(SERVER_PK), cfg.profile)
+    const nowSec = 1_700_200_000
+    const mockClient = makeMockClient()
+    const service = createWalletSovereignService(cfg, undefined, mockClient)
+
+    const pos: WalletSovereignPosition = {
+      ...makeQuote(baseline.address, baseline.pkScript, Number(cfg.profile.exit), nowSec - 200_000),
+      network: 'mutinynet',
+      oraclePubkey: ORACLE_PK, // differs from configured 'aa'... pin!
+      status: 'fixing',
+      refundable: false,
+      createdAt: nowSec - 200_000,
+      spotCents: '9000000',
+      fundingTxid: 'fund-tx',
+      fillTxid: 'fill-tx',
+      refundTxid: '',
+      vaultTxid: 'fill-tx',
+      settleTxid: '',
+      walletTxid: 'fund-tx',
+      received: '',
+      fixCents: '',
+      unrolled: false,
+      uri: '',
+      notional: '1000000',
+    }
+
+    const res = await service.settlePosition(pos, nowSec)
+    expect(res.outcome.result).toBe('mismatch')
+    expect(mockClient.settleVault).not.toHaveBeenCalled()
+  })
+
+  it('preserves concurrent writes from Options screen during settleDueSovereignPositions (no stale-read race)', async () => {
+    const cfg = getSovereignConfig('mutinynet')
+    const baseline = baselineDefaultAddress(SIGNER_PK, hex.decode(SERVER_PK), cfg.profile)
+    const nowSec = 1_700_200_000
+    const duePos: WalletSovereignPosition = {
+      ...makeQuote(baseline.address, baseline.pkScript, Number(cfg.profile.exit), nowSec - 200_000),
+      network: 'mutinynet',
+      rfqId: 'due-vault-1',
+      vaultAddress: 'tark1duevault',
+      expiry: nowSec - 120,
+      status: 'active',
+      refundable: false,
+      createdAt: nowSec - 200_000,
+      spotCents: '9000000',
+      fundingTxid: 'fund-1',
+      fillTxid: 'fill-1',
+      refundTxid: '',
+      vaultTxid: 'fill-1',
+      settleTxid: '',
+      walletTxid: 'fund-1',
+      received: '',
+      fixCents: '',
+      unrolled: false,
+      uri: '',
+      notional: '1000000',
+    }
+    const concurrentPos: WalletSovereignPosition = {
+      ...duePos,
+      rfqId: 'concurrent-new-pos',
+      vaultAddress: 'tark1newvault',
+      status: 'sending',
+      createdAt: nowSec,
+    }
+
+    writeSovereignPositions('mutinynet', SIGNER_PK, [duePos])
+
+    const mockClient = makeMockClient({
+      settleVault: vi.fn(async () => {
+        // Simulate user creating a brand-new position in the Options screen while sweep awaits settlement!
+        writeSovereignPositions('mutinynet', SIGNER_PK, [duePos, concurrentPos])
+        return {
+          result: 'settled' as const,
+          txid: 'settle-tx-due',
+          price: 9_500_000n,
+          writer: 1_000_000n,
+          holder: 0n,
+        }
+      }),
+    })
+
+    const count = await settleDueSovereignPositions(
+      cfg,
+      { getAddress: async () => baseline.address } as unknown as IWallet,
+      SIGNER_PK,
+      [duePos],
+      nowSec,
+      mockClient,
+    )
+    expect(count).toBe(1)
+
+    const saved = readSovereignPositions('mutinynet', SIGNER_PK)
+    expect(saved.map((p) => p.rfqId).sort()).toEqual(['concurrent-new-pos', 'due-vault-1'])
+    expect(saved.find((p) => p.rfqId === 'due-vault-1')?.status).toBe('settled')
+    expect(mockClient.dispose).toHaveBeenCalledTimes(1)
   })
 
   it('strictly blocks void-refund on oracle unavailable (425/502/400) or signature/network mismatch, falling through ONLY on 404 unfixed', async () => {

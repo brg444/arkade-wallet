@@ -1,5 +1,7 @@
 import type { NetworkId, Position, PositionDelegations, Status } from '@arkade-os/sovereign-client'
-import { fromRuntimeEnv } from '../constants'
+import { readSovereignEnvPins } from './env'
+
+export { normalizeSovereignNetwork } from './env'
 
 export type {
   NetworkId as SovereignNetworkId,
@@ -40,24 +42,8 @@ function notifySovereignPositions(): void {
   for (const listener of sovereignListeners) listener()
 }
 
-export function normalizeSovereignNetwork(raw?: string | null): NetworkId {
-  const clean = raw?.trim().toLowerCase() ?? ''
-  if (clean === '' || clean === 'mainnet' || clean === 'bitcoin') return 'bitcoin'
-  if (clean === 'mutinynet') return 'mutinynet'
-  if (clean === 'regtest') return 'regtest'
-  if (clean === 'testnet') return 'testnet'
-  if (clean === 'signet') return 'signet'
-  return 'bitcoin'
-}
-
 export function isSovereignEnabled(network?: string | null): boolean {
-  const envEnabled = fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_ENABLED)
-    ?.trim()
-    .toLowerCase()
-  if (envEnabled === 'false' || envEnabled === '0') return false
-  if (envEnabled === 'true' || envEnabled === '1') return true
-  const id = normalizeSovereignNetwork(network)
-  return id === 'bitcoin' || id === 'mutinynet'
+  return readSovereignEnvPins(network).enabled
 }
 
 export function subscribeSovereignPositions(listener: () => void): () => void {

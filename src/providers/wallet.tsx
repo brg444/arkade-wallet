@@ -399,32 +399,52 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     if (!initialized || !dataReady || !svcWallet || !sovereignSignerPubkey || walletWiped.current) return
     if (!isSovereignEnabled(aspInfo.network)) return
     const networkId = normalizeSovereignNetwork(aspInfo.network)
-    const nowSec = Math.floor(Date.now() / 1000)
-    const nowMs = Date.now()
-    const due = getDueSovereignPositions(networkId, sovereignSignerPubkey, nowSec).filter((pos) => {
-      const lastTry = sovereignDueAttemptRef.current.get(pos.rfqId) ?? 0
-      return nowMs - lastTry >= 60_000
-    })
-    if (due.length === 0) return
-    for (const pos of due) sovereignDueAttemptRef.current.set(pos.rfqId, nowMs)
     const generation = walletGeneration.current
     let cancelled = false
-    void Promise.all([import('../lib/sovereign/config'), import('../lib/sovereign/adapter')])
-      .then(([{ getSovereignConfig }, { settleDueSovereignPositions }]) => {
-        if (cancelled || generation !== walletGeneration.current || walletWiped.current) return 0
-        const sovConfig = getSovereignConfig(aspInfo.network, aspInfo.url || undefined)
-        return settleDueSovereignPositions(sovConfig, svcWallet, sovereignSignerPubkey, due, nowSec)
+
+    const runDueSweep = () => {
+      if (cancelled || generation !== walletGeneration.current || walletWiped.current) return
+      const nowSec = Math.floor(Date.now() / 1000)
+      const nowMs = Date.now()
+      const due = getDueSovereignPositions(networkId, sovereignSignerPubkey, nowSec).filter((pos) => {
+        const lastTry = sovereignDueAttemptRef.current.get(pos.rfqId) ?? 0
+        return nowMs - lastTry >= 60_000
       })
-      .then((settledCount) => {
-        if (settledCount > 0 && !cancelled && generation === walletGeneration.current && !walletWiped.current) {
-          actionsRef.current.reloadWallet().catch(consoleError)
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) consoleError(err, 'sovereign due-settlement sweep failed')
-      })
+      if (due.length === 0) return
+      for (const pos of due) sovereignDueAttemptRef.current.set(pos.rfqId, nowMs)
+      void Promise.all([import('../lib/sovereign/config'), import('../lib/sovereign/adapter')])
+        .then(([{ getSovereignConfig }, { settleDueSovereignPositions }]) => {
+          if (cancelled || generation !== walletGeneration.current || walletWiped.current) return 0
+          const sovConfig = getSovereignConfig(aspInfo.network, aspInfo.url || undefined)
+          return settleDueSovereignPositions(sovConfig, svcWallet, sovereignSignerPubkey, due, nowSec)
+        })
+        .then((settledCount) => {
+          if (settledCount > 0 && !cancelled && generation === walletGeneration.current && !walletWiped.current) {
+            actionsRef.current.reloadWallet().catch(consoleError)
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) consoleError(err, 'sovereign due-settlement sweep failed')
+        })
+    }
+
+    runDueSweep()
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      runDueSweep()
+    }, 60_000)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') runDueSweep()
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisible)
+    }
     return () => {
       cancelled = true
+      clearInterval(timer)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisible)
+      }
     }
   }, [initialized, dataReady, svcWallet, aspInfo.network, aspInfo.url, sovereignSignerPubkey, externalActivityVersion])
 

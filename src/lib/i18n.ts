@@ -1041,6 +1041,8 @@ export const translations = {
       askStartEarn: 'Where does downside risk begin?',
       askStartProtect: 'Where should protection start?',
       atSpot: 'At spot',
+      backupKeyConflictBanner:
+        'Configured backup key matches the desk or oracle key and was ignored — firm quotes are disabled.',
       capDesc: 'Earn upfront Bitcoin yield by capping gains above your chosen USD strike.',
       capTitle: 'Capped upside',
       carryDesc: 'Earn higher upfront yield by absorbing downside below your chosen USD strike.',
@@ -2383,6 +2385,8 @@ export const translations = {
       askStartEarn: '¿Dónde empieza el riesgo a la baja?',
       askStartProtect: '¿Dónde debe empezar la protección?',
       atSpot: 'Al precio actual',
+      backupKeyConflictBanner:
+        'La clave de respaldo coincide con la clave de la mesa o del oráculo y fue ignorada — las cotizaciones firmes están desactivadas.',
       capDesc: 'Gana rendimiento en Bitcoin al instante limitando ganancias por encima de tu precio strike en USD.',
       capTitle: 'Subida limitada',
       carryDesc: 'Gana mayor rendimiento al instante asumiendo riesgo por debajo de tu precio strike en USD.',
@@ -3730,6 +3734,8 @@ export const translations = {
       askStartEarn: 'Onde começa o risco de queda?',
       askStartProtect: 'Onde deve começar a proteção?',
       atSpot: 'No preço atual',
+      backupKeyConflictBanner:
+        'A chave de respaldo coincide com a chave da mesa ou do oráculo e foi ignorada — cotações firmes estão desativadas.',
       capDesc: 'Ganhe rendimento em Bitcoin na hora limitando ganhos acima do seu preço strike em USD.',
       capTitle: 'Alta limitada',
       carryDesc: 'Ganhe maior rendimento na hora assumindo risco de queda abaixo do seu preço strike em USD.',

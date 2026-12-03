@@ -203,7 +203,11 @@ export default function Sovereign() {
       <Content>
         <Padded>
           <div className='sovereign-wrap' data-testid='sovereign-screen'>
-            {!config.rfqReady ? (
+            {config.configWarning === 'backup_key_conflict' ? (
+              <p className='sovereign-warning mb-4' role='alert' data-testid='sovereign-config-warning'>
+                {t('sovereign.backupKeyConflictBanner')}
+              </p>
+            ) : !config.rfqReady ? (
               <p className='sovereign-banner mb-4' role='status' data-testid='sovereign-preview-banner'>
                 {t('sovereign.previewModeBanner')}
               </p>

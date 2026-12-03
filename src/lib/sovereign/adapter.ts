@@ -150,6 +150,8 @@ export type {
 export const QUOTE_SEND_MARGIN_S = 10
 
 const AUTO_SETTLE_THROTTLE_MS = 30_000
+const REBOARD_THROTTLE_MS = 60_000
+const DELEGATION_BACKOFF_MS = [60_000, 120_000, 300_000] as const
 const DELEGATION_TIMEOUT_MS = 3_000
 const DERIBIT_PREVIEW_TTL_MS = 5 * 60_000
 const HEX64 = /^[0-9a-f]{64}$/
@@ -185,6 +187,9 @@ export interface ResolvedSovereignAddress {
   address: string
   pkScript: string
   signerPubkey: string
+  /** Wallet's active displayed address (e.g., delegate address when delegate mode is on), for recovery watching. */
+  displayedAddress: string
+  displayedPkScript: string
 }
 
 /**
@@ -222,6 +227,8 @@ export async function resolveSovereignAddress(
     address: baseline.address,
     pkScript: baseline.pkScript,
     signerPubkey: cleanPubkey,
+    displayedAddress: walletAddress,
+    displayedPkScript: bytesToHex(decoded.pkScript),
   }
 }
 
@@ -373,6 +380,8 @@ export function createWalletSovereignService(
   const client = clientOverride ?? createSovereignClient({ ...config.clientConfig, storageMode: 'memory' })
   const missCounts = new Map<string, number>()
   const autoSettleAttempts = new Map<string, number>()
+  const delegationBackoff = new Map<string, { nextTryMs: number; attempts: number }>()
+  const reboardAttempts = new Map<string, number>()
 
   const service: WalletSovereignService = {
     config,
@@ -484,36 +493,51 @@ export function createWalletSovereignService(
       let changed = applied.action === 'update' ? applied.changed : false
       let settledNow = false
 
-      // Retry executord delegations until both cancel & reboard are registered (critical for 90d vaults).
+      // Retry executord delegations with exponential backoff until both cancel & reboard are registered (critical for 90d vaults).
       if (
         config.resolved.executorUrl &&
         (next.status === 'deposited' || next.status === 'active') &&
         (!next.delegations?.cancel || !next.delegations?.reboard)
       ) {
-        try {
-          const reg = await client.registerExecutorDelegations(next, DELEGATION_TIMEOUT_MS)
-          const merged: PositionDelegations = {
-            cancel: Boolean(next.delegations?.cancel || reg.cancel),
-            reboard: Boolean(next.delegations?.reboard || reg.reboard),
+        const nowMs = Date.now()
+        const backoff = delegationBackoff.get(next.rfqId)
+        if (!backoff || nowMs >= backoff.nextTryMs) {
+          const nextAttempt = (backoff?.attempts ?? 0) + 1
+          const delayMs = DELEGATION_BACKOFF_MS[Math.min(nextAttempt - 1, DELEGATION_BACKOFF_MS.length - 1)]!
+          delegationBackoff.set(next.rfqId, { nextTryMs: nowMs + delayMs, attempts: nextAttempt })
+          try {
+            const reg = await client.registerExecutorDelegations(next, DELEGATION_TIMEOUT_MS)
+            const merged: PositionDelegations = {
+              cancel: Boolean(next.delegations?.cancel || reg.cancel),
+              reboard: Boolean(next.delegations?.reboard || reg.reboard),
+            }
+            if (merged.cancel && merged.reboard) {
+              delegationBackoff.delete(next.rfqId)
+            }
+            if (
+              merged.cancel !== Boolean(next.delegations?.cancel) ||
+              merged.reboard !== Boolean(next.delegations?.reboard)
+            ) {
+              next = { ...next, delegations: merged }
+              changed = true
+            }
+          } catch {
+            // Non-fatal: retried after backoff window.
           }
-          if (
-            merged.cancel !== Boolean(next.delegations?.cancel) ||
-            merged.reboard !== Boolean(next.delegations?.reboard)
-          ) {
-            next = { ...next, delegations: merged }
-            changed = true
-          }
-        } catch {
-          // Non-fatal: retried on next refresh.
         }
       }
 
-      // Auto-reboard unrolled vaults so options stay live off-chain.
+      // Auto-reboard unrolled vaults with cooldown so refreshes don't spam reboard attempts.
       if (options?.autoReboard !== false && next.unrolled) {
-        try {
-          await client.reboardVault(next)
-        } catch {
-          // Non-fatal: manual Reboard action stays available in PositionDetail.
+        const nowMs = Date.now()
+        const lastReboard = reboardAttempts.get(next.rfqId) ?? 0
+        if (nowMs - lastReboard >= REBOARD_THROTTLE_MS) {
+          reboardAttempts.set(next.rfqId, nowMs)
+          try {
+            await client.reboardVault(next)
+          } catch {
+            // Non-fatal: manual Reboard action stays available in PositionDetail.
+          }
         }
       }
 
@@ -539,7 +563,15 @@ export function createWalletSovereignService(
     },
 
     async settlePosition(pos, nowSec) {
-      const expectedOraclePubkey = pos.oraclePubkey || config.resolved.oraclePubkey
+      const configuredOracle = config.resolved.oraclePubkey?.toLowerCase() ?? null
+      const posOracle = pos.oraclePubkey?.toLowerCase() ?? null
+      if (configuredOracle && posOracle && configuredOracle !== posOracle) {
+        return {
+          outcome: { result: 'mismatch', error: 'Position oracle key does not match configured network oracle pin' },
+          position: pos,
+        }
+      }
+      const expectedOraclePubkey = configuredOracle || posOracle
       if (!expectedOraclePubkey) {
         return {
           outcome: { result: 'mismatch', error: 'Oracle public key is missing' },
@@ -644,6 +676,8 @@ export function createWalletSovereignService(
     dispose() {
       missCounts.clear()
       autoSettleAttempts.clear()
+      delegationBackoff.clear()
+      reboardAttempts.clear()
       client.dispose()
     },
   }
@@ -737,25 +771,24 @@ export async function settleDueSovereignPositions(
   xOnlyPubkey: string,
   duePositions: readonly WalletSovereignPosition[],
   nowSec = Math.floor(Date.now() / 1000),
+  clientOverride?: SovereignClient,
 ): Promise<number> {
   if (duePositions.length === 0) return 0
-  const service = createWalletSovereignService(config, svcWallet)
+  const service = createWalletSovereignService(config, svcWallet, clientOverride)
   let settledCount = 0
   try {
-    let stored = readSovereignPositions(config.profile.id, xOnlyPubkey)
     for (const pos of duePositions) {
       try {
         const { outcome, position: updated } = await service.settlePosition(pos, nowSec)
         if (outcome.result === 'settled') {
-          stored = upsertSovereignPosition(stored, updated)
+          // Re-read immediately before writing so concurrent writes from the Options screen are never overwritten.
+          const fresh = readSovereignPositions(config.profile.id, xOnlyPubkey)
+          writeSovereignPositions(config.profile.id, xOnlyPubkey, upsertSovereignPosition(fresh, updated))
           settledCount += 1
         }
       } catch {
         // Continue checking remaining due vaults.
       }
-    }
-    if (settledCount > 0) {
-      writeSovereignPositions(config.profile.id, xOnlyPubkey, stored)
     }
     return settledCount
   } finally {
