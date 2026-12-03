@@ -7,6 +7,7 @@ import type {
   Status,
 } from '../../../lib/sovereign/adapter'
 import { Unit } from '../../../lib/types'
+import type { GlyphName } from '../../../icons/Glyph'
 
 /**
  * Format cents as explicit USD (`$100,000` or `$100,000.50`).
@@ -47,10 +48,19 @@ export function formatOptionBtc(sats: bigint | number, unit: Unit = Unit.BTC): s
   return `${formatted} BTC`
 }
 
-export function formatApy(value: number): string {
+/** 0.04% · 1.3% · 18%: what a contract pays for its term, as a share of the Bitcoin locked. */
+export function formatShare(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '—'
-  if (value >= 100) return `${Math.round(value)}%`
-  return `${value.toFixed(1)}%`
+  if (value < 0.1) return `${value.toFixed(2)}%`
+  if (value < 10) return `${value.toFixed(1).replace(/\.0$/, '')}%`
+  return `${Math.round(value)}%`
+}
+
+/** "1.2 to 2.8%" through the given template, or one figure when both ends round the same. */
+export function formatShareRange(lo: number, hi: number, range: (lo: string, hi: string) => string): string {
+  const a = formatShare(lo)
+  const b = formatShare(hi)
+  return a === b ? b : range(a.replace(/%$/, ''), b)
 }
 
 export function formatPercent(value: number): string {
@@ -111,6 +121,33 @@ export function strategyLabel(t: Translator, side: OptionSide, kind: OptionKind)
   if (kind === 3) return t('sovereign.strategyUpside')
   if (kind === 0) return t('sovereign.strategyCallBuy')
   return t('sovereign.strategyProtect')
+}
+
+/** What a contract covers in a few words, as the repo titles a position: "0.1 BTC up to $109,500". */
+export function termsLine(
+  t: Translator,
+  side: OptionSide,
+  kind: OptionKind,
+  amount: string,
+  strike: string,
+  floor: string,
+): string {
+  if (side === 0 && kind === 0) return t('sovereign.termsUpTo', { amount, strike })
+  if (kind === 3) return t('sovereign.termsFromTo', { amount, strike, floor })
+  return t('sovereign.termsBelow', { amount, strike })
+}
+
+/** The icon a strategy wears in lists and headers. */
+export function strategyGlyph(side: OptionSide, kind: OptionKind): GlyphName {
+  if (side === 1) return kind === 3 || kind === 0 ? 'trendUp' : 'shield'
+  return kind === 0 || kind === 3 ? 'trendUp' : 'trendDown'
+}
+
+/** A price's distance from today, signed: `+15%`, `−10%`, or `today` at zero. */
+export function formatMove(pct: number): string {
+  const r = Math.round(pct)
+  if (r === 0) return '±0%'
+  return r > 0 ? `+${r}%` : `−${Math.abs(r)}%`
 }
 
 export function statusLabel(t: Translator, status: Status): string {

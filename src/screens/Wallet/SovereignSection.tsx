@@ -10,10 +10,10 @@ import {
   subscribeSovereignPositions,
 } from '../../lib/sovereign/storage'
 import { AspContext } from '../../providers/asp'
-import { useTranslation } from '../../providers/language'
+import { useOptionsTranslation } from './Sovereign/english'
 import { NavigationContext, Pages } from '../../providers/navigation'
 import { WalletContext } from '../../providers/wallet'
-import { formatApy } from './Sovereign/format'
+import { formatShare } from './Sovereign/format'
 
 /**
  * Home's entry card into Sovereign Options (below PredictSection).
@@ -24,7 +24,7 @@ export default function SovereignSection() {
   const { aspInfo } = useContext(AspContext)
   const { wallet } = useContext(WalletContext)
   const { navigate } = useContext(NavigationContext)
-  const { t } = useTranslation()
+  const { t } = useOptionsTranslation()
 
   const enabled = isSovereignEnabled(aspInfo.network)
   const networkId = normalizeSovereignNetwork(aspInfo.network)
@@ -38,7 +38,7 @@ export default function SovereignSection() {
   }, [wallet.pubkey])
 
   const [activeCount, setActiveCount] = useState(0)
-  const [apyRange, setApyRange] = useState<{ lo: number; hi: number } | null>(null)
+  const [shareHi, setShareHi] = useState<number | null>(null)
 
   useEffect(() => {
     if (!enabled || !signerPubkey) {
@@ -56,13 +56,17 @@ export default function SovereignSection() {
   useEffect(() => {
     if (!enabled) return
     let active = true
-    void import('../../lib/sovereign/adapter')
-      .then(({ fetchCachedDeribitPreview }) => fetchCachedDeribitPreview())
-      .then((snap) => {
-        if (!active) return
-        if (snap.earnApyLo != null && snap.earnApyHi != null) {
-          setApyRange({ lo: snap.earnApyLo, hi: snap.earnApyHi })
-        }
+    void Promise.all([import('../../lib/sovereign/adapter'), import('./Sovereign/model')])
+      .then(async ([adapter, model]) => {
+        const snap = await adapter.fetchCachedDeribitPreview()
+        if (!active || snap.spotCents === null || !snap.points) return
+        const ctx = { spot: snap.spotCents, points: snap.points, now: Math.floor(Date.now() / 1000) }
+        const picks = (flow: 'cap' | 'carry') => ({ ...model.defaultPicks(flow, 0n), days: 30 })
+        const highs = [
+          model.earnShareRange('cap', picks('cap'), ctx)?.hi,
+          model.earnShareRange('carry', picks('carry'), ctx)?.hi,
+        ].filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0)
+        if (highs.length > 0) setShareHi(Math.max(...highs))
       })
       .catch(() => undefined)
     return () => {
@@ -77,9 +81,7 @@ export default function SovereignSection() {
     navigate(Pages.Sovereign)
   }
 
-  const subtitle = apyRange
-    ? t('sovereign.homeSubtitleRange', { lo: formatApy(apyRange.lo), hi: formatApy(apyRange.hi) })
-    : t('sovereign.homeSubtitleFallback')
+  const line = shareHi !== null ? t('sovereign.homeLine', { hi: formatShare(shareHi) }) : t('sovereign.homeLineNoRate')
 
   return (
     <section className='home-section'>
@@ -89,22 +91,22 @@ export default function SovereignSection() {
           <Glyph name='chevronRight' size={18} strokeWidth={2} />
         </button>
       </div>
-      <button type='button' className='sovereign-home focusable' onClick={open} data-testid='home-action-sovereign'>
-        <span className='sovereign-home__icon' aria-hidden='true'>
+      <button type='button' className='predict-home focusable' onClick={open} data-testid='home-action-sovereign'>
+        <span className='predict-well predict-well--tint' aria-hidden='true'>
           <Glyph name='options' size={20} strokeWidth={2} />
         </span>
         <span className='flex min-w-0 flex-1 flex-col gap-0.5 text-left'>
-          <span className='sovereign-home__title'>{t('sovereign.homeCardTitle')}</span>
-          <span className='sovereign-note' data-testid='home-sovereign-line'>
-            {subtitle}
+          <span className='predict-home__title'>{t('sovereign.homeCard')}</span>
+          <span className='predict-note' data-testid='home-sovereign-line'>
+            {line}
           </span>
         </span>
         {activeCount > 0 ? (
-          <span className='sovereign-pill sovereign-pill--brand' data-testid='home-sovereign-active'>
-            {activeCount}
+          <span className='predict-tag predict-tag--won' data-testid='home-sovereign-active'>
+            {t('sovereign.homeOpen', { count: activeCount })}
           </span>
         ) : (
-          <Glyph name='chevronRight' size={18} strokeWidth={2} className='text-[var(--ink-3)]' />
+          <Glyph name='chevronRight' size={18} strokeWidth={2} className='sovereign-home__chev' />
         )}
       </button>
     </section>

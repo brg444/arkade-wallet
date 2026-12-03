@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DesktopWalletShell from '../../../components/DesktopWalletShell'
 import type { UseSovereignResult } from '../../../hooks/useSovereign'
@@ -6,15 +6,17 @@ import type { FirmQuote, OptionTerms, SurfacePoint } from '../../../lib/sovereig
 import { getSovereignConfig } from '../../../lib/sovereign/config'
 import type { WalletSovereignPosition } from '../../../lib/sovereign/storage'
 import { AspContext } from '../../../providers/asp'
+import { Language } from '../../../lib/types'
 import { ConfigContext } from '../../../providers/config'
+import { LanguageProvider } from '../../../providers/language'
 import { NavigationContext, Pages } from '../../../providers/navigation'
 import { OptionsContext } from '../../../providers/options'
 import { WalletContext } from '../../../providers/wallet'
-import FirmQuoteSheet from '../../../screens/Wallet/Sovereign/FirmQuoteSheet'
 import Sovereign from '../../../screens/Wallet/Sovereign/Index'
 import PositionDetail from '../../../screens/Wallet/Sovereign/PositionDetail'
 import PositionsList from '../../../screens/Wallet/Sovereign/PositionsList'
-import type { DealSnapshot } from '../../../screens/Wallet/Sovereign/StagedFlow'
+import ReviewSheet from '../../../screens/Wallet/Sovereign/ReviewSheet'
+import type { DealSnapshot } from '../../../screens/Wallet/Sovereign/model'
 import {
   mockAspContextValue,
   mockConfigContextValue,
@@ -154,6 +156,37 @@ describe('Sovereign Options screens & navigation', () => {
     cleanup()
   })
 
+  it('stays in English when the wallet is set to another language, while the wallet itself is translated', () => {
+    render(
+      <NavigationContext.Provider value={mockNavigationContextValue}>
+        <AspContext.Provider
+          value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+        >
+          <ConfigContext.Provider
+            value={
+              {
+                ...mockConfigContextValue,
+                config: { ...mockConfigContextValue.config, language: Language.Spanish },
+              } as any
+            }
+          >
+            <LanguageProvider>
+              <OptionsContext.Provider value={mockOptionsContextValue as any}>
+                <WalletContext.Provider
+                  value={{ ...mockWalletContextValue, balance: 20_000_000, availableBalance: 20_000_000 }}
+                >
+                  <Sovereign />
+                </WalletContext.Provider>
+              </OptionsContext.Provider>
+            </LanguageProvider>
+          </ConfigContext.Provider>
+        </AspContext.Provider>
+      </NavigationContext.Provider>,
+    )
+    expect(screen.getByText('Be paid today on Bitcoin you hold')).toBeInTheDocument()
+    expect(screen.getByTestId('sovereign-pick-carry')).toHaveTextContent('Sell downside protection')
+  })
+
   it('hides Options in DesktopWalletShell by default without pins and shows it when enabled', () => {
     const navigate = vi.fn()
     const { unmount } = render(
@@ -202,64 +235,76 @@ describe('Sovereign Options screens & navigation', () => {
     expect(screen.getByTestId('sovereign-config-warning')).toBeInTheDocument()
   })
 
-  it('shows preview banner in indicative-only mode, walks Earn Capped upside to DealView, scrubs PayoffChart, and opens sectioned TermSheetModal', () => {
+  it('walks Sell your upside to the deal in preview mode: firm price stays off, the chart scrubs, the sentence edits, full terms open', () => {
     renderWithProviders(<Sovereign />)
 
     expect(screen.getByTestId('sovereign-preview-banner')).toBeInTheDocument()
-
-    // Enter Capped upside flow (Earn -> shows Max chip).
+    expect(screen.getByTestId('sovereign-pick-cap')).toHaveTextContent('Sell your upside')
+    expect(screen.getByTestId('sovereign-pick-carry')).toHaveTextContent('Sell downside protection')
+    expect(screen.queryByText(/APY|APR/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByTestId('sovereign-pick-cap'))
     expect(screen.getByTestId('sovereign-flow-cap')).toBeInTheDocument()
     expect(screen.getByTestId('sovereign-chip-max')).toBeInTheDocument()
 
-    // Step 1 (amount) -> Step 2 (date) -> Step 3 (cap) -> DealView.
+    // amount -> date -> cap
+    fireEvent.click(screen.getByTestId('sovereign-flow-continue'))
+    fireEvent.click(screen.getByTestId('sovereign-tenor-90'))
+    expect(screen.getByTestId('sovereign-tenor-90')).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(screen.getByTestId('sovereign-flow-continue'))
+    expect(screen.getByText('Where should your gains stop?')).toBeInTheDocument()
+
+    // a value already set in the sentence goes back to its question
+    fireEvent.click(within(screen.getByTestId('sovereign-said')).getByRole('button', { name: /BTC/ }))
+    expect(screen.getByText('How much Bitcoin do you want to lock?')).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('sovereign-flow-continue'))
     fireEvent.click(screen.getByTestId('sovereign-flow-continue'))
+    expect(screen.getByTestId('sovereign-estimate')).toHaveTextContent(/paid today · [\d.]+% for \d+ days/)
     fireEvent.click(screen.getByTestId('sovereign-flow-continue'))
 
     expect(screen.getByTestId('sovereign-deal-view')).toBeInTheDocument()
-    // Preview mode keeps "Get a firm price" disabled even after checking acknowledgment.
-    fireEvent.click(screen.getByTestId('sovereign-risk-ack'))
     expect(screen.getByTestId('sovereign-get-firm-price')).toBeDisabled()
     expect(screen.getByTestId('sovereign-indicative-disabled-note')).toBeInTheDocument()
 
-    // Scrub PayoffChart with ArrowRight keyboard key.
     const slider = screen.getByRole('slider')
-    const beforePrice = screen.getByTestId('sovereign-chart-price').textContent
+    const before = screen.getByTestId('sovereign-chart-price').textContent
     fireEvent.keyDown(slider, { key: 'ArrowRight' })
-    expect(screen.getByTestId('sovereign-chart-price').textContent).not.toBe(beforePrice)
+    expect(screen.getByTestId('sovereign-chart-price').textContent).not.toBe(before)
 
-    // Open sectioned TermSheetModal and switch tabs.
     fireEvent.click(screen.getByTestId('sovereign-open-terms'))
     expect(screen.getByTestId('sovereign-term-sheet')).toBeInTheDocument()
-    fireEvent.click(screen.getByTestId('sovereign-terms-tab-terms'))
-    expect(screen.getByText('Vault collateral')).toBeInTheDocument()
+    expect(screen.getByText('Held in the contract')).toBeInTheDocument()
+    expect(screen.getByText('Upfront return')).toBeInTheDocument()
+    expect(screen.getAllByText(/08:00 UTC/).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByTestId('sovereign-terms-tab-worked'))
+    expect(within(screen.getByTestId('sovereign-outcomes')).getAllByText(/BTC/).length).toBeGreaterThanOrEqual(4)
     fireEvent.click(screen.getByTestId('sovereign-terms-tab-settle'))
-    expect(screen.getByText(/08:00 UTC/i)).toBeInTheDocument()
+    expect(screen.getByText(/Nostr relays/)).toBeInTheDocument()
   })
 
-  it('omits the Max chip on Protect and displays Deribit-unavailable notice on DealView when surface is absent', () => {
-    mockHookState = buildHookState({
-      surface: null,
-      surfaceUnavailable: true,
-    })
-
+  it('walks Protect without a Max chip and flags missing live prices on the deal', () => {
+    mockHookState = buildHookState({ surface: null, surfaceUnavailable: true })
     renderWithProviders(<Sovereign />)
 
     fireEvent.click(screen.getByTestId('sovereign-tab-protect'))
+    expect(screen.getByTestId('sovereign-protect-range')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('sovereign-pick-protect'))
     expect(screen.getByTestId('sovereign-flow-protect')).toBeInTheDocument()
     expect(screen.queryByTestId('sovereign-chip-max')).not.toBeInTheDocument()
+    expect(screen.getByTestId('sovereign-estimate')).toHaveTextContent(/unavailable/i)
 
-    // Advance Protect's 4 steps into DealView.
-    fireEvent.click(screen.getByTestId('sovereign-flow-continue'))
-    fireEvent.click(screen.getByTestId('sovereign-flow-continue'))
-    fireEvent.click(screen.getByTestId('sovereign-flow-continue'))
-    fireEvent.click(screen.getByTestId('sovereign-flow-continue'))
-
+    for (let i = 0; i < 4; i++) fireEvent.click(screen.getByTestId('sovereign-flow-continue'))
     expect(screen.getByTestId('sovereign-surface-unavailable')).toBeInTheDocument()
   })
 
-  it('renders FirmQuoteSheet non-dismissable during send, warns on >20% drift, and checks firm balance', async () => {
+  it('blocks an Earn amount above the spendable balance', () => {
+    renderWithProviders(<Sovereign />, { availableBalance: 500_000, balance: 500_000 })
+    fireEvent.click(screen.getByTestId('sovereign-pick-cap'))
+    fireEvent.click(screen.getByTestId('sovereign-chip-10000000'))
+    expect(screen.getByTestId('sovereign-amount-error')).toHaveTextContent(/Not enough/)
+    expect(screen.getByTestId('sovereign-flow-continue')).toBeDisabled()
+  })
+
+  it('keeps the review sheet up while sending, warns on a >20% move from the estimate, and needs the acknowledgement', async () => {
     const now = Math.floor(Date.now() / 1000)
     const terms: OptionTerms = {
       side: 0,
@@ -290,7 +335,7 @@ describe('Sovereign Options screens & navigation', () => {
       strike: '11500000',
       limit: '0',
       collateral: '10000000',
-      premium: '140000', // 30% below 200_000 estimate -> triggers >20% drift warning!
+      premium: '140000', // 30% below the 200_000 estimate
       expiry: SAMPLE_EXPIRY,
       deadline: now + 300,
       exit: 605_184,
@@ -319,38 +364,87 @@ describe('Sovereign Options screens & navigation', () => {
         }),
     )
     const onFunded = vi.fn()
-    const onClose = vi.fn()
 
     renderWithProviders(
-      <FirmQuoteSheet
+      <ReviewSheet
         isOpen
         snapshot={snapshot}
-        onClose={onClose}
+        nowSec={now}
+        onClose={vi.fn()}
         onRequestQuotes={vi.fn(async () => ({ quotes: [quote], refusalCodes: [], note: '' }))}
         onFundQuote={onFundQuote}
         onFunded={onFunded}
       />,
-      { availableBalance: 20_000_000, balance: 20_000_000 },
     )
 
-    await waitFor(() => {
-      expect(screen.getByTestId('sovereign-firm-figure')).toBeInTheDocument()
-    })
+    await waitFor(() => expect(screen.getByTestId('sovereign-quote-rows')).toBeInTheDocument())
     expect(screen.getByTestId('sovereign-drift-warning')).toBeInTheDocument()
 
-    // Click Confirm -> funding becomes true -> Cancel disabled and sheet marked non-dismissable!
-    fireEvent.click(screen.getByTestId('sovereign-confirm-send'))
+    const confirm = screen.getByTestId('sovereign-confirm-send')
+    expect(confirm).toBeDisabled()
+    fireEvent.click(screen.getByTestId('sovereign-risk-ack'))
+    expect(confirm).toBeEnabled()
+
+    fireEvent.click(confirm)
     expect(screen.getByTestId('sovereign-firm-quote-sheet')).toHaveAttribute('data-funding', 'true')
     expect(screen.getByTestId('sovereign-quote-cancel')).toBeDisabled()
 
-    const settledPos = makePos({ rfqId: 'firm-1' })
-    resolveFund(settledPos)
-    await waitFor(() => {
-      expect(onFunded).toHaveBeenCalledWith(settledPos)
-    })
+    const funded = makePos({ rfqId: 'firm-1' })
+    resolveFund(funded)
+    await waitFor(() => expect(onFunded).toHaveBeenCalledWith(funded))
   })
 
-  it('renders recovered kind 3 Upside, legacy V1 kind 2 Put Spread, OTM Protect ($0 payout), and in-flight PositionDetail', () => {
+  it('checks the spendable balance again against the firm amount', async () => {
+    const now = Math.floor(Date.now() / 1000)
+    const terms: OptionTerms = {
+      side: 1,
+      kind: 2,
+      strike: 9_500_000,
+      limit: 6_650_000,
+      floor: 6_650_000,
+      collateral: 3_000_000n,
+      notional: 10_000_000n,
+      expiry: SAMPLE_EXPIRY,
+    }
+    const snapshot: DealSnapshot = {
+      flow: 'protect',
+      picks: { amount: 10_000_000n, days: 30, near: 5, far: 30 },
+      terms,
+      indicative: { premium: 250_000n, vol: 0.55 },
+      spotCents: 10_000_000,
+      surfaceUnavailable: false,
+      createdAt: now,
+    }
+    const quote = {
+      ...makePos(),
+      rfqId: 'firm-2',
+      side: 1,
+      kind: 2,
+      premium: '250000',
+      sendSats: '250000',
+      validUntil: now + 55,
+    } as unknown as FirmQuote
+
+    renderWithProviders(
+      <ReviewSheet
+        isOpen
+        snapshot={snapshot}
+        nowSec={now}
+        onClose={vi.fn()}
+        onRequestQuotes={vi.fn(async () => ({ quotes: [quote], refusalCodes: [], note: '' }))}
+        onFundQuote={vi.fn()}
+        onFunded={vi.fn()}
+      />,
+      { availableBalance: 100_000, balance: 100_000 },
+    )
+
+    await waitFor(() => expect(screen.getByTestId('sovereign-firm-insufficient')).toBeInTheDocument())
+    fireEvent.click(screen.getByTestId('sovereign-risk-ack'))
+    expect(screen.getByTestId('sovereign-confirm-send')).toBeDisabled()
+  })
+
+  it('names recovered kinds, shows a Protect that paid nothing, and warns while a transfer is unconfirmed', () => {
+    const now = Math.floor(Date.now() / 1000)
     const recoveredKind3 = makePos({ rfqId: 'rec-3', side: 1, kind: 3, status: 'active', desk: '' })
     const legacyKind2 = makePos({ rfqId: 'rec-2', side: 0, kind: 2, status: 'active', desk: '' })
     const otmProtect = makePos({
@@ -362,18 +456,23 @@ describe('Sovereign Options screens & navigation', () => {
       fixCents: '10500000',
     })
 
-    const onSelect = vi.fn()
     const { unmount } = renderWithProviders(
-      <PositionsList positions={[recoveredKind3, legacyKind2, otmProtect]} onBack={vi.fn()} onSelect={onSelect} />,
+      <PositionsList
+        positions={[recoveredKind3, legacyKind2, otmProtect]}
+        spotCents={10_000_000}
+        nowSec={now}
+        onBack={vi.fn()}
+        onSelect={vi.fn()}
+      />,
     )
 
     expect(screen.getByTestId('sovereign-pos-rec-3')).toHaveTextContent(/Upside/)
     expect(screen.getByTestId('sovereign-pos-rec-2')).toHaveTextContent(/Put spread \(Earn\)/)
-    expect(screen.getByTestId('sovereign-pos-otm-1')).toHaveTextContent('Settled ($0 payout)')
+    fireEvent.click(screen.getByTestId('sovereign-group-ended'))
+    expect(screen.getByTestId('sovereign-pos-otm-1')).toHaveTextContent('Settled, no payout')
     unmount()
 
-    const now = Math.floor(Date.now() / 1000)
-    const inFlightPos = makePos({
+    const inFlight = makePos({
       rfqId: 'inflight-1',
       status: 'sending',
       sendAttemptedAt: now - 10,
@@ -384,7 +483,7 @@ describe('Sovereign Options screens & navigation', () => {
 
     renderWithProviders(
       <PositionDetail
-        position={inFlightPos}
+        position={inFlight}
         spotCents={10_000_000}
         nowSec={now}
         onBack={vi.fn()}
@@ -396,6 +495,31 @@ describe('Sovereign Options screens & navigation', () => {
       />,
     )
 
-    expect(screen.getByTestId('sovereign-in-flight-notice')).toHaveTextContent(/Checking whether your transfer landed/i)
+    expect(screen.getByTestId('sovereign-in-flight-notice')).toHaveTextContent(/Checking whether your transfer arrived/)
+  })
+
+  it('offers Settle now once a position is past its fixing lag', async () => {
+    const now = Math.floor(Date.now() / 1000)
+    const due = makePos({ rfqId: 'due-1', status: 'fixing', expiry: now - 3_600 })
+    const onSettle = vi.fn(async (p: WalletSovereignPosition) => ({
+      outcome: { result: 'settled' } as never,
+      position: p,
+    }))
+    renderWithProviders(
+      <PositionDetail
+        position={due}
+        spotCents={10_000_000}
+        nowSec={now}
+        onBack={vi.fn()}
+        onCancel={vi.fn()}
+        onSettle={onSettle}
+        onRefundVoid={vi.fn()}
+        onReboard={vi.fn()}
+        onForget={vi.fn()}
+      />,
+    )
+    fireEvent.click(screen.getByTestId('sovereign-action-settle'))
+    await waitFor(() => expect(onSettle).toHaveBeenCalledWith(due))
+    expect(await screen.findByText('Settled to your wallet.')).toBeInTheDocument()
   })
 })

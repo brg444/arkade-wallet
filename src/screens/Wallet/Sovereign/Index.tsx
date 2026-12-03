@@ -1,80 +1,52 @@
-import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import Button from '../../../components/Button'
+import ButtonsOnBottom from '../../../components/ButtonsOnBottom'
 import Content from '../../../components/Content'
 import Header from '../../../components/Header'
 import Padded from '../../../components/Padded'
 import Glyph from '../../../icons/Glyph'
 import { useSovereign } from '../../../hooks/useSovereign'
 import { hapticLight, hapticSubtle } from '../../../lib/haptics'
-import {
-  AMOUNTS,
-  CAPS,
-  LIMITS,
-  STRIKES,
-  TENORS,
-  UW_STRIKES,
-  type FlowPicks,
-  type OptionFlow,
-} from '../../../lib/sovereign/adapter'
-import { useTranslation } from '../../../providers/language'
+import { protectCostRange, type FlowPicks, type OptionFlow } from '../../../lib/sovereign/adapter'
+import { ConfigContext } from '../../../providers/config'
+import { useOptionsTranslation } from './english'
 import { NavigationContext, holdBackLayer } from '../../../providers/navigation'
-import DealView from './DealView'
-import EarnPicker from './EarnPicker'
-import FirmQuoteSheet from './FirmQuoteSheet'
-import HowItWorksSheet from './HowItWorksSheet'
+import Deal from './Deal'
+import Flow from './Flow'
+import HowSheet from './HowSheet'
 import PositionDetail from './PositionDetail'
 import PositionsList from './PositionsList'
-import StagedFlow, { type DealSnapshot } from './StagedFlow'
+import { formatOptionBtc, formatShareRange } from './format'
+import { FLOW_STEPS, defaultPicks, earnShareRange, type DealSnapshot } from './model'
 
-type HubTab = 'earn' | 'protect'
+type Tab = 'earn' | 'protect'
 
 type View =
   | { name: 'hub' }
-  | { name: 'flow'; flow: 'cap' | 'carry'; step: number }
-  | { name: 'deal'; snapshot: DealSnapshot; fromHubProtect: boolean }
+  | { name: 'flow'; flow: OptionFlow; step: number }
+  | { name: 'deal'; snapshot: DealSnapshot }
   | { name: 'positions' }
   | { name: 'position'; rfqId: string }
 
-function defaultPicksFor(flow: OptionFlow, minCollateral: bigint): FlowPicks {
-  const defaultAmount = AMOUNTS.find((a) => a >= minCollateral) ?? minCollateral
-  return {
-    amount: defaultAmount,
-    days: TENORS[1] ?? 30,
-    near: flow === 'cap' ? (CAPS[1] ?? 15) : flow === 'carry' ? (UW_STRIKES[1] ?? 10) : (STRIKES[1] ?? 5),
-    far: LIMITS[1] ?? 30,
-  }
-}
-
+/**
+ * Options: Earn (Capped upside, Downside risk) and Protect, each a few short
+ * questions ending on the deal, then a firm price from the desk; and the
+ * positions they open. One screen at a time, with Back stepping through them.
+ */
 export default function Sovereign() {
   const { goBack } = useContext(NavigationContext)
-  const { t } = useTranslation()
+  const { config: walletConfig } = useContext(ConfigContext)
+  const { t } = useOptionsTranslation()
+  const sov = useSovereign()
+  const { config, spotCents, surface, positions, activeCount, refreshPositions } = sov
 
-  const {
-    config,
-    addressError,
-    spotCents,
-    surface,
-    surfaceUnavailable,
-    positions,
-    activeCount,
-    refreshPositions,
-    requestQuotes,
-    fundQuote,
-    cancelPosition,
-    settlePosition,
-    refundVoidPosition,
-    reboardPosition,
-    forgetPosition,
-  } = useSovereign()
-
-  const [tab, setTab] = useState<HubTab>('earn')
+  const [tab, setTab] = useState<Tab>('earn')
   const [view, setView] = useState<View>({ name: 'hub' })
-  const [protectStep, setProtectStep] = useState(0)
-  const [picksByFlow, setPicksByFlow] = useState<Record<OptionFlow, FlowPicks>>(() => ({
-    cap: defaultPicksFor('cap', config.profile.collateralMin),
-    carry: defaultPicksFor('carry', config.profile.collateralMin),
-    protect: defaultPicksFor('protect', config.profile.collateralMin),
+  const [picks, setPicks] = useState<Record<OptionFlow, FlowPicks>>(() => ({
+    cap: defaultPicks('cap', config.profile.collateralMin),
+    carry: defaultPicks('carry', config.profile.collateralMin),
+    protect: defaultPicks('protect', config.profile.collateralMin),
   }))
-  const [quoteOpen, setQuoteOpen] = useState(false)
   const [howOpen, setHowOpen] = useState(false)
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000))
 
@@ -84,69 +56,58 @@ export default function Sovereign() {
   }, [])
 
   useEffect(() => {
-    if (view.name === 'positions' || view.name === 'position') {
-      void refreshPositions()
-    }
+    if (view.name === 'positions' || view.name === 'position') void refreshPositions()
   }, [refreshPositions, view.name])
 
-  const stepBack = useCallback((): boolean => {
-    if (view.name === 'position') {
-      setView({ name: 'positions' })
-      return true
-    }
-    if (view.name === 'positions') {
-      setView({ name: 'hub' })
-      return true
-    }
+  const back = useCallback((): boolean => {
+    if (view.name === 'position') return (setView({ name: 'positions' }), true)
+    if (view.name === 'positions') return (setView({ name: 'hub' }), true)
     if (view.name === 'deal') {
-      if (view.fromHubProtect) {
-        setTab('protect')
-        setView({ name: 'hub' })
-      } else {
-        const flow = view.snapshot.flow === 'carry' ? 'carry' : 'cap'
-        setView({ name: 'flow', flow, step: flow === 'cap' ? 2 : 3 })
-      }
+      const flow = view.snapshot.flow
+      setView({ name: 'flow', flow, step: FLOW_STEPS[flow].length - 1 })
       return true
     }
     if (view.name === 'flow') {
-      if (view.step > 0) {
-        setView({ ...view, step: view.step - 1 })
-      } else {
-        setView({ name: 'hub' })
-      }
-      return true
-    }
-    if (view.name === 'hub' && tab === 'protect' && protectStep > 0) {
-      setProtectStep((s) => Math.max(0, s - 1))
+      setView(view.step > 0 ? { ...view, step: view.step - 1 } : { name: 'hub' })
       return true
     }
     return false
-  }, [protectStep, tab, view])
+  }, [view])
 
-  const hasInternalBack = view.name !== 'hub' || (tab === 'protect' && protectStep > 0)
-  const stepBackRef = useRef(stepBack)
-  stepBackRef.current = stepBack
-
-  // Integrate with arkade-wallet's hardware/browser Back layer stack.
+  // The hardware and browser Back step through the screens before leaving Options.
+  const backRef = useRef(back)
+  backRef.current = back
+  const inside = view.name !== 'hub'
   useEffect(() => {
-    if (!hasInternalBack) return
+    if (!inside) return
     return holdBackLayer(() => {
-      stepBackRef.current()
+      backRef.current()
     })
-  }, [hasInternalBack])
+  }, [inside])
 
-  const handleHeaderBack = () => {
-    if (!stepBack()) goBack()
+  const startFlow = (flow: OptionFlow) => {
+    hapticLight()
+    setView({ name: 'flow', flow, step: 0 })
   }
 
-  const updatePicks = (flow: OptionFlow, next: FlowPicks) => {
-    setPicksByFlow((prev) => ({ ...prev, [flow]: next }))
-  }
+  // What each strategy pays or costs on the hub, always for 30 days.
+  const ranges = useMemo(() => {
+    const ctx = { spot: spotCents, points: surface, now: nowSec - (nowSec % 60) }
+    return {
+      cap: earnShareRange('cap', { ...picks.cap, days: 30 }, ctx),
+      carry: earnShareRange('carry', { ...picks.carry, days: 30 }, ctx),
+      protect: protectCostRange({ ...picks.protect, days: 30 }, ctx),
+    }
+    // The minute is enough: ranges move with the market, not the clock.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picks, spotCents, surface, Math.floor(nowSec / 60)])
 
   if (view.name === 'positions') {
     return (
       <PositionsList
         positions={positions}
+        spotCents={spotCents}
+        nowSec={nowSec}
         onBack={() => setView({ name: 'hub' })}
         onSelect={(pos) => setView({ name: 'position', rfqId: pos.rfqId })}
       />
@@ -162,14 +123,49 @@ export default function Sovereign() {
           spotCents={spotCents}
           nowSec={nowSec}
           onBack={() => setView({ name: 'positions' })}
-          onCancel={cancelPosition}
-          onSettle={settlePosition}
-          onRefundVoid={refundVoidPosition}
-          onReboard={reboardPosition}
-          onForget={forgetPosition}
+          onCancel={sov.cancelPosition}
+          onSettle={sov.settlePosition}
+          onRefundVoid={sov.refundVoidPosition}
+          onReboard={sov.reboardPosition}
+          onForget={sov.forgetPosition}
         />
       )
     }
+  }
+
+  if (view.name === 'flow') {
+    return (
+      <Flow
+        flow={view.flow}
+        step={view.step}
+        picks={picks[view.flow]}
+        config={config}
+        spotCents={spotCents}
+        surface={surface}
+        surfaceUnavailable={sov.surfaceUnavailable}
+        nowSec={nowSec}
+        onBack={back}
+        onPicks={(next) => setPicks((prev) => ({ ...prev, [view.flow]: next }))}
+        onStep={(step) => setView({ ...view, step })}
+        onDeal={(snapshot) => setView({ name: 'deal', snapshot })}
+      />
+    )
+  }
+
+  if (view.name === 'deal') {
+    return (
+      <Deal
+        snapshot={view.snapshot}
+        rfqReady={config.rfqReady}
+        addressError={sov.addressError}
+        nowSec={nowSec}
+        onBack={back}
+        onEdit={(step) => setView({ name: 'flow', flow: view.snapshot.flow, step })}
+        onRequestQuotes={sov.requestQuotes}
+        onFundQuote={sov.fundQuote}
+        onFunded={(pos) => setView({ name: 'position', rfqId: pos.rfqId })}
+      />
+    )
   }
 
   const positionsButton = (
@@ -179,20 +175,18 @@ export default function Sovereign() {
     </span>
   )
 
-  const headerTitle =
-    view.name === 'flow'
-      ? view.flow === 'cap'
-        ? t('sovereign.capTitle')
-        : t('sovereign.carryTitle')
-      : view.name === 'deal'
-        ? t('sovereign.reviewDealTitle')
-        : t('sovereign.title')
+  const strategies = [
+    { flow: 'cap' as const, glyph: 'trendUp' as const, range: ranges.cap },
+    { flow: 'carry' as const, glyph: 'trendDown' as const, range: ranges.carry },
+  ]
 
   return (
     <>
       <Header
-        text={headerTitle}
-        back={handleHeaderBack}
+        text={t('sovereign.title')}
+        back={() => {
+          if (!back()) goBack()
+        }}
         auxIcon={positionsButton}
         auxAriaLabel={t('sovereign.positionsAria', { count: activeCount })}
         auxFunc={() => {
@@ -200,133 +194,153 @@ export default function Sovereign() {
           setView({ name: 'positions' })
         }}
       />
-      <Content>
+      <Content className='sovereign-content'>
         <Padded>
           <div className='sovereign-wrap' data-testid='sovereign-screen'>
             {config.configWarning === 'backup_key_conflict' ? (
-              <p className='sovereign-warning mb-4' role='alert' data-testid='sovereign-config-warning'>
-                {t('sovereign.backupKeyConflictBanner')}
+              <p
+                className='sovereign-notice sovereign-notice--warn'
+                role='alert'
+                data-testid='sovereign-config-warning'
+              >
+                {t('sovereign.backupKeyConflict')}
               </p>
             ) : !config.rfqReady ? (
-              <p className='sovereign-banner mb-4' role='status' data-testid='sovereign-preview-banner'>
-                {t('sovereign.previewModeBanner')}
+              <p className='predict-status sovereign-status' role='status' data-testid='sovereign-preview-banner'>
+                <span className='predict-tag'>{t('sovereign.previewTag')}</span>
+                {t('sovereign.previewStatus')}
               </p>
             ) : null}
 
-            {view.name === 'hub' ? (
-              <>
-                <div className='sovereign-hub-bar'>
-                  <div className='predict-calls flex-1' role='tablist' aria-label={t('sovereign.title')}>
+            <div className='predict-calls' role='radiogroup' aria-label={t('sovereign.title')}>
+              {(['earn', 'protect'] as const).map((id) => (
+                <button
+                  key={id}
+                  type='button'
+                  role='radio'
+                  aria-checked={tab === id}
+                  className='predict-call'
+                  data-testid={`sovereign-tab-${id}`}
+                  onClick={() => {
+                    hapticSubtle()
+                    setTab(id)
+                  }}
+                >
+                  <Glyph name={id === 'earn' ? 'layers' : 'shield'} size={18} strokeWidth={2} />
+                  {id === 'earn' ? t('sovereign.tabEarn') : t('sovereign.tabProtect')}
+                </button>
+              ))}
+            </div>
+
+            {tab === 'earn' ? (
+              <section className='sovereign-hub' aria-labelledby='sovereign-earn-title'>
+                <h2 id='sovereign-earn-title' className='predict-summary'>
+                  {t('sovereign.earnTitle')}
+                </h2>
+                <p className='sovereign-lede'>{t('sovereign.earnLede')}</p>
+                <h3 className='home-section-label sovereign-hub__label'>{t('sovereign.chooseStrategy')}</h3>
+                <div>
+                  {strategies.map((s) => (
                     <button
+                      key={s.flow}
                       type='button'
-                      role='tab'
-                      aria-selected={tab === 'earn'}
-                      aria-checked={tab === 'earn'}
-                      className='predict-call'
-                      data-testid='sovereign-tab-earn'
-                      onClick={() => {
-                        hapticSubtle()
-                        setTab('earn')
-                      }}
+                      className='predict-card sovereign-strategy'
+                      data-testid={`sovereign-pick-${s.flow}`}
+                      onClick={() => startFlow(s.flow)}
                     >
-                      {t('sovereign.tabEarn')}
+                      <span className='predict-well predict-well--tint'>
+                        <Glyph name={s.glyph} size={20} strokeWidth={2} />
+                      </span>
+                      <span className='flex min-w-0 flex-1 flex-col gap-0.5 text-left'>
+                        <span className='predict-card__title'>
+                          {s.flow === 'cap' ? t('sovereign.capTitle') : t('sovereign.carryTitle')}
+                        </span>
+                        <span className='sovereign-strategy__rate'>
+                          <span className='predict-tag predict-tag--won'>
+                            {s.range
+                              ? formatShareRange(s.range.lo, s.range.hi, (lo, hi) =>
+                                  t('sovereign.shareRange', { lo, hi }),
+                                )
+                              : t('sovereign.sharePending')}
+                          </span>
+                          {s.range ? <span>{t('sovereign.forThirtyDays')}</span> : null}
+                        </span>
+                        <span className='predict-note'>
+                          {s.flow === 'cap' ? t('sovereign.capBody') : t('sovereign.carryBody')}
+                        </span>
+                      </span>
+                      <Glyph name='chevronRight' size={18} strokeWidth={2} className='sovereign-strategy__chev' />
                     </button>
-                    <button
-                      type='button'
-                      role='tab'
-                      aria-selected={tab === 'protect'}
-                      aria-checked={tab === 'protect'}
-                      className='predict-call'
-                      data-testid='sovereign-tab-protect'
-                      onClick={() => {
-                        hapticSubtle()
-                        setTab('protect')
-                      }}
-                    >
-                      {t('sovereign.tabProtect')}
-                    </button>
-                  </div>
+                  ))}
+                </div>
+                <p className='predict-note sovereign-foot'>
+                  {t('sovereign.shareFootnote')}{' '}
                   <button
                     type='button'
-                    className='icon-button sovereign-how-btn'
-                    aria-label={t('sovereign.howTitle')}
-                    data-testid='sovereign-how-btn'
-                    onClick={() => {
-                      hapticLight()
-                      setHowOpen(true)
-                    }}
+                    className='sovereign-link'
+                    data-testid='sovereign-how-link'
+                    onClick={() => setHowOpen(true)}
                   >
-                    <Glyph name='info' size={20} strokeWidth={2} />
+                    {t('sovereign.howLink')}
                   </button>
+                </p>
+              </section>
+            ) : (
+              <section className='sovereign-hub' aria-labelledby='sovereign-protect-title'>
+                <h2 id='sovereign-protect-title' className='predict-summary'>
+                  {t('sovereign.protectTitle')}
+                </h2>
+                <p className='sovereign-lede'>
+                  {t('sovereign.protectLede')}{' '}
+                  <button
+                    type='button'
+                    className='sovereign-link'
+                    data-testid='sovereign-how-link'
+                    onClick={() => setHowOpen(true)}
+                  >
+                    {t('sovereign.howLink')}
+                  </button>
+                </p>
+                <div className='mt-2'>
+                  {(
+                    [
+                      ['lock', t('sovereign.protectKeepTitle'), t('sovereign.protectKeep')],
+                      ['check', t('sovereign.protectPaidTitle'), t('sovereign.protectPaid')],
+                    ] as const
+                  ).map(([icon, title, body]) => (
+                    <div key={title} className='predict-step'>
+                      <span className='predict-well predict-well--tint'>
+                        <Glyph name={icon} size={20} strokeWidth={2} />
+                      </span>
+                      <span className='flex flex-col gap-0.5'>
+                        <span className='predict-step__title'>{title}</span>
+                        <span className='predict-note'>{body}</span>
+                      </span>
+                    </div>
+                  ))}
                 </div>
-
-                {tab === 'earn' ? (
-                  <EarnPicker
-                    spotCents={spotCents}
-                    surface={surface}
-                    defaultAmount={picksByFlow.cap.amount}
-                    onPick={(flow) => setView({ name: 'flow', flow, step: 0 })}
-                  />
-                ) : (
-                  <StagedFlow
-                    flow='protect'
-                    picks={picksByFlow.protect}
-                    stepIndex={protectStep}
-                    config={config}
-                    spotCents={spotCents}
-                    surface={surface}
-                    surfaceUnavailable={surfaceUnavailable}
-                    onChangePicks={(next) => updatePicks('protect', next)}
-                    onChangeStep={setProtectStep}
-                    onReviewDeal={(snapshot) => setView({ name: 'deal', snapshot, fromHubProtect: true })}
-                  />
-                )}
-              </>
-            ) : null}
-
-            {view.name === 'flow' ? (
-              <StagedFlow
-                flow={view.flow}
-                picks={picksByFlow[view.flow]}
-                stepIndex={view.step}
-                config={config}
-                spotCents={spotCents}
-                surface={surface}
-                surfaceUnavailable={surfaceUnavailable}
-                onChangePicks={(next) => updatePicks(view.flow, next)}
-                onChangeStep={(step) => setView({ ...view, step })}
-                onReviewDeal={(snapshot) => setView({ name: 'deal', snapshot, fromHubProtect: false })}
-              />
-            ) : null}
-
-            {view.name === 'deal' ? (
-              <DealView
-                snapshot={view.snapshot}
-                rfqReady={config.rfqReady}
-                addressError={addressError}
-                onEditTerms={() => stepBack()}
-                onGetFirmPrice={() => setQuoteOpen(true)}
-              />
-            ) : null}
+              </section>
+            )}
           </div>
         </Padded>
       </Content>
 
-      {view.name === 'deal' ? (
-        <FirmQuoteSheet
-          isOpen={quoteOpen}
-          snapshot={view.snapshot}
-          onClose={() => setQuoteOpen(false)}
-          onRequestQuotes={requestQuotes}
-          onFundQuote={fundQuote}
-          onFunded={(pos) => {
-            setQuoteOpen(false)
-            setView({ name: 'position', rfqId: pos.rfqId })
-          }}
-        />
+      {tab === 'protect' ? (
+        <ButtonsOnBottom>
+          <p className='predict-estimate' data-testid='sovereign-protect-range'>
+            {ranges.protect
+              ? t('sovereign.protectRange', { lo: formatOptionBtc(ranges.protect.loSats, walletConfig.unit) })
+              : t('sovereign.protectRangePending')}
+          </p>
+          <Button
+            label={t('sovereign.protectStart')}
+            onClick={() => startFlow('protect')}
+            testId='sovereign-pick-protect'
+          />
+        </ButtonsOnBottom>
       ) : null}
 
-      <HowItWorksSheet isOpen={howOpen} onClose={() => setHowOpen(false)} />
+      <HowSheet isOpen={howOpen} onClose={() => setHowOpen(false)} />
     </>
   )
 }

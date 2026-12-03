@@ -41,8 +41,6 @@ const keepEnglishTermAllowList = new Set([
   'solvers.fieldBase',
   'solvers.fieldRelays',
   'solvers.originalLabel',
-  'sovereign.apyRange',
-  'sovereign.fullHalfStrike',
   'transaction.boarding',
   'transaction.swap',
   'transaction.totalTicker',
@@ -104,15 +102,26 @@ function collectUsedKeys(): Set<string> {
   }
   return used
 }
+// Options ships in English only (see src/screens/Wallet/Sovereign/english.ts), so its
+// strings live in the English dictionary alone. The wallet's own navigation label and
+// Activity lines for Options stay translated with the rest of the wallet.
+const translatedOptionsKeys = new Set([
+  'sovereign.title',
+  'sovereign.activityEarnMeta',
+  'sovereign.activityProtectMeta',
+])
+const isEnglishOnly = (key: string) => key.startsWith('sovereign.') && !translatedOptionsKeys.has(key)
+
 describe('i18n dictionary integrity', () => {
   const englishSet = new Set(collectLeafKeys(translations.en))
+  const translatedSet = new Set([...englishSet].filter((key) => !isEnglishOnly(key)))
 
   it('es expose the same key set', () => {
-    expect(englishSet).toEqual(new Set(collectLeafKeys(translations.es)))
+    expect(translatedSet).toEqual(new Set(collectLeafKeys(translations.es)))
   })
 
   it('pt expose the same key set', () => {
-    expect(englishSet).toEqual(new Set(collectLeafKeys(translations.pt)))
+    expect(translatedSet).toEqual(new Set(collectLeafKeys(translations.pt)))
   })
 
   it('theres no unused keys in the translations object', () => {
@@ -132,7 +141,7 @@ describe('i18n dictionary integrity', () => {
     Object.values(Language).forEach((lang) => {
       if (lang === Language.English) return
       const unlocalized = collectLeafKeys(translations.en)
-        .filter((key) => !keepEnglishTermAllowList.has(key))
+        .filter((key) => !keepEnglishTermAllowList.has(key) && !isEnglishOnly(key))
         .filter((key) => resolve(translations[lang], key) === resolve(translations.en, key))
       expect(unlocalized).toEqual([])
     })
