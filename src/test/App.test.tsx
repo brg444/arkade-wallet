@@ -66,8 +66,8 @@ function renderApp({
 }) {
   const navigate = vi.fn()
 
-  render(
-    <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate, screen: screenOverride }}>
+  const tree = (current: Pages) => (
+    <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate, screen: current }}>
       <AspContext.Provider
         value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, ...asp } } as any}
       >
@@ -99,10 +99,11 @@ function renderApp({
           </FlowContext.Provider>
         </ConfigContext.Provider>
       </AspContext.Provider>
-    </NavigationContext.Provider>,
+    </NavigationContext.Provider>
   )
+  const { rerender } = render(tree(screenOverride))
 
-  return { navigate, unlockWallet }
+  return { navigate, unlockWallet, showScreen: (next: Pages) => rerender(tree(next)) }
 }
 
 function setupTestEnvironment() {
@@ -591,5 +592,71 @@ describe('Escape during an onchain app send', () => {
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(redirectToCallback).toHaveBeenCalledWith(appIntent.callback, { status: 'sent', txid: 'funding-txid' })
     expect(resetFlow).toHaveBeenCalledOnce()
+  })
+})
+
+describe('desktop Send and Receive panel', () => {
+  beforeEach(() => {
+    setupTestEnvironment()
+    // a desktop window: the layout query matches, everything else (reduced motion and the like) does not
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(min-width: 64rem)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('puts Home out of reach while the panel is open and gives it back once it closes', async () => {
+    const { showScreen } = renderApp({ authState: 'authenticated', initialized: true, screen: Pages.ReceiveQRCode })
+    await screen.findByTestId('desktop-panel')
+    const home = document.querySelector('main.desktop-wallet-main') as HTMLElement
+    expect(home).toHaveAttribute('inert')
+    showScreen(Pages.Wallet)
+    await waitFor(() => expect(screen.queryByTestId('desktop-panel')).not.toBeInTheDocument())
+    expect(document.querySelector('main.desktop-wallet-main')).not.toHaveAttribute('inert')
+  })
+
+  it('closes from the scrim the way Escape does, resetting the flow', async () => {
+    const resetFlow = vi.fn()
+    const { navigate } = renderApp({
+      authState: 'authenticated',
+      initialized: true,
+      screen: Pages.ReceiveQRCode,
+      flow: { resetFlow },
+    })
+    await screen.findByTestId('desktop-panel')
+    fireEvent.click(document.querySelector('.desktop-panel-scrim') as Element)
+    expect(resetFlow).toHaveBeenCalledOnce()
+    expect(navigate).toHaveBeenCalledWith(Pages.Wallet)
+  })
+
+  it('stays open from the scrim while a send is broadcasting', async () => {
+    const resetFlow = vi.fn()
+    const { navigate } = renderApp({
+      authState: 'authenticated',
+      initialized: true,
+      screen: Pages.ReceiveQRCode,
+      flow: { resetFlow },
+    })
+    await screen.findByTestId('desktop-panel')
+    const busy = document.createElement('div')
+    busy.className = 'sheet-page'
+    busy.dataset.busy = 'true'
+    document.body.append(busy)
+    navigate.mockClear()
+    fireEvent.click(document.querySelector('.desktop-panel-scrim') as Element)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    busy.remove()
+    expect(resetFlow).not.toHaveBeenCalled()
+    expect(navigate).not.toHaveBeenCalledWith(Pages.Wallet)
   })
 })

@@ -9,6 +9,8 @@ import { SETTINGS_OPTION_KEY } from '../../providers/language'
 // translation, not an English fallback.
 const keepEnglishTermAllowList = new Set([
   'accounts.arknote',
+  'wallet.chartRange1m',
+  'wallet.chartRange3m',
   'usdc.railArbitrum',
   'usdc.railArkade',
   'accounts.solver',

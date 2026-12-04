@@ -26,6 +26,8 @@ import { hasSpendable } from './accountSend'
 import PredictSection from './PredictSection'
 import SovereignSection from './SovereignSection'
 import RecentActivitySection from './RecentActivitySection'
+import BalanceChart from './BalanceChart'
+import { useIsDesktop } from '../../hooks/useIsDesktop'
 import ContactsSection from './ContactsSection'
 import { readContacts } from '../../lib/contacts'
 import { usePortfolioBalanceDisplay } from '../../hooks/usePortfolioBalanceDisplay'
@@ -42,6 +44,7 @@ export default function Wallet() {
   const { nudge, nudgeCheckComplete } = useContext(NudgeContext)
   const { t } = useTranslation()
   const predictEnabled = getPredictConfig(aspInfo.network, aspInfo.url || undefined).enabled
+  const desktop = useIsDesktop()
   const sovereignEnabled = isSovereignEnabled(aspInfo.network)
 
   const [error, setError] = useState(false)
@@ -138,6 +141,109 @@ export default function Wallet() {
     if (only) openAccount('send', only, portfolioRows)
   }
 
+  const notices = (
+    <>
+      {hasHomeNotices ? (
+        <WalletStaggerChild animate={shouldStagger}>
+          <FlexCol gap='0.75rem'>
+            {nudge}
+            <DismissibleBanner
+              id='pwa-install'
+              icon={<HomeIcon />}
+              title={t('wallet.addArkadeToHome')}
+              description={pwaDescription}
+              action={
+                canPromptInstall()
+                  ? {
+                      label: t('wallet.install'),
+                      onClick: async () => {
+                        const outcome = await promptPwaInstall().catch(() => null)
+                        if (outcome) dismissPwaBanner()
+                      },
+                    }
+                  : undefined
+              }
+              onDismiss={dismissPwaBanner}
+              visible={pwaBannerVisible}
+            />
+          </FlexCol>
+        </WalletStaggerChild>
+      ) : null}
+      {error ? (
+        <WalletStaggerChild animate={shouldStagger}>
+          <ErrorMessage
+            error={error}
+            text={aspErrorText(aspInfo, t('init.arkadeServerUnreachable'), t('errors.outdatedWallet'))}
+          />
+        </WalletStaggerChild>
+      ) : null}
+    </>
+  )
+
+  const picker = (
+    <AccountPickerSheet
+      action={picking}
+      rows={picking === 'send' ? sendableRows : accountRows}
+      portfolioRows={portfolioRows}
+      onClose={() => setPicking(undefined)}
+    />
+  )
+
+  // A desktop window gets two columns: what you hold on the left, what you do and what
+  // happened on the right. The sections are the phone's own, so behaviour stays the same.
+  if (desktop) {
+    return (
+      <Content className='wallet-home-content wallet-home-content--desktop'>
+        <Padded>
+          {announcement}
+          <HomeHeader
+            balance={portfolioBalance}
+            balanceUnit={portfolioBalanceUnit}
+            maskedBalance={maskedPortfolioBalance}
+          />
+          <WalletStaggerContainer animate={shouldStagger} className='home-desk' hold={bootAnimActive}>
+            <div className='home-desk__main'>
+              <WalletStaggerChild animate={shouldStagger} className='home-stack__hero'>
+                <PortfolioHero ref={balanceRef} />
+              </WalletStaggerChild>
+              {notices}
+              <WalletStaggerChild animate={shouldStagger} className='home-desk__chart'>
+                <BalanceChart priced={predictEnabled || sovereignEnabled} />
+              </WalletStaggerChild>
+              <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
+                <AssetsSection />
+              </WalletStaggerChild>
+            </div>
+            <div className='home-desk__side'>
+              <WalletStaggerChild animate={shouldStagger} className='home-stack__actions'>
+                <HomeQuickActions onReceive={handleReceive} onSend={handleSend} />
+              </WalletStaggerChild>
+              {contacts.length ? (
+                <WalletStaggerChild animate={shouldStagger} className='home-stack__section home-desk__contacts'>
+                  <ContactsSection contacts={contacts} />
+                </WalletStaggerChild>
+              ) : null}
+              {predictEnabled ? (
+                <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
+                  <PredictSection />
+                </WalletStaggerChild>
+              ) : null}
+              {sovereignEnabled ? (
+                <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
+                  <SovereignSection />
+                </WalletStaggerChild>
+              ) : null}
+              <WalletStaggerChild animate={shouldStagger} className='home-stack__section home-desk__activity'>
+                <RecentActivitySection limit={6} />
+              </WalletStaggerChild>
+            </div>
+          </WalletStaggerContainer>
+        </Padded>
+        {picker}
+      </Content>
+    )
+  }
+
   return (
     <Content className={homeScrolled ? 'wallet-home-content wallet-home-content--scrolled' : 'wallet-home-content'}>
       <Padded>
@@ -155,40 +261,7 @@ export default function Wallet() {
           <WalletStaggerChild animate={shouldStagger} className='home-stack__actions'>
             <HomeQuickActions onReceive={handleReceive} onSend={handleSend} />
           </WalletStaggerChild>
-          {hasHomeNotices ? (
-            <WalletStaggerChild animate={shouldStagger}>
-              <FlexCol gap='0.75rem'>
-                {nudge}
-                <DismissibleBanner
-                  id='pwa-install'
-                  icon={<HomeIcon />}
-                  title={t('wallet.addArkadeToHome')}
-                  description={pwaDescription}
-                  action={
-                    canPromptInstall()
-                      ? {
-                          label: t('wallet.install'),
-                          onClick: async () => {
-                            const outcome = await promptPwaInstall().catch(() => null)
-                            if (outcome) dismissPwaBanner()
-                          },
-                        }
-                      : undefined
-                  }
-                  onDismiss={dismissPwaBanner}
-                  visible={pwaBannerVisible}
-                />
-              </FlexCol>
-            </WalletStaggerChild>
-          ) : null}
-          {error ? (
-            <WalletStaggerChild animate={shouldStagger}>
-              <ErrorMessage
-                error={error}
-                text={aspErrorText(aspInfo, t('init.arkadeServerUnreachable'), t('errors.outdatedWallet'))}
-              />
-            </WalletStaggerChild>
-          ) : null}
+          {notices}
           {contacts.length ? (
             <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
               <ContactsSection contacts={contacts} />
@@ -212,12 +285,7 @@ export default function Wallet() {
           </WalletStaggerChild>
         </WalletStaggerContainer>
       </Padded>
-      <AccountPickerSheet
-        action={picking}
-        rows={picking === 'send' ? sendableRows : accountRows}
-        portfolioRows={portfolioRows}
-        onClose={() => setPicking(undefined)}
-      />
+      {picker}
     </Content>
   )
 }

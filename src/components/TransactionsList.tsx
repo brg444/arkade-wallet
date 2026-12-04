@@ -33,18 +33,24 @@ import { useTranslation } from '../providers/language'
 import { contactAddressForActivity, readContacts } from '../lib/contacts'
 
 // Row sub-helpers are called as functions (not JSX components) so re-renders preserve DOM nodes.
+/** A row's stable identity: its history key, else its txids. */
+export const activityRowId = (tx: Tx): string =>
+  tx.historyKey || [tx.roundTxid, tx.redeemTxid, tx.boardingTxid].filter(Boolean).join('-') || 'tx'
+
 const TransactionLine = memo(function TransactionLine({
   tx,
   onSelect,
   isFirst,
   mode,
   contactNames,
+  selected,
 }: {
   tx: Tx
   onSelect: (tx: Tx) => void
   isFirst?: boolean
   mode: 'virtual' | 'static'
   contactNames: ReadonlyMap<string, string>
+  selected?: boolean
 }) {
   const { config } = useContext(ConfigContext)
   const { toFiatAmount } = useContext(FiatContext)
@@ -262,7 +268,8 @@ const TransactionLine = memo(function TransactionLine({
 
   return (
     <div
-      className={`activity-row ${isFirst ? 'activity-row--first' : ''} activity-row--${mode}`}
+      className={`activity-row ${isFirst ? 'activity-row--first' : ''} activity-row--${mode}${selected ? ' activity-row--selected' : ''}`}
+      aria-current={selected || undefined}
       onClick={() => onSelect(tx)}
     >
       {Left()}
@@ -314,6 +321,14 @@ interface TransactionsListProps {
   mode?: 'virtual' | 'static'
   /** Max number of transactions to show (only applies when mode='static'). */
   limit?: number
+  /** Show only rows this returns true for (desktop Activity's search and date range). */
+  predicate?: (tx: Tx) => boolean
+  /** Called in place of opening the transaction page, for a list beside its own detail pane. */
+  onSelect?: (tx: Tx) => void
+  /** The row shown as selected, by activityRowId. */
+  selectedId?: string
+  /** What scrolls the list; the page's .content unless the list sits in a pane of its own. */
+  scrollSelector?: string
 }
 
 export default function TransactionsList({
@@ -322,6 +337,10 @@ export default function TransactionsList({
   typeFilter,
   mode = 'virtual',
   limit,
+  predicate,
+  onSelect,
+  selectedId,
+  scrollSelector = '.content',
 }: TransactionsListProps) {
   const { setTxInfo } = useContext(FlowContext)
   const { navigate } = useContext(NavigationContext)
@@ -336,6 +355,7 @@ export default function TransactionsList({
     .filter((tx) => !addressFilter || contactAddressForActivity(tx) === addressFilter)
     .filter((tx) => matchesAssetFilter(tx, assetIdFilter))
     .filter((tx) => !typeFilter || tx.type === typeFilter)
+    .filter((tx) => !predicate || predicate(tx))
   const txs = mode === 'static' && limit ? visibleTxs.slice(0, limit) : visibleTxs
 
   const focusedRef = useRef(false)
@@ -345,7 +365,7 @@ export default function TransactionsList({
 
   // The list has no bounded height of its own, so the page's .content is what
   // actually scrolls. Virtualize against it, or every row is "visible".
-  const getScrollElement = () => parentRef.current?.closest<HTMLElement>('.content') ?? null
+  const getScrollElement = () => parentRef.current?.closest<HTMLElement>(scrollSelector) ?? null
 
   const virtualizer = useVirtualizer({
     count: txs.length,
@@ -361,12 +381,12 @@ export default function TransactionsList({
   // the list, and a small drift (e.g. the filter appearing later) stays within overscan.
   useLayoutEffect(() => {
     const list = parentRef.current
-    const scrollElement = list?.closest<HTMLElement>('.content')
+    const scrollElement = list?.closest<HTMLElement>(scrollSelector)
     if (!list || !scrollElement) return
     setScrollMargin(
       list.getBoundingClientRect().top - scrollElement.getBoundingClientRect().top + scrollElement.scrollTop,
     )
-  }, [])
+  }, [scrollSelector])
 
   // The key doubles as a DOM id read back with getElementById, which handles
   // the ':' in an activity id — do not switch those lookups to querySelector.
@@ -433,9 +453,10 @@ export default function TransactionsList({
     (tx: Tx) => {
       hapticSubtle()
       setTxInfo(tx)
+      if (onSelect) return onSelect(tx)
       navigate(Pages.Transaction)
     },
-    [setTxInfo, navigate],
+    [setTxInfo, navigate, onSelect],
   )
 
   // Static mode: render a simple list without virtualization
@@ -508,6 +529,7 @@ export default function TransactionsList({
                     isFirst={virtualItem.index === 0}
                     mode={mode}
                     contactNames={contactNames}
+                    selected={selectedId !== undefined && activityRowId(tx) === selectedId}
                   />
                 </Focusable>
               </div>

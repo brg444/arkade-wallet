@@ -36,8 +36,17 @@ const readList = (key: string): Contact[] => {
     .sort((a, b) => b.lastSentAt - a.lastSentAt || a.address.localeCompare(b.address))
 }
 
+/** Fired on the window whenever the saved contacts change, so open screens can read them again. */
+export const CONTACTS_CHANGED = 'arkade:contacts-changed'
+const announce = () => {
+  try {
+    window.dispatchEvent(new Event(CONTACTS_CHANGED))
+  } catch {}
+}
+
 const writeList = (key: string, list: Contact[]): boolean => {
   setStorageItemSafely(key, JSON.stringify(list), 'Failed to save contact')
+  if (key === CONTACTS_KEY) announce()
   try {
     return localStorage.getItem(key) === JSON.stringify(list)
   } catch {
@@ -211,6 +220,7 @@ export function forgetContacts(): void {
       consoleError(err, 'Failed to clear contacts')
     }
   }
+  announce()
 }
 
 export function contactForSend(send: Parameters<typeof sendDestination>[0]): Contact | undefined {

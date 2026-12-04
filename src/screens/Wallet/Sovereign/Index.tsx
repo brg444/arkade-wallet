@@ -10,6 +10,7 @@ import { hapticLight, hapticSubtle } from '../../../lib/haptics'
 import { protectCostRange, type FlowPicks, type OptionFlow } from '../../../lib/sovereign/adapter'
 import { ConfigContext } from '../../../providers/config'
 import { useOptionsTranslation } from './english'
+import { useIsDesktop } from '../../../hooks/useIsDesktop'
 import { NavigationContext, holdBackLayer } from '../../../providers/navigation'
 import Deal from './Deal'
 import Flow from './Flow'
@@ -39,6 +40,7 @@ export default function Sovereign() {
   const { t } = useOptionsTranslation()
   const sov = useSovereign()
   const { config, spotCents, surface, positions, activeCount, refreshPositions } = sov
+  const desktop = useIsDesktop()
 
   const [tab, setTab] = useState<Tab>('earn')
   const [view, setView] = useState<View>({ name: 'hub' })
@@ -180,20 +182,9 @@ export default function Sovereign() {
     { flow: 'carry' as const, glyph: 'trendDown' as const, range: ranges.carry },
   ]
 
-  return (
+  // The hub itself; a desktop window puts your positions beside it.
+  const hubBody = (
     <>
-      <Header
-        text={t('sovereign.title')}
-        back={() => {
-          if (!back()) goBack()
-        }}
-        auxIcon={positionsButton}
-        auxAriaLabel={t('sovereign.positionsAria', { count: activeCount })}
-        auxFunc={() => {
-          hapticLight()
-          setView({ name: 'positions' })
-        }}
-      />
       <Content className='sovereign-content'>
         <Padded>
           <div className='sovereign-wrap' data-testid='sovereign-screen'>
@@ -339,6 +330,40 @@ export default function Sovereign() {
           />
         </ButtonsOnBottom>
       ) : null}
+    </>
+  )
+
+  return (
+    <>
+      <Header
+        text={t('sovereign.title')}
+        back={() => {
+          if (!back()) goBack()
+        }}
+        auxIcon={desktop ? undefined : positionsButton}
+        auxAriaLabel={desktop ? undefined : t('sovereign.positionsAria', { count: activeCount })}
+        auxFunc={() => {
+          hapticLight()
+          setView({ name: 'positions' })
+        }}
+      />
+      {desktop ? (
+        <div className='sovereign-desk'>
+          <div className='sovereign-desk__main'>{hubBody}</div>
+          <aside className='sovereign-desk__side'>
+            <PositionsList
+              embedded
+              positions={positions}
+              spotCents={spotCents}
+              nowSec={nowSec}
+              onBack={() => setView({ name: 'hub' })}
+              onSelect={(pos) => setView({ name: 'position', rfqId: pos.rfqId })}
+            />
+          </aside>
+        </div>
+      ) : (
+        hubBody
+      )}
 
       <HowSheet isOpen={howOpen} onClose={() => setHowOpen(false)} />
     </>
