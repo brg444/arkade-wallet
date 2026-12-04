@@ -14,9 +14,10 @@ import { Currencies } from '../../../lib/types'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
 import { useOptionsTranslation } from './english'
+import { useIsDesktop } from '../../../hooks/useIsDesktop'
 import PayoffChart from './PayoffChart'
 import ReviewSheet from './ReviewSheet'
-import TermsSheet from './TermsSheet'
+import TermsSheet, { TermsPanel } from './TermsSheet'
 import { formatExpiryShort, formatShare, formatOptionBtc, formatUsdCents } from './format'
 import { isEarnFlow, templateParts, type DealSnapshot } from './model'
 
@@ -53,6 +54,7 @@ export default function Deal({
   const { language, t } = useOptionsTranslation()
   const [termsOpen, setTermsOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
+  const desktop = useIsDesktop()
 
   const { flow, terms, indicative, spotCents, surfaceUnavailable } = snapshot
   const earn = isEarnFlow(flow)
@@ -99,9 +101,9 @@ export default function Deal({
     <p className='predict-estimate'>{t('sovereign.firmNext')}</p>
   )
 
-  return (
+  // The deal itself; a desktop window puts its full terms beside it.
+  const dealBody = (
     <>
-      <Header text={title} back={onBack} />
       <Content className='sovereign-content'>
         <Padded>
           <div className='sovereign-wrap sovereign-fill' data-testid='sovereign-deal-view'>
@@ -148,20 +150,22 @@ export default function Deal({
 
             <PayoffChart terms={terms} premiumSats={premium ?? 0n} spotCents={spotCents} unit={unit} fill />
 
-            <button
-              type='button'
-              className='predict-field sovereign-terms-row'
-              data-testid='sovereign-open-terms'
-              onClick={() => {
-                hapticLight()
-                setTermsOpen(true)
-              }}
-            >
-              <span className='predict-field__label'>{t('sovereign.fullTermsRow')}</span>
-              <span className='predict-field__value'>
-                <Glyph name='chevronRight' size={18} strokeWidth={2} />
-              </span>
-            </button>
+            {desktop ? null : (
+              <button
+                type='button'
+                className='predict-field sovereign-terms-row'
+                data-testid='sovereign-open-terms'
+                onClick={() => {
+                  hapticLight()
+                  setTermsOpen(true)
+                }}
+              >
+                <span className='predict-field__label'>{t('sovereign.fullTermsRow')}</span>
+                <span className='predict-field__value'>
+                  <Glyph name='chevronRight' size={18} strokeWidth={2} />
+                </span>
+              </button>
+            )}
           </div>
         </Padded>
       </Content>
@@ -178,9 +182,28 @@ export default function Deal({
           testId='sovereign-get-firm-price'
         />
       </ButtonsOnBottom>
+    </>
+  )
+
+  return (
+    <>
+      <Header text={title} back={onBack} />
+      {desktop ? (
+        <div className='sovereign-desk'>
+          <div className='sovereign-desk__main'>{dealBody}</div>
+          <aside className='sovereign-desk__side sovereign-desk__terms' aria-labelledby='sovereign-desk-terms'>
+            <h2 id='sovereign-desk-terms' className='home-section-label'>
+              {t('sovereign.fullTerms')}
+            </h2>
+            <TermsPanel terms={terms} premiumSats={premium ?? 0n} spotCents={spotCents} showWorked />
+          </aside>
+        </div>
+      ) : (
+        dealBody
+      )}
 
       <TermsSheet
-        isOpen={termsOpen}
+        isOpen={desktop ? false : termsOpen}
         onClose={() => setTermsOpen(false)}
         terms={terms}
         premiumSats={premium ?? 0n}

@@ -14,6 +14,7 @@ import { WalletContext } from '../../providers/wallet'
 import { useTranslation } from '../../providers/language'
 import { UsdcContext } from '../../providers/usdc'
 import { USD_ACCOUNT_ID } from '../../lib/usdc/config'
+import { accountChartColorToken } from '../../lib/accountAssets'
 
 /** The accounts Home lists, in its order (also what Receive and Send from
  * Home offer), alongside every portfolio row they were drawn from. */
@@ -49,6 +50,20 @@ export default function AssetsSection() {
     })
   }
 
+  // How the total splits across accounts, for the bar a desktop window shows above them
+  const total = accountRows.reduce((sum, row) => sum + (row.hasFiatPrice ? Math.max(0, row.fiatAmount) : 0), 0)
+  const allocation =
+    total > 0
+      ? accountRows
+          .filter((row) => row.hasFiatPrice && row.fiatAmount > 0)
+          .map((row) => ({
+            assetId: row.assetId,
+            name: row.name,
+            share: Math.round((row.fiatAmount / total) * 1000) / 10,
+            color: accountChartColorToken(row.assetId === 'btc' ? 'BTC' : (row.fiatCurrency ?? row.ticker)),
+          }))
+      : []
+
   const handleAssetClick = (row: PortfolioRow) => {
     if (row.assetId === 'btc') {
       navigate(Pages.BitcoinDetail)
@@ -78,6 +93,19 @@ export default function AssetsSection() {
           {t('wallet.swap')}
         </button>
       </div>
+      {/* the shares say what each account holds, so they hide with the balance */}
+      {config.showBalance && allocation.length > 1 ? (
+        <div
+          className='home-allocation'
+          role='img'
+          aria-label={allocation.map((part) => `${part.name} ${part.share}%`).join(', ')}
+          data-testid='home-allocation'
+        >
+          {allocation.map((part) => (
+            <span key={part.assetId} style={{ flexGrow: part.share, background: `var(${part.color})` }} />
+          ))}
+        </div>
+      ) : null}
       <div className='home-section__content'>
         {accountRows.map((row) => (
           <AssetCard

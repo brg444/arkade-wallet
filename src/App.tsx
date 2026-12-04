@@ -21,6 +21,7 @@ import { appIntentHandoff, nextAppIntentNavigation, redirectToCallback } from '.
 import { defaultPassword } from './lib/constants'
 import { consoleError } from './lib/logs'
 import DesktopWalletShell from './components/DesktopWalletShell'
+import { useIsDesktop } from './hooks/useIsDesktop'
 import { OptionsContext } from './providers/options'
 import { SettingsOptions } from './lib/types'
 
@@ -55,6 +56,17 @@ const DESKTOP_WALLET_PAGES = new Set([
   Pages.Wallet,
   Pages.WalletSwap,
 ])
+// Pages a desktop window shows across the whole width beside the sidebar.
+const DESKTOP_WIDE_PAGES = new Set([Pages.Wallet, Pages.Activity])
+// Send and Receive open as a panel over Home on a desktop window, rather than replacing it.
+const DESKTOP_PANEL_PAGES = new Set([
+  Pages.ReceiveQRCode,
+  Pages.ReceiveSuccess,
+  Pages.SendForm,
+  Pages.SendDetails,
+  Pages.SendSuccess,
+])
+
 export const appReloader = {
   reload: () => window.location.reload(),
 }
@@ -83,6 +95,8 @@ export default function App() {
   const { aspInfo } = useContext(AspContext)
   const { configLoaded } = useContext(ConfigContext)
   const { cover, direction, navigate, screen } = useContext(NavigationContext)
+  const desktop = useIsDesktop()
+  const behindPanel = useRef<HTMLElement | null>(null)
   const { appIntent, initInfo, resetFlow, sendInfo, setAppIntent, setSendInfo, usdcEntry, setUsdcEntry } =
     useContext(FlowContext)
   const { option } = useContext(OptionsContext)
@@ -139,31 +153,36 @@ export default function App() {
       .finally(() => setJsCapabilitiesChecked(true))
   }, [])
 
+  // Back to the wallet, the one way Escape and the desktop panel's scrim both leave a flow. Nothing
+  // closes while a drawer or modal is open or a send is broadcasting.
+  const dismissToWallet = useCallback(() => {
+    if (!navigate) return
+    if (document.querySelector("[data-slot='drawer-content'], [data-modal-layer], .sheet-page[data-busy='true']"))
+      return
+    // Success already broadcast. Report sent. Anything earlier is a decline,
+    // including connect. Read the txid before resetFlow clears it.
+    if (appSendNeedsDriver(appIntent, sendInfo, outcomeOf)) {
+      navigate(Pages.Wallet)
+      return
+    }
+    const sent =
+      screen === Pages.SendSuccess ||
+      Boolean(appIntent?.status === 'send' && appIntent.committedOnchain) ||
+      Boolean(sendInfo.swapId && outcomeOf(sendInfo.swapId) === 'claimed')
+    const handoff = appIntentHandoff(appIntent, sent ? 'sent' : 'denied', sendInfo.txid)
+    resetFlow()
+    if (handoff) redirectToCallback(handoff.callback, handoff.params)
+    else navigate(Pages.Wallet)
+  }, [navigate, appIntent, screen, sendInfo, outcomeOf, resetFlow])
+
   // Global escape key to go back to wallet
   useEffect(() => {
-    if (!navigate) return
     const handleGlobalDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      if (document.querySelector("[data-slot='drawer-content'], [data-modal-layer], .sheet-page[data-busy='true']"))
-        return
-      // Success already broadcast. Report sent. Anything earlier is a decline,
-      // including connect. Read the txid before resetFlow clears it.
-      if (appSendNeedsDriver(appIntent, sendInfo, outcomeOf)) {
-        navigate(Pages.Wallet)
-        return
-      }
-      const sent =
-        screen === Pages.SendSuccess ||
-        Boolean(appIntent?.status === 'send' && appIntent.committedOnchain) ||
-        Boolean(sendInfo.swapId && outcomeOf(sendInfo.swapId) === 'claimed')
-      const handoff = appIntentHandoff(appIntent, sent ? 'sent' : 'denied', sendInfo.txid)
-      resetFlow()
-      if (handoff) redirectToCallback(handoff.callback, handoff.params)
-      else navigate(Pages.Wallet)
+      if (event.key === 'Escape') dismissToWallet()
     }
     window.addEventListener('keydown', handleGlobalDown)
     return () => window.removeEventListener('keydown', handleGlobalDown)
-  }, [navigate, appIntent, screen, sendInfo, outcomeOf])
+  }, [dismissToWallet])
 
   // A passkey wallet is set up without a password, so it needs its own mark here: the screen must
   // stay on Connect until it finishes, both before its pubkey exists and once that pubkey lands.
@@ -392,6 +411,16 @@ export default function App() {
     )
 
   const usesDesktopWalletShell = DESKTOP_WALLET_PAGES.has(page)
+  const panelOverHome = desktop && usesDesktopWalletShell && DESKTOP_PANEL_PAGES.has(page)
+
+  // Home stays on screen behind the panel but out of reach until the panel closes. React keeps the
+  // same <main> when it does, so the cleanup must hand it back. Escape is the global handler above.
+  useEffect(() => {
+    if (!panelOverHome) return
+    const behind = behindPanel.current
+    behind?.setAttribute('inert', '')
+    return () => behind?.removeAttribute('inert')
+  }, [panelOverHome])
   const isDesktopRoot =
     page === Pages.Wallet || page === Pages.Activity || (page === Pages.Settings && option === SettingsOptions.Menu)
   const animatedPage = (
@@ -405,13 +434,26 @@ export default function App() {
   return (
     // Busy while Home shows the stored figures: what is on screen is not yet the loaded wallet.
     <div className='page' data-testid='app' aria-busy={(showStoredHome && !receiveDuringStoredHome) || undefined}>
-      {usesDesktopWalletShell ? (
+      {panelOverHome ? (
+        <>
+          <DesktopWalletShell page={Pages.Wallet} logoVisible={!bootAnimActive} />
+          <main ref={behindPanel} className='desktop-wallet-main desktop-wallet-main--root desktop-wallet-main--wide'>
+            {pageComponent(Pages.Wallet)}
+          </main>
+          <div className='desktop-panel-scrim' aria-hidden='true' onClick={dismissToWallet} />
+          <div className='desktop-panel' data-testid='desktop-panel'>
+            {animatedPage}
+          </div>
+        </>
+      ) : usesDesktopWalletShell ? (
         <>
           <DesktopWalletShell page={page} logoVisible={!bootAnimActive} />
           <main
             className={
               isDesktopRoot
-                ? 'desktop-wallet-main desktop-wallet-main--root'
+                ? DESKTOP_WIDE_PAGES.has(page)
+                  ? 'desktop-wallet-main desktop-wallet-main--root desktop-wallet-main--wide'
+                  : 'desktop-wallet-main desktop-wallet-main--root'
                 : 'desktop-wallet-main desktop-wallet-main--panel'
             }
           >

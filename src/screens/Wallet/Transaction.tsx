@@ -1,3 +1,4 @@
+import type { Tx } from '../../lib/types'
 import { useContext, useEffect, useState, useSyncExternalStore } from 'react'
 import Button from '../../components/Button'
 import ButtonsOnBottom from '../../components/ButtonsOnBottom'
@@ -52,9 +53,14 @@ import {
   AlertDialogTitle,
 } from '../../components/ui/alert-dialog'
 
-export default function Transaction() {
+/**
+ * `embedded` shows it in desktop Activity's detail pane, under that page's own title. That pane
+ * passes the row as `row`, so its first render already shows it rather than whatever the flow held.
+ */
+export default function Transaction({ embedded = false, row }: { embedded?: boolean; row?: Tx }) {
   const { utxoTxsAllowed, vtxoTxsAllowed } = useContext(LimitsContext)
-  const { txInfo } = useContext(FlowContext)
+  const { txInfo: flowTx } = useContext(FlowContext)
+  const txInfo = row ?? flowTx
   const { cancelSwap, recoverSwap, swaps } = useContext(SwapsContext)
   const { aspInfo, calcBestMarketHour } = useContext(AspContext)
   const { assetMetadataCache, isVerifiedAsset, settlePreconfirmed, vtxos, vtxoManager, wallet, svcWallet } =
@@ -572,7 +578,7 @@ export default function Transaction() {
 
   return (
     <>
-      <Header text={t('wallet.transaction')} back />
+      {embedded ? null : <Header text={t('wallet.transaction')} back />}
       {settling ? <WaitingForRound settle /> : body}
       <Buttons />
     </>

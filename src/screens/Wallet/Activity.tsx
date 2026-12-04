@@ -10,6 +10,8 @@ import { EASE_OUT_QUINT_TUPLE } from '../../lib/animations'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import ActivityFilter, { type ActivityFilterValue } from '../../components/ActivityFilter'
 import { useTranslation } from '../../providers/language'
+import { useIsDesktop } from '../../hooks/useIsDesktop'
+import ActivityDesk from './ActivityDesk'
 
 export default function Activity() {
   const { assetMetadataCache, txs } = useContext(WalletContext)
@@ -17,10 +19,13 @@ export default function Activity() {
   const [filter, setFilter] = useState<ActivityFilterValue>('all')
   const prefersReduced = useReducedMotion()
   const hasSwaps = txs.some((tx) => !shouldHideDevAssetTx(tx, assetMetadataCache) && tx.type === 'swap')
+  const desktop = useIsDesktop()
 
   useEffect(() => {
     if (!hasSwaps && filter !== 'all') setFilter('all')
   }, [filter, hasSwaps])
+
+  if (desktop) return <ActivityDesk />
 
   return (
     <>

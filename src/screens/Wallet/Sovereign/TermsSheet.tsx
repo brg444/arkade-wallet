@@ -29,7 +29,27 @@ interface TermsSheetProps {
 type Tab = 'terms' | 'worked' | 'settle'
 
 /** Every term the contract fixes, what it pays at four prices, and how it settles: one tab each, so each fits. */
-export default function TermsSheet({ isOpen, onClose, terms, premiumSats, spotCents, showWorked }: TermsSheetProps) {
+type TermsPanelProps = Pick<TermsSheetProps, 'terms' | 'premiumSats' | 'spotCents' | 'showWorked'>
+
+export default function TermsSheet({ isOpen, onClose, ...panel }: TermsSheetProps) {
+  const { t } = useOptionsTranslation()
+  return (
+    <SheetModal isOpen={isOpen} onClose={onClose} labelledBy='sovereign-terms-title'>
+      <div className='sovereign-sheet' data-testid='sovereign-term-sheet'>
+        <h2 id='sovereign-terms-title' className='predict-sheet-title'>
+          {t('sovereign.fullTerms')}
+        </h2>
+        <TermsPanel {...panel} />
+        <div className='sovereign-sheet__close'>
+          <Button label={t('common.close')} secondary onClick={onClose} />
+        </div>
+      </div>
+    </SheetModal>
+  )
+}
+
+/** The terms, worked prices and how it settles, as tabs: in the sheet on a phone, beside the deal on a desktop window. */
+export function TermsPanel({ terms, premiumSats, spotCents, showWorked }: TermsPanelProps) {
   const { config: walletConfig } = useContext(ConfigContext)
   const { language, t } = useOptionsTranslation()
   const [tab, setTab] = useState<Tab>('terms')
@@ -63,77 +83,67 @@ export default function TermsSheet({ isOpen, onClose, terms, premiumSats, spotCe
   const worked = showWorked ? safely(() => scenarios(terms, premiumSats, spotCents), []) : []
 
   return (
-    <SheetModal isOpen={isOpen} onClose={onClose} labelledBy='sovereign-terms-title'>
-      <div className='sovereign-sheet' data-testid='sovereign-term-sheet'>
-        <h2 id='sovereign-terms-title' className='predict-sheet-title'>
-          {t('sovereign.fullTerms')}
-        </h2>
-        <div className='predict-calls sovereign-sheet__tabs' role='tablist' aria-label={t('sovereign.fullTerms')}>
-          {tabs.map(([id, label]) => (
-            <button
-              key={id}
-              type='button'
-              role='tab'
-              aria-selected={tab === id}
-              aria-checked={tab === id}
-              className='predict-call'
-              data-testid={`sovereign-terms-tab-${id}`}
-              onClick={() => {
-                hapticSubtle()
-                setTab(id)
-              }}
-            >
-              {label}
-            </button>
+    <>
+      <div className='predict-calls sovereign-sheet__tabs' role='tablist' aria-label={t('sovereign.fullTerms')}>
+        {tabs.map(([id, label]) => (
+          <button
+            key={id}
+            type='button'
+            role='tab'
+            aria-selected={tab === id}
+            aria-checked={tab === id}
+            className='predict-call'
+            data-testid={`sovereign-terms-tab-${id}`}
+            onClick={() => {
+              hapticSubtle()
+              setTab(id)
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'terms' ? (
+        <div className='predict-rows sovereign-sheet__rows' role='tabpanel'>
+          {rows.map(([label, value]) => (
+            <div key={label} className='predict-field'>
+              <span className='predict-field__label'>{label}</span>
+              <span className='predict-field__value'>{value}</span>
+            </div>
           ))}
         </div>
-
-        {tab === 'terms' ? (
-          <div className='predict-rows sovereign-sheet__rows' role='tabpanel'>
-            {rows.map(([label, value]) => (
-              <div key={label} className='predict-field'>
-                <span className='predict-field__label'>{label}</span>
-                <span className='predict-field__value'>{value}</span>
-              </div>
-            ))}
-          </div>
-        ) : tab === 'worked' ? (
-          <div className='predict-rows sovereign-sheet__rows' role='tabpanel' data-testid='sovereign-outcomes'>
-            <p className='predict-note'>
-              {t('sovereign.workedLead', { date: formatExpiryDate(terms.expiry, language) })}
-            </p>
-            {worked.map((row) => (
-              <div key={row.priceCents} className='predict-field'>
-                <span className='sovereign-outcome__side'>
-                  <span className='predict-field__value'>{formatUsdCents(row.priceCents)}</span>
-                  <span className='predict-note'>{formatMove(row.move)}</span>
+      ) : tab === 'worked' ? (
+        <div className='predict-rows sovereign-sheet__rows' role='tabpanel' data-testid='sovereign-outcomes'>
+          <p className='predict-note'>
+            {t('sovereign.workedLead', { date: formatExpiryDate(terms.expiry, language) })}
+          </p>
+          {worked.map((row) => (
+            <div key={row.priceCents} className='predict-field'>
+              <span className='sovereign-outcome__side'>
+                <span className='predict-field__value'>{formatUsdCents(row.priceCents)}</span>
+                <span className='predict-note'>{formatMove(row.move)}</span>
+              </span>
+              <span className='sovereign-outcome__side sovereign-outcome__side--end'>
+                <span className='predict-field__value'>{btc(row.btc)}</span>
+                <span className='predict-note'>
+                  {formatUsdCompact(row.usd)} · {t('sovereign.holdingWorth', { amount: formatUsdCompact(row.holdUsd) })}
                 </span>
-                <span className='sovereign-outcome__side sovereign-outcome__side--end'>
-                  <span className='predict-field__value'>{btc(row.btc)}</span>
-                  <span className='predict-note'>
-                    {formatUsdCompact(row.usd)} ·{' '}
-                    {t('sovereign.holdingWorth', { amount: formatUsdCompact(row.holdUsd) })}
-                  </span>
-                </span>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div role='tabpanel'>
-            <ul className='sovereign-list'>
-              <li>{t('sovereign.settleFixing')}</li>
-              <li>{t('sovereign.settleAnyone')}</li>
-              <li>{t('sovereign.settleVoid')}</li>
-              <li>{t('sovereign.settleExit')}</li>
-              <li>{t('sovereign.howRelays')}</li>
-            </ul>
-          </div>
-        )}
-
-        <div className='sovereign-sheet__close'>
-          <Button label={t('common.close')} secondary onClick={onClose} />
+              </span>
+            </div>
+          ))}
         </div>
-      </div>
-    </SheetModal>
+      ) : (
+        <div role='tabpanel'>
+          <ul className='sovereign-list'>
+            <li>{t('sovereign.settleFixing')}</li>
+            <li>{t('sovereign.settleAnyone')}</li>
+            <li>{t('sovereign.settleVoid')}</li>
+            <li>{t('sovereign.settleExit')}</li>
+            <li>{t('sovereign.howRelays')}</li>
+          </ul>
+        </div>
+      )}
+    </>
   )
 }

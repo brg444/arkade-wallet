@@ -6055,3 +6055,607 @@ button.predict-field:active {
     margin-top: 0.625rem;
   }
 }
+
+/* ---------------------------------------------------------------------------
+ * Desktop layout (64rem and up). Home and Activity take the width beside the
+ * sidebar; Send and Receive open as a panel over Home. Phones are untouched.
+ * ------------------------------------------------------------------------- */
+.balance-chart,
+.home-allocation,
+.receive-ways,
+.desktop-panel,
+.desktop-panel-scrim {
+  display: none;
+}
+
+@media (min-width: 64rem) {
+  .desktop-wallet-main.desktop-wallet-main--wide {
+    width: calc(100vw - 15rem);
+    height: 100%;
+    margin-right: 0;
+    margin-left: 15rem;
+  }
+
+  .wallet-home-content--desktop {
+    --padding-bottom: 0px;
+  }
+
+  /* the phone's extra scroll room for the collapsing balance has no place here */
+  .wallet-home-content--desktop > .content-shell {
+    height: 100%;
+    min-height: 0;
+    padding-top: 0.5rem;
+    box-sizing: border-box;
+  }
+
+  .wallet-home-content--desktop > .content-shell > div {
+    height: 100%;
+    min-height: 0;
+    box-sizing: border-box;
+    padding-right: clamp(2rem, 3.4vw, 3rem) !important;
+    padding-left: clamp(2rem, 3.4vw, 3rem) !important;
+    padding-bottom: 1.5rem;
+  }
+
+  .wallet-home-content--desktop .home-header::after {
+    display: none;
+  }
+
+  .wallet-home-content--desktop .home-header {
+    max-width: 76rem;
+    margin: 0 auto;
+  }
+
+  /* the side column gives way first, so the chart keeps a usable width down to 64rem */
+  .home-desk {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(17.5rem, 30vw, 23rem);
+    gap: 0 clamp(2rem, 3.4vw, 3rem);
+    max-width: 76rem;
+    height: calc(100% - 3.5rem);
+    margin: 0 auto;
+  }
+
+  .home-desk__main,
+  .home-desk__side {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex-direction: column;
+    gap: clamp(1rem, 2.6vh, 1.75rem);
+  }
+
+  /* a short window drops the side column's contacts (Send lists them too) before anything spills */
+  @media (max-height: 760px) {
+    .home-desk__side > .home-desk__contacts {
+      display: none;
+    }
+  }
+
+  .home-desk__chart {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 11rem;
+    max-height: min(28rem, 42vh);
+  }
+
+  .home-desk__activity {
+    display: flex;
+    flex: 1 1 0;
+    min-height: 8rem;
+    flex-direction: column;
+  }
+
+  .home-desk__activity > .home-section {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+  }
+
+  .home-desk__activity .home-section__content {
+    min-height: 0;
+    flex: 1;
+    overflow-y: auto;
+  }
+
+  .home-allocation {
+    display: flex;
+    gap: 3px;
+    height: 6px;
+    margin: 0.25rem 0 0.5rem;
+  }
+
+  .home-allocation > span {
+    flex-basis: 0;
+    border-radius: 3px;
+  }
+
+  .balance-chart {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    flex-direction: column;
+  }
+
+  .balance-chart__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+  }
+
+  .balance-chart__readout {
+    display: flex;
+    flex: 1 1 12rem;
+    min-width: 0;
+    flex-direction: column;
+    gap: 0.125rem;
+  }
+
+  .balance-chart__label {
+    color: var(--ink-3);
+    font-size: var(--text-sm-size);
+    line-height: var(--text-sm-line);
+  }
+
+  .balance-chart__value {
+    color: var(--ink-3);
+    font-size: var(--text-sm-size);
+    line-height: var(--text-sm-line);
+  }
+
+  .balance-chart__value b {
+    color: var(--fg);
+    font-family: var(--font-family-mono);
+    font-weight: 500;
+  }
+
+  .balance-chart__change {
+    color: var(--ink-2);
+    font-size: var(--text-sm-size);
+    line-height: var(--text-sm-line);
+  }
+
+  .balance-chart__change--up {
+    color: var(--brand-text);
+  }
+
+  .balance-chart__ranges {
+    display: flex;
+    flex: none;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 12px;
+    background: var(--surface);
+  }
+
+  .balance-chart__range {
+    cursor: pointer;
+    height: 30px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 9px;
+    background: none;
+    color: var(--ink-3);
+    font-size: var(--text-sm-size);
+    font-weight: 500;
+  }
+
+  .balance-chart__range[aria-checked='true'] {
+    background: var(--bg);
+    color: var(--fg);
+    box-shadow: var(--elevation-sm);
+  }
+
+  .balance-chart__plot {
+    position: relative;
+    min-height: 6rem;
+    flex: 1;
+    margin-top: 1rem;
+    overflow: hidden;
+    touch-action: pan-y;
+  }
+
+  .balance-chart__plot svg {
+    position: absolute;
+    inset: 0;
+    display: block;
+  }
+
+  .balance-chart__grid {
+    stroke: var(--hairline);
+    stroke-width: 1;
+  }
+
+  .balance-chart__area {
+    fill: var(--brand-tint);
+    opacity: 0.7;
+  }
+
+  .balance-chart__line {
+    fill: none;
+    stroke: var(--brand-text);
+    stroke-width: 2;
+    stroke-linejoin: round;
+  }
+
+  .balance-chart__cursor {
+    stroke: var(--ink-4);
+    stroke-dasharray: 3 3;
+  }
+
+  .balance-chart__dot {
+    fill: var(--brand-text);
+    stroke: var(--bg);
+    stroke-width: 2;
+  }
+
+  .balance-chart__empty {
+    display: grid;
+    height: 100%;
+    margin: 0;
+    place-items: center;
+    color: var(--ink-3);
+    font-size: var(--text-sm-size);
+  }
+
+  .balance-chart__axis {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 0.5rem;
+    color: var(--ink-4);
+    font-family: var(--font-family-mono);
+    font-size: var(--text-xs-size);
+    line-height: var(--text-xs-line);
+  }
+
+  .activity-desk {
+    display: flex;
+    height: 100%;
+    box-sizing: border-box;
+    flex-direction: column;
+    padding: 1.75rem 2.5rem 1.75rem 3rem;
+  }
+
+  .activity-desk__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+
+  .activity-desk__title {
+    margin: 0;
+    font-family: var(--font-family-heading);
+    font-size: var(--heading-lg-size);
+    font-weight: 500;
+    line-height: var(--heading-lg-line);
+    letter-spacing: var(--heading-lg-tracking);
+  }
+
+  .activity-desk__button {
+    cursor: pointer;
+    display: inline-flex;
+    height: 2.5rem;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0 0.875rem;
+    border: 0;
+    border-radius: 12px;
+    background: var(--btn-tonal-face);
+    color: var(--fg);
+    font-size: var(--text-sm-size);
+    font-weight: 500;
+  }
+
+  .activity-desk__button:disabled {
+    cursor: default;
+    color: var(--ink-3);
+  }
+
+  .activity-desk__tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.625rem;
+    margin-top: 1.25rem;
+  }
+
+  .activity-desk__search {
+    display: flex;
+    min-width: 16rem;
+    height: 2.5rem;
+    flex: 1 1 18rem;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0 0.875rem;
+    border-radius: 12px;
+    background: var(--surface);
+    color: var(--ink-3);
+  }
+
+  .activity-desk__search:focus-within {
+    box-shadow: inset 0 0 0 1.5px var(--brand-text);
+  }
+
+  .activity-desk__search input {
+    min-width: 0;
+    flex: 1;
+    border: 0;
+    outline: none;
+    background: none;
+    color: var(--fg);
+    font-size: var(--text-sm-size);
+  }
+
+  .activity-desk__kinds {
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 12px;
+    background: var(--surface);
+  }
+
+  .activity-desk__kind {
+    cursor: pointer;
+    height: 2.125rem;
+    padding: 0 0.75rem;
+    border: 0;
+    border-radius: 9px;
+    background: none;
+    color: var(--ink-3);
+    font-size: var(--text-sm-size);
+    font-weight: 500;
+  }
+
+  .activity-desk__kind[aria-checked='true'] {
+    background: var(--bg);
+    color: var(--fg);
+    box-shadow: var(--elevation-sm);
+  }
+
+  /* the chevron is a mask, so it takes the theme's ink in light and dark alike */
+  .activity-desk__span {
+    position: relative;
+  }
+
+  .activity-desk__span::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    right: 0.75rem;
+    width: 14px;
+    height: 14px;
+    background: var(--ink-3);
+    pointer-events: none;
+    transform: translateY(-50%);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%23000' stroke-width='2' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+      no-repeat center / contain;
+  }
+
+  .activity-desk__span select {
+    cursor: pointer;
+    height: 2.5rem;
+    padding: 0 2rem 0 0.875rem;
+    border: 0;
+    border-radius: 12px;
+    background: var(--surface);
+    color: var(--fg);
+    font-size: var(--text-sm-size);
+    font-weight: 500;
+    appearance: none;
+  }
+
+  .activity-desk__body {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    gap: 2rem;
+    margin-top: 1.25rem;
+  }
+
+  .activity-desk__list {
+    min-width: 0;
+    flex: 1;
+    overflow-y: auto;
+  }
+
+  .activity-desk__list .activity-row {
+    cursor: pointer;
+    border-radius: 12px;
+    padding-right: 0.75rem;
+    padding-left: 0.75rem;
+  }
+
+  .activity-desk__list .activity-row--selected {
+    background: var(--surface);
+  }
+
+  .activity-desk__detail {
+    position: relative;
+    display: flex;
+    width: 24rem;
+    flex: none;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: 1.25rem;
+    background: var(--surface);
+  }
+
+  .activity-desk__detail > * {
+    --bg: var(--surface);
+    --background-color: var(--surface);
+  }
+
+  .activity-desk__detail .content-shell {
+    padding-top: 1rem;
+  }
+
+  /* the QR sizes to the window's height, so the ways to pay below it stay in the panel */
+  .desktop-panel .receive-invoice-stage {
+    max-width: min(18rem, 30vh);
+  }
+
+  .activity-desk__none {
+    margin: 2rem 0;
+    color: var(--ink-3);
+    text-align: center;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .activity-desk__list .activity-row:not(.activity-row--selected):hover {
+      background: color-mix(in srgb, var(--fg) 3%, transparent);
+    }
+  }
+
+  .receive-ways {
+    display: block;
+    width: 100%;
+    margin: 0.5rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .receive-ways__row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.625rem 0;
+    border-top: 1px solid var(--hairline);
+  }
+
+  .receive-ways__text {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+  }
+
+  .receive-ways__name {
+    font-size: var(--text-sm-size);
+    font-weight: 500;
+    line-height: var(--text-sm-line);
+  }
+
+  .receive-ways__value {
+    overflow: hidden;
+    color: var(--ink-3);
+    font-family: var(--font-family-mono);
+    font-size: var(--text-xs-size);
+    line-height: var(--text-xs-line);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .receive-ways__button {
+    cursor: pointer;
+    display: grid;
+    width: 2.25rem;
+    height: 2.25rem;
+    flex: none;
+    place-items: center;
+    border: 0;
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--fg);
+  }
+
+  .receive-ways__button[aria-pressed='true'] {
+    background: var(--brand-tint);
+    color: var(--brand-text);
+  }
+
+  /* Options widens for its two-column views: the hub beside your positions, a deal beside its terms */
+  .desktop-wallet-main--panel:has(.sovereign-desk) {
+    --sovereign-desk-width: min(70rem, calc(100vw - 19rem));
+    width: var(--sovereign-desk-width);
+    /* centred in the space beside the 15rem sidebar, not in the whole window */
+    margin-right: auto;
+    margin-left: calc(15rem + (100vw - 15rem - var(--sovereign-desk-width)) / 2);
+  }
+
+  .sovereign-desk {
+    display: grid;
+    min-height: 0;
+    flex: 1;
+    grid-template-columns: minmax(0, 1fr) clamp(18rem, 32%, 23rem);
+    gap: 0 2.5rem;
+  }
+
+  .sovereign-desk__main {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex-direction: column;
+  }
+
+  .sovereign-desk__side {
+    min-height: 0;
+    overflow-y: auto;
+    padding: 2rem 1.5rem 1.5rem 0;
+  }
+
+  .sovereign-desk__side .home-section-label {
+    margin: 0 0 0.75rem;
+  }
+
+  .sovereign-desk__terms .sovereign-sheet__tabs {
+    margin-top: 0;
+  }
+
+  /* .page > div centres a 640px column; the panel and its scrim are the window's own */
+  .page > .desktop-panel-scrim,
+  .page > .desktop-panel {
+    max-width: none;
+    margin: 0;
+  }
+
+  .desktop-panel-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    display: block;
+    background: var(--scrim);
+  }
+
+  /* Sheets and dialogs a flow opens are portaled to the body; they sit above the panel that
+     opened them, and a bottom sheet rises inside the panel's column rather than mid-window */
+  [data-slot='drawer-overlay'],
+  [data-slot='drawer-content'],
+  [data-slot='alert-dialog-overlay'],
+  [data-slot='alert-dialog-content'] {
+    z-index: 80;
+  }
+
+  body:has(.desktop-panel) [data-slot='drawer-content'][data-vaul-drawer-direction='bottom'] {
+    right: 0.75rem;
+    bottom: 0.75rem;
+    left: auto;
+    width: min(28rem, calc(100vw - 17rem));
+    max-width: none;
+    margin: 0;
+    border-radius: 1.5rem;
+  }
+
+  .desktop-panel {
+    position: fixed;
+    top: 0.75rem;
+    right: 0.75rem;
+    bottom: 0.75rem;
+    z-index: 71;
+    display: flex;
+    width: min(28rem, calc(100vw - 17rem));
+    overflow: hidden;
+    border-radius: 1.5rem;
+    background: var(--sheet-bg);
+    box-shadow: var(--elevation-xl);
+  }
+
+  .desktop-panel > * {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+  }
+}
