@@ -353,7 +353,11 @@ export interface WalletSovereignService {
     onUpdate: (pos: WalletSovereignPosition, update: ChainUpdate) => void,
     signal: AbortSignal,
   ): Promise<void>
-  watchAnnouncements(userPkScript: string, onPosition: (announcement: OptionPosition) => void): { close(): void }
+  watchAnnouncements(
+    userPkScript: string,
+    onPosition: (announcement: OptionPosition) => void,
+    userPubkey?: string,
+  ): { close(): void }
   dispose(): void
 }
 
@@ -669,8 +673,8 @@ export function createWalletSovereignService(
       )
     },
 
-    watchAnnouncements(userPkScript, onPosition) {
-      return client.watchMyPositions(userPkScript, onPosition)
+    watchAnnouncements(userPkScript, onPosition, userPubkey) {
+      return client.watchMyPositions(userPkScript, onPosition, userPubkey)
     },
 
     dispose() {

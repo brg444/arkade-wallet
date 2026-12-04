@@ -19,13 +19,15 @@ import {
   type WalletSovereignPosition,
 } from '../../../lib/sovereign/storage'
 
-const SIGNER_PK = '1111111111111111111111111111111111111111111111111111111111111111'
-const SERVER_PK = '2222222222222222222222222222222222222222222222222222222222222222'
-const DELEGATE_PK = '3333333333333333333333333333333333333333333333333333333333333333'
-const EMULATOR_PK = '4444444444444444444444444444444444444444444444444444444444444444'
-const ORACLE_PK = '5555555555555555555555555555555555555555555555555555555555555555'
-const BACKUP_PK = '6666666666666666666666666666666666666666666666666666666666666666'
-const DESK_PK = '7777777777777777777777777777777777777777777777777777777777777777'
+// Valid BIP-340 secp256k1 x-only public keys (1*G .. 7*G); dcc33c8 enforces on-curve validation in parseXOnlyPubkey.
+const SIGNER_PK = '79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
+const SERVER_PK = 'c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5'
+const DELEGATE_PK = 'f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9'
+const EMULATOR_PK = 'e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13'
+const ORACLE_PK = '2f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4'
+const BACKUP_PK = 'fff97bd5755eeea420453a14355235d382f6472f8568a18b2f057a1460297556'
+const DESK_PK = '5cbdf0646e5db4eaa398f365f2ea7a0e3d419b7e0330e39ce92bddedcac4f9bc'
+const OFF_CURVE_PK = '1111111111111111111111111111111111111111111111111111111111111111'
 
 function makeDelegateAddress(hrp: string, exit: bigint): string {
   const script = new DelegateVtxo.Script({
@@ -117,6 +119,9 @@ describe('sovereign wallet adapter', () => {
 
     // Sanity check: passing the delegate address directly MUST fail verifiedSignerKey!
     expect(verifiedSignerKey(delegateAddr, SIGNER_PK, hex.decode(SERVER_PK), cfg.profile.exit)).toBeUndefined()
+    // Off-curve x-only keys fail closed via parseXOnlyPubkey (sovereign-client >= 0.1.1).
+    const offCurveAddr = baselineDefaultAddress(OFF_CURVE_PK, hex.decode(SERVER_PK), cfg.profile).address
+    expect(verifiedSignerKey(offCurveAddr, OFF_CURVE_PK, hex.decode(SERVER_PK), cfg.profile.exit)).toBeUndefined()
 
     const svcWallet = {
       getAddress: vi.fn(async () => delegateAddr),
@@ -488,5 +493,19 @@ describe('sovereign wallet adapter', () => {
 
     service.dispose()
     expect(unfixedClient.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('forwards optional userPubkey from watchAnnouncements to watchMyPositions', () => {
+    const cfg = getSovereignConfig('mutinynet')
+    const mockClient = makeMockClient()
+    const service = createWalletSovereignService(cfg, undefined, mockClient)
+    const onPosition = vi.fn()
+    const pkScript = `5120${SERVER_PK}`
+
+    service.watchAnnouncements(pkScript, onPosition, SIGNER_PK)
+    expect(mockClient.watchMyPositions).toHaveBeenCalledWith(pkScript, onPosition, SIGNER_PK)
+
+    service.watchAnnouncements(pkScript, onPosition)
+    expect(mockClient.watchMyPositions).toHaveBeenCalledWith(pkScript, onPosition, undefined)
   })
 })

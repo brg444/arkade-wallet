@@ -276,23 +276,27 @@ export function useSovereign(): UseSovereignResult {
     if (displayedPkScript && displayedAddress && displayedPkScript !== sovereignPkScript) {
       targets.push({ address: displayedAddress, pkScript: displayedPkScript })
     }
-    const subs = targets.map((target) =>
-      service.watchAnnouncements(target.pkScript, (announcement) => {
-        const merged = recoverAnnouncement(positionsRef.current, announcement, {
-          address: target.address,
-          pubkey: signerPubkey,
-          pkScript: target.pkScript,
-        })
-        if (!merged.added && !merged.updated) return
-        const next: WalletSovereignPosition[] = merged.positions.map((p) => ({
-          ...p,
-          network: (p as WalletSovereignPosition).network ?? config.profile.id,
-        }))
-        positionsRef.current = next
-        writeSovereignPositions(config.profile.id, signerPubkey, next)
-        setPositions(next)
-        void refreshPositions()
-      }),
+    const subs = targets.map((target, index) =>
+      service.watchAnnouncements(
+        target.pkScript,
+        (announcement) => {
+          const merged = recoverAnnouncement(positionsRef.current, announcement, {
+            address: target.address,
+            pubkey: signerPubkey,
+            pkScript: target.pkScript,
+          })
+          if (!merged.added && !merged.updated) return
+          const next: WalletSovereignPosition[] = merged.positions.map((p) => ({
+            ...p,
+            network: (p as WalletSovereignPosition).network ?? config.profile.id,
+          }))
+          positionsRef.current = next
+          writeSovereignPositions(config.profile.id, signerPubkey, next)
+          setPositions(next)
+          void refreshPositions()
+        },
+        index === 0 ? signerPubkey : undefined,
+      ),
     )
     return () => {
       for (const sub of subs) sub.close()
