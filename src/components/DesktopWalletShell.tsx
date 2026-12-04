@@ -30,8 +30,9 @@ export default function DesktopWalletShell({ logoVisible, page }: DesktopWalletS
   const predictActive = page === Pages.Predict
   const sovereignActive = page === Pages.Sovereign
   const activityActive = page === Pages.Activity || page === Pages.Transaction
-  const settingsActive = page === Pages.Settings || page === Pages.Vtxos
-  const homeActive = !predictActive && !sovereignActive && !activityActive && !settingsActive
+  const contactsPage = page === Pages.Settings && option === SettingsOptions.Contacts
+  const settingsActive = (page === Pages.Settings && !contactsPage) || page === Pages.Vtxos
+  const homeActive = !predictActive && !sovereignActive && !activityActive && !settingsActive && !contactsPage
 
   const goHome = () => {
     hapticLight()
@@ -59,7 +60,7 @@ export default function DesktopWalletShell({ logoVisible, page }: DesktopWalletS
     navigate(Pages.Settings)
   }
 
-  const contactsActive = page === Pages.Settings && option === SettingsOptions.Contacts
+  const contactsActive = contactsPage
 
   return (
     <aside className='desktop-wallet-shell' aria-label='Wallet navigation'>

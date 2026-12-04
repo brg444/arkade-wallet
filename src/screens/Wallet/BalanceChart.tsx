@@ -114,7 +114,8 @@ export default function BalanceChart({ priced = false }: { priced?: boolean }) {
   const y = (v: number) => PAD_Y + (1 - (v - lo) / span) * (size.h - 2 * PAD_Y)
   const line = values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(' ')
   const area = values.length > 1 ? `${line} L${size.w} ${size.h} L0 ${size.h} Z` : ''
-  const change = values.length > 1 ? values[values.length - 1] - values[0] : null
+  // an account that has held nothing in the range has no change to report
+  const change = values.length > 1 && values.some((v) => v !== 0) ? values[values.length - 1] - values[0] : null
   const shown = config.showBalance
 
   const onMove = (event: PointerEvent<HTMLDivElement>) => {

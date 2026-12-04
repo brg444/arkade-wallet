@@ -21,6 +21,7 @@ import { appIntentHandoff, nextAppIntentNavigation, redirectToCallback } from '.
 import { defaultPassword } from './lib/constants'
 import { consoleError } from './lib/logs'
 import DesktopWalletShell from './components/DesktopWalletShell'
+import DesktopOnboard from './components/DesktopOnboard'
 import { useIsDesktop } from './hooks/useIsDesktop'
 import { OptionsContext } from './providers/options'
 import { SettingsOptions } from './lib/types'
@@ -54,17 +55,41 @@ const DESKTOP_WALLET_PAGES = new Set([
   Pages.Usdc,
   Pages.Vtxos,
   Pages.Wallet,
+  Pages.WalletScan,
   Pages.WalletSwap,
 ])
 // Pages a desktop window shows across the whole width beside the sidebar.
 const DESKTOP_WIDE_PAGES = new Set([Pages.Wallet, Pages.Activity])
-// Send and Receive open as a panel over Home on a desktop window, rather than replacing it.
+// The flows and detail pages Home opens (Send, Receive, Swap, an account, a transaction, notes,
+// buying Bitcoin, scanning) come up as a panel over Home on a desktop window rather than replacing it.
 const DESKTOP_PANEL_PAGES = new Set([
+  Pages.AccountDetail,
+  Pages.AppDfx,
+  Pages.BitcoinDetail,
+  Pages.NotesForm,
+  Pages.NotesRedeem,
+  Pages.NotesSuccess,
   Pages.ReceiveQRCode,
   Pages.ReceiveSuccess,
   Pages.SendForm,
   Pages.SendDetails,
   Pages.SendSuccess,
+  Pages.Transaction,
+  Pages.Usdc,
+  Pages.WalletScan,
+  Pages.WalletSwap,
+])
+// Before there is a wallet to show (setting one up, unlocking it, or the server being down), a desktop
+// window gives the flow a column of its own beside the brand rather than a phone screen in the middle.
+const DESKTOP_ONBOARD_PAGES = new Set([
+  Pages.AppIntent,
+  Pages.Init,
+  Pages.InitConnect,
+  Pages.InitPassword,
+  Pages.InitRestore,
+  Pages.InitSuccess,
+  Pages.Unavailable,
+  Pages.Unlock,
 ])
 
 export const appReloader = {
@@ -460,6 +485,8 @@ export default function App() {
             {animatedPage}
           </main>
         </>
+      ) : desktop && DESKTOP_ONBOARD_PAGES.has(page) ? (
+        <DesktopOnboard>{animatedPage}</DesktopOnboard>
       ) : (
         animatedPage
       )}

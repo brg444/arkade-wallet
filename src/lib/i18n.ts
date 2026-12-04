@@ -285,6 +285,8 @@ export const translations = {
       newWalletLive: 'Your new wallet is live!',
       otherOptions: 'Other options',
       otherOptionsHint: 'Create or restore a wallet without a passkey.',
+      desktopTitle: 'Your Bitcoin, ready to use',
+      desktopSub: 'Send, receive, swap and earn from one wallet, with your keys kept on your own device.',
       passkeyFailed: "Couldn't use that passkey. Try again, or create a wallet without one.",
       passkeyHasNoWords: "That passkey doesn't hold a wallet. Restore with your recovery phrase.",
       passkeyIntro:
@@ -1744,6 +1746,9 @@ export const translations = {
       newWalletLive: '¡Tu nueva wallet está lista!',
       otherOptions: 'Otras opciones',
       otherOptionsHint: 'Crea o restaura una wallet sin passkey.',
+      desktopTitle: 'Tu Bitcoin, listo para usar',
+      desktopSub:
+        'Envía, recibe, intercambia y gana desde una sola wallet, con tus claves guardadas en tu propio dispositivo.',
       passkeyFailed: 'No se pudo usar esa passkey. Vuelve a intentarlo o crea una wallet sin ella.',
       passkeyHasNoWords: 'Esa passkey no contiene una wallet. Restaura con tu frase de recuperación.',
       passkeyIntro:
@@ -2898,6 +2903,9 @@ export const translations = {
       newWalletLive: 'Sua nova carteira está pronta!',
       otherOptions: 'Outras opções',
       otherOptionsHint: 'Crie ou restaure uma carteira sem passkey.',
+      desktopTitle: 'Seu Bitcoin, pronto para usar',
+      desktopSub:
+        'Envie, receba, troque e ganhe em uma só carteira, com suas chaves guardadas no seu próprio dispositivo.',
       passkeyFailed: 'Não foi possível usar essa passkey. Tente de novo ou crie uma carteira sem ela.',
       passkeyHasNoWords: 'Essa passkey não contém uma carteira. Restaure com sua frase de recuperação.',
       passkeyIntro:

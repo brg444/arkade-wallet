@@ -7,7 +7,9 @@ import Header from '../../../components/Header'
 import Keyboard, { type KeyboardInputMode } from '../../../components/Keyboard'
 import Padded from '../../../components/Padded'
 import SheetModal from '../../../components/SheetModal'
+import DesktopSidePanel from '../../../components/DesktopSidePanel'
 import Glyph from '../../../icons/Glyph'
+import { useIsDesktop } from '../../../hooks/useIsDesktop'
 import { usePredict } from '../../../hooks/usePredict'
 import { prettyNumber, toSatoshis } from '../../../lib/format'
 import { hapticLight, hapticSubtle } from '../../../lib/haptics'
@@ -32,6 +34,7 @@ export default function Predict() {
   const { fromFiat } = useContext(FiatContext)
   const { availableBalance, balance, balanceBreakdown } = useContext(WalletContext)
   const { t } = useTranslation()
+  const desktop = useIsDesktop()
 
   const {
     config,
@@ -130,8 +133,10 @@ export default function Predict() {
     )
   }
 
-  if (view.name === 'position') {
-    const position = positions.find((p) => p.id === view.id)
+  const openPosition = view.name === 'position' ? positions.find((p) => p.id === view.id) : undefined
+
+  if (view.name === 'position' && !desktop) {
+    const position = openPosition
     if (position) {
       return (
         <PositionDetail
@@ -147,7 +152,7 @@ export default function Predict() {
     }
   }
 
-  if (stakeOpen) {
+  if (stakeOpen && !desktop) {
     return (
       <div className='fixed inset-0 z-20 bg-[var(--bg)]'>
         <Keyboard
@@ -192,145 +197,247 @@ export default function Predict() {
     </span>
   )
 
-  return (
+  const marketBody = (
     <>
-      <Header
-        text={t('predict.title')}
-        back
-        auxIcon={positionsButton}
-        auxAriaLabel={t('predict.positionsAria', { count: activeCount })}
-        auxFunc={() => {
-          hapticLight()
-          setView({ name: 'positions' })
-        }}
+      <div className='flex items-end justify-between gap-4'>
+        <p className='predict-price' data-testid='predict-spot-price'>
+          {market ? <Figure value={usdFromCents(market.priceCents)} /> : '—'}
+        </p>
+        <p className='predict-countdown'>
+          <span data-testid='predict-countdown'>
+            {selectedExpiry ? formatCountdown(selectedExpiry - nowSec) : '–:––'}
+          </span>
+          <span className='predict-countdown__label'>{t('predict.untilClose')}</span>
+        </p>
+      </div>
+      <p className='predict-status' aria-live='polite'>
+        <span className='predict-tag predict-tag--won' data-testid='predict-window-state'>
+          {t('predict.windowOpen')}
+        </span>
+        {status}
+      </p>
+      <PredictChart
+        samples={market?.samples ?? []}
+        lineCents={lineCents}
+        expiry={selectedExpiry}
+        kind={kind}
+        nowSec={nowSec}
       />
-      <Content className='predict-content'>
-        <Padded>
-          <div className='predict-wrap'>
-            <div className='predict-layout'>
-              <section className='predict-market' aria-label={t('predict.marketLabel')}>
-                <div className='flex items-end justify-between gap-4'>
-                  <p className='predict-price' data-testid='predict-spot-price'>
-                    {market ? <Figure value={usdFromCents(market.priceCents)} /> : '—'}
-                  </p>
-                  <p className='predict-countdown'>
-                    <span data-testid='predict-countdown'>
-                      {selectedExpiry ? formatCountdown(selectedExpiry - nowSec) : '–:––'}
-                    </span>
-                    <span className='predict-countdown__label'>{t('predict.untilClose')}</span>
-                  </p>
-                </div>
-                <p className='predict-status' aria-live='polite'>
-                  <span className='predict-tag predict-tag--won' data-testid='predict-window-state'>
-                    {t('predict.windowOpen')}
-                  </span>
-                  {status}
-                </p>
-                <PredictChart
-                  samples={market?.samples ?? []}
-                  lineCents={lineCents}
-                  expiry={selectedExpiry}
-                  kind={kind}
-                  nowSec={nowSec}
-                />
-              </section>
+    </>
+  )
 
-              <section className='predict-ticket' aria-labelledby='predict-ticket-title'>
-                <h2 id='predict-ticket-title' className='home-section-label predict-ticket__title'>
-                  {t('predict.makePrediction')}
-                </h2>
-                <div className='predict-calls' role='radiogroup' aria-labelledby='predict-ticket-title'>
-                  {([2, 3] as const).map((side) => {
-                    const on = kind === side
-                    return (
-                      <button
-                        key={side}
-                        type='button'
-                        role='radio'
-                        aria-checked={on}
-                        className='predict-call'
-                        data-testid={side === 2 ? 'predict-call-higher' : 'predict-call-lower'}
-                        onClick={() => {
-                          hapticLight()
-                          setKind(side)
-                        }}
-                      >
-                        <Glyph name={side === 2 ? 'trendUp' : 'trendDown'} size={18} strokeWidth={2} />
-                        {side === 2 ? t('predict.higher') : t('predict.lower')}
-                        {(side === 2 ? higherMultiplier : lowerMultiplier) != null ? (
-                          <span className='predict-call__mult'>
-                            {formatMultiplier(side === 2 ? higherMultiplier : lowerMultiplier)}
-                          </span>
-                        ) : null}
-                      </button>
-                    )
-                  })}
-                </div>
+  const stakeField = desktop ? (
+    // a desktop window types the stake in place, with the usual amounts a click away
+    <div className='predict-field predict-field--stake'>
+      <label className='predict-field__label' htmlFor='predict-stake-input'>
+        {t('predict.stake')}
+      </label>
+      <span className='predict-stake-input'>
+        <input
+          id='predict-stake-input'
+          inputMode='numeric'
+          autoComplete='off'
+          value={stakeSats > 0n ? prettyNumber(Number(stakeSats)) : ''}
+          onChange={(event) => {
+            const digits = event.target.value.replace(/[^0-9]/g, '')
+            setStakeSats(BigInt(digits || '0'))
+          }}
+          data-testid='predict-stake-input'
+        />
+        <span>sats</span>
+      </span>
+    </div>
+  ) : (
+    <button
+      type='button'
+      className='predict-field'
+      onClick={() => {
+        hapticLight()
+        setStakeOpen(true)
+      }}
+      data-testid='predict-stake-field'
+    >
+      <span className='predict-field__label'>{t('predict.stake')}</span>
+      <span className='predict-field__value'>
+        <span data-testid='predict-stake-value'>{formatSats(stakeSats)}</span>
+        <Glyph name='chevronRight' size={18} strokeWidth={2} />
+      </span>
+    </button>
+  )
 
-                <div className='predict-fields'>
-                  <div className='predict-field'>
-                    <span className='predict-field__label'>{t('predict.priceToBeat')}</span>
-                    <span className='predict-field__value' data-testid='predict-line-price'>
-                      {lineCents ? usdFromCents(lineCents) : '—'}
-                    </span>
-                  </div>
-                  <button
-                    type='button'
-                    className='predict-field'
-                    onClick={() => {
-                      hapticLight()
-                      setCloseOpen(true)
-                    }}
-                    data-testid='predict-close-field'
-                  >
-                    <span className='predict-field__label'>{t('predict.closes')}</span>
-                    <span className='predict-field__value'>
-                      {selectedExpiry ? formatClockTime(selectedExpiry) : '—'}
-                      <Glyph name='chevronRight' size={18} strokeWidth={2} />
-                    </span>
-                  </button>
-                  <button
-                    type='button'
-                    className='predict-field'
-                    onClick={() => {
-                      hapticLight()
-                      setStakeOpen(true)
-                    }}
-                    data-testid='predict-stake-field'
-                  >
-                    <span className='predict-field__label'>{t('predict.stake')}</span>
-                    <span className='predict-field__value'>
-                      <span data-testid='predict-stake-value'>{formatSats(stakeSats)}</span>
-                      <Glyph name='chevronRight' size={18} strokeWidth={2} />
-                    </span>
-                  </button>
-                </div>
-              </section>
-            </div>
-          </div>
-        </Padded>
-      </Content>
+  const ticketBody = (
+    <>
+      <h2 id='predict-ticket-title' className='home-section-label predict-ticket__title'>
+        {t('predict.makePrediction')}
+      </h2>
+      <div className='predict-calls' role='radiogroup' aria-labelledby='predict-ticket-title'>
+        {([2, 3] as const).map((side) => {
+          const on = kind === side
+          return (
+            <button
+              key={side}
+              type='button'
+              role='radio'
+              aria-checked={on}
+              className='predict-call'
+              data-testid={side === 2 ? 'predict-call-higher' : 'predict-call-lower'}
+              onClick={() => {
+                hapticLight()
+                setKind(side)
+              }}
+            >
+              <Glyph name={side === 2 ? 'trendUp' : 'trendDown'} size={18} strokeWidth={2} />
+              {side === 2 ? t('predict.higher') : t('predict.lower')}
+              {(side === 2 ? higherMultiplier : lowerMultiplier) != null ? (
+                <span className='predict-call__mult'>
+                  {formatMultiplier(side === 2 ? higherMultiplier : lowerMultiplier)}
+                </span>
+              ) : null}
+            </button>
+          )
+        })}
+      </div>
 
-      <ButtonsOnBottom>
-        {stakeError ? (
-          <p className='predict-estimate predict-estimate--error' role='alert'>
-            {stakeError}
-          </p>
-        ) : estimate != null ? (
-          <p className='predict-estimate' data-testid='predict-est-payout'>
-            {t('predict.estimate', { amount: formatSats(estimate), multiplier: formatMultiplier(multiplier) })}
-          </p>
-        ) : null}
-        <Button
+      <div className='predict-fields'>
+        <div className='predict-field'>
+          <span className='predict-field__label'>{t('predict.priceToBeat')}</span>
+          <span className='predict-field__value' data-testid='predict-line-price'>
+            {lineCents ? usdFromCents(lineCents) : '—'}
+          </span>
+        </div>
+        <button
+          type='button'
+          className='predict-field'
           onClick={() => {
             hapticLight()
-            setReviewOpen(true)
+            setCloseOpen(true)
           }}
-          label={t('predict.reviewPrediction')}
-          disabled={!canReview}
-          testId='predict-review-btn'
-        />
-      </ButtonsOnBottom>
+          data-testid='predict-close-field'
+        >
+          <span className='predict-field__label'>{t('predict.closes')}</span>
+          <span className='predict-field__value'>
+            {selectedExpiry ? formatClockTime(selectedExpiry) : '—'}
+            <Glyph name='chevronRight' size={18} strokeWidth={2} />
+          </span>
+        </button>
+        {stakeField}
+      </div>
+      {desktop ? (
+        <div className='predict-presets predict-presets--inline' role='group' aria-label={t('predict.quickPicks')}>
+          {presets.map((amount) => (
+            <button
+              key={amount}
+              type='button'
+              className='predict-preset'
+              aria-pressed={stakeSats === BigInt(amount)}
+              data-testid={`predict-preset-${amount}`}
+              onClick={() => setStakeSats(BigInt(amount))}
+            >
+              {prettyNumber(amount)}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </>
+  )
+
+  const actionBody = (
+    <>
+      {stakeError ? (
+        <p className='predict-estimate predict-estimate--error' role='alert'>
+          {stakeError}
+        </p>
+      ) : estimate != null ? (
+        <p className='predict-estimate' data-testid='predict-est-payout'>
+          {t('predict.estimate', { amount: formatSats(estimate), multiplier: formatMultiplier(multiplier) })}
+        </p>
+      ) : null}
+      <Button
+        onClick={() => {
+          hapticLight()
+          setReviewOpen(true)
+        }}
+        label={t('predict.reviewPrediction')}
+        disabled={!canReview}
+        testId='predict-review-btn'
+      />
+    </>
+  )
+
+  return (
+    <>
+      {desktop ? (
+        <>
+          <Header text={t('predict.title')} back />
+          {/* a desktop window: the market fills the main column, the ticket and your predictions sit beside it */}
+          <div className='predict-desk' data-testid='predict-desk'>
+            <section className='predict-market predict-desk__market' aria-label={t('predict.marketLabel')}>
+              {marketBody}
+            </section>
+            <aside className='predict-desk__side'>
+              <section className='predict-ticket predict-desk__ticket' aria-labelledby='predict-ticket-title'>
+                {ticketBody}
+                <div className='predict-desk__action'>{actionBody}</div>
+              </section>
+              <PositionsList
+                embedded
+                positions={positions}
+                priceCents={market?.priceCents ?? null}
+                nowSec={nowSec}
+                onBack={() => setView({ name: 'market' })}
+                onSelect={(pos) => setView({ name: 'position', id: pos.id })}
+              />
+            </aside>
+          </div>
+          {openPosition ? (
+            <DesktopSidePanel
+              label={t('predict.positions')}
+              onClose={() => setView({ name: 'market' })}
+              testId='predict-position-panel'
+            >
+              <PositionDetail
+                position={openPosition}
+                market={market}
+                nowSec={nowSec}
+                onBack={() => setView({ name: 'market' })}
+                onCancel={cancelPosition}
+                onSettle={settlePosition}
+                onRefundVoid={refundVoidPosition}
+              />
+            </DesktopSidePanel>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <Header
+            text={t('predict.title')}
+            back
+            auxIcon={positionsButton}
+            auxAriaLabel={t('predict.positionsAria', { count: activeCount })}
+            auxFunc={() => {
+              hapticLight()
+              setView({ name: 'positions' })
+            }}
+          />
+          <Content className='predict-content'>
+            <Padded>
+              <div className='predict-wrap'>
+                <div className='predict-layout'>
+                  <section className='predict-market' aria-label={t('predict.marketLabel')}>
+                    {marketBody}
+                  </section>
+
+                  <section className='predict-ticket' aria-labelledby='predict-ticket-title'>
+                    {ticketBody}
+                  </section>
+                </div>
+              </div>
+            </Padded>
+          </Content>
+
+          <ButtonsOnBottom>{actionBody}</ButtonsOnBottom>
+        </>
+      )}
 
       <SheetModal isOpen={closeOpen} onClose={() => setCloseOpen(false)} labelledBy='predict-close-title'>
         <h2 id='predict-close-title' className='predict-sheet-title'>

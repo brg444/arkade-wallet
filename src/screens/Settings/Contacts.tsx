@@ -1,3 +1,4 @@
+import { useIsDesktop } from '../../hooks/useIsDesktop'
 import { useContext, useState } from 'react'
 import './Contacts.css'
 import ArrowIcon from '../../icons/Arrow'
@@ -46,7 +47,9 @@ export default function Contacts() {
   const [editTarget, setEditTarget] = useState<string>()
   const [error, setError] = useState('')
   const [deleting, setDeleting] = useState(false)
-  const contact = contacts.find(({ address }) => address === selected)
+  const desktop = useIsDesktop()
+  // a desktop window always shows a contact beside the list, the first one until another is picked
+  const contact = contacts.find(({ address }) => address === selected) ?? (desktop ? contacts[0] : undefined)
 
   const refresh = () => {
     setContacts(readContacts())
@@ -103,7 +106,7 @@ export default function Contacts() {
   }
 
   const remove = () => {
-    if (!selected || !forgetContact(selected)) return setError(t('contacts.saveFailed'))
+    if (!contact || !forgetContact(contact.address)) return setError(t('contacts.saveFailed'))
     refresh()
     setSelected(undefined)
     setDeleting(false)
@@ -123,179 +126,207 @@ export default function Contacts() {
   const editorTitle =
     mode === 'edit' ? t('contacts.edit') : mode === 'convert' ? t('contacts.convert') : t('contacts.addNew')
 
+  const detailBody = contact ? (
+    <>
+      <section className='contact-detail'>
+        <div className='contact-detail-head'>
+          <button
+            type='button'
+            className='contact-detail-back'
+            aria-label={t('contacts.title')}
+            onClick={() => setSelected(undefined)}
+          >
+            <BackIcon />
+          </button>
+          <span className='settings-section-label'>{t('contacts.saved')}</span>
+        </div>
+        <div className='contact-identity'>
+          <span className='contact-avatar' aria-hidden='true'>
+            {initialFor(contactDisplayName(contact))}
+          </span>
+          <div className='contact-identity-copy'>
+            <h2>{contactDisplayName(contact)}</h2>
+            <button
+              type='button'
+              className='contact-destination'
+              title={t('components.copyAddress')}
+              onClick={() => copyAddress(contact.address)}
+            >
+              {contact.address}
+            </button>
+            <div className='contact-stats'>
+              <span>{sendCountLabel(contact.sendCount)}</span>
+              {contact.lastSentAt ? (
+                <span>
+                  {t('contacts.lastSent', {
+                    date: new Date(contact.lastSentAt).toLocaleDateString(),
+                  })}
+                </span>
+              ) : null}
+            </div>
+          </div>
+        </div>
+        <Button label={t('contacts.sendToName', { name: contactDisplayName(contact) })} onClick={send} />
+        <div className='contact-detail-actions'>
+          <Button label={t('contacts.edit')} secondary onClick={() => openEdit(contact.address)} />
+          <Button
+            label={deleting ? t('contacts.confirmDelete') : t('contacts.delete')}
+            secondary
+            onClick={() => (deleting ? remove() : setDeleting(true))}
+          />
+        </div>
+        <ErrorMessage error={Boolean(error)} text={error} />
+      </section>
+      <section className='settings-section contact-history'>
+        <p className='settings-section-label'>{t('contacts.history')}</p>
+        {history.length ? (
+          <TransactionsList mode='static' addressFilter={contact.address} />
+        ) : (
+          <p className='contact-history-empty'>{t('contacts.historyEmpty')}</p>
+        )}
+      </section>
+    </>
+  ) : null
+
+  const listBody = (
+    <>
+      <section className='settings-section'>
+        <div className='contact-section-head'>
+          <p className='settings-section-label'>{t('contacts.saved')}</p>
+          <span className='contact-count'>{countLabel}</span>
+        </div>
+        <Button label={t('contacts.addNew')} secondary onClick={() => openNew()} />
+        {contacts.length ? (
+          <div className='contact-list settings-row-group'>
+            {contacts.map((item) => (
+              <button
+                key={item.address}
+                type='button'
+                className='settings-row contact-list-item'
+                aria-label={contactDisplayName(item)}
+                aria-current={desktop && contact?.address === item.address ? 'true' : undefined}
+                onClick={() => select(item.address)}
+              >
+                <span className='settings-row__main'>
+                  <span className='contact-avatar contact-avatar--row' aria-hidden='true'>
+                    {initialFor(contactDisplayName(item))}
+                  </span>
+                  <span className='contact-list-item-copy'>
+                    <strong>{contactDisplayName(item)}</strong>
+                    <small>{item.name?.trim() ? item.address : sendCountLabel(item.sendCount)}</small>
+                  </span>
+                </span>
+                <span className='settings-row__chevron' aria-hidden='true'>
+                  <ArrowIcon />
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : desktop ? null : (
+          // a desktop window says this once, in the pane beside the list
+          <div className='contact-empty'>
+            <UsersRound size={24} />
+            <h2>{t('contacts.empty')}</h2>
+            <p>{t('contacts.emptyHint')}</p>
+          </div>
+        )}
+      </section>
+      <section className='settings-section'>
+        <p className='settings-section-label'>{t('contacts.recents')}</p>
+        {recents.length ? (
+          <div className='contact-list settings-row-group'>
+            {recents.map((item) => {
+              const saved = contacts.find((contact) => contact.address === item.address)
+              return (
+                <button
+                  key={item.address}
+                  type='button'
+                  className='settings-row contact-list-item contact-recent'
+                  aria-label={saved ? t('contacts.open') : t('contacts.convert')}
+                  onClick={() => (saved ? select(item.address) : openNew(item.address))}
+                >
+                  <span className='settings-row__main'>
+                    <span className='contact-avatar contact-avatar--row' aria-hidden='true'>
+                      {initialFor(saved ? contactDisplayName(saved) : item.address)}
+                    </span>
+                    <span className='contact-list-item-copy'>
+                      <strong>{saved ? contactDisplayName(saved) : item.address}</strong>
+                      <small>{saved?.name?.trim() ? item.address : sendCountLabel(item.sendCount)}</small>
+                    </span>
+                  </span>
+                  <span className='contact-recent-action'>{saved ? t('contacts.open') : t('contacts.convert')}</span>
+                </button>
+              )
+            })}
+          </div>
+        ) : (
+          <p className='contact-history-empty'>{t('contacts.recentsEmpty')}</p>
+        )}
+      </section>
+    </>
+  )
+
+  const editor = (
+    <SheetModal isOpen={editing} onClose={closeEditor}>
+      <div className='contact-form'>
+        <p className='settings-section-label'>{editorTitle}</p>
+        <ErrorMessage error={Boolean(error)} text={error} />
+        <InputContainer label={t('contacts.name')}>
+          <input
+            id='contact-name'
+            className='input'
+            aria-label={t('contacts.name')}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </InputContainer>
+        <InputContainer label={t('common.address')}>
+          <textarea
+            id='contact-address'
+            className='input contact-address-input'
+            aria-label={t('common.address')}
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            rows={3}
+          />
+        </InputContainer>
+        <Button label={t('contacts.save')} onClick={save} />
+        <Button label={t('common.cancel')} secondary onClick={closeEditor} />
+      </div>
+    </SheetModal>
+  )
+
+  if (desktop) {
+    return (
+      <>
+        <Header text={t('contacts.title')} />
+        {/* a desktop window: your contacts and recents beside the one you are looking at */}
+        <div className='contacts-desk' data-testid='contacts-desk'>
+          <div className='contacts-desk__list settings-page'>{listBody}</div>
+          <section className='contacts-desk__detail settings-page contact-page'>
+            {detailBody ?? (
+              <div className='contact-empty'>
+                <UsersRound size={24} />
+                <h2>{t('contacts.empty')}</h2>
+                <p>{t('contacts.emptyHint')}</p>
+              </div>
+            )}
+          </section>
+        </div>
+        {editor}
+      </>
+    )
+  }
+
   return (
     <>
       <Header text={t('contacts.title')} back />
       <Content>
         <Padded>
-          <div className='settings-page contact-page'>
-            {contact ? (
-              <>
-                <section className='contact-detail'>
-                  <div className='contact-detail-head'>
-                    <button
-                      type='button'
-                      className='contact-detail-back'
-                      aria-label={t('contacts.title')}
-                      onClick={() => setSelected(undefined)}
-                    >
-                      <BackIcon />
-                    </button>
-                    <span className='settings-section-label'>{t('contacts.saved')}</span>
-                  </div>
-                  <div className='contact-identity'>
-                    <span className='contact-avatar' aria-hidden='true'>
-                      {initialFor(contactDisplayName(contact))}
-                    </span>
-                    <div className='contact-identity-copy'>
-                      <h2>{contactDisplayName(contact)}</h2>
-                      <button
-                        type='button'
-                        className='contact-destination'
-                        title={t('components.copyAddress')}
-                        onClick={() => copyAddress(contact.address)}
-                      >
-                        {contact.address}
-                      </button>
-                      <div className='contact-stats'>
-                        <span>{sendCountLabel(contact.sendCount)}</span>
-                        {contact.lastSentAt ? (
-                          <span>
-                            {t('contacts.lastSent', {
-                              date: new Date(contact.lastSentAt).toLocaleDateString(),
-                            })}
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
-                  </div>
-                  <Button label={t('contacts.sendToName', { name: contactDisplayName(contact) })} onClick={send} />
-                  <div className='contact-detail-actions'>
-                    <Button label={t('contacts.edit')} secondary onClick={() => openEdit(contact.address)} />
-                    <Button
-                      label={deleting ? t('contacts.confirmDelete') : t('contacts.delete')}
-                      secondary
-                      onClick={() => (deleting ? remove() : setDeleting(true))}
-                    />
-                  </div>
-                  <ErrorMessage error={Boolean(error)} text={error} />
-                </section>
-                <section className='settings-section contact-history'>
-                  <p className='settings-section-label'>{t('contacts.history')}</p>
-                  {history.length ? (
-                    <TransactionsList mode='static' addressFilter={contact.address} />
-                  ) : (
-                    <p className='contact-history-empty'>{t('contacts.historyEmpty')}</p>
-                  )}
-                </section>
-              </>
-            ) : (
-              <>
-                <section className='settings-section'>
-                  <div className='contact-section-head'>
-                    <p className='settings-section-label'>{t('contacts.saved')}</p>
-                    <span className='contact-count'>{countLabel}</span>
-                  </div>
-                  <Button label={t('contacts.addNew')} secondary onClick={() => openNew()} />
-                  {contacts.length ? (
-                    <div className='contact-list settings-row-group'>
-                      {contacts.map((item) => (
-                        <button
-                          key={item.address}
-                          type='button'
-                          className='settings-row contact-list-item'
-                          aria-label={contactDisplayName(item)}
-                          onClick={() => select(item.address)}
-                        >
-                          <span className='settings-row__main'>
-                            <span className='contact-avatar contact-avatar--row' aria-hidden='true'>
-                              {initialFor(contactDisplayName(item))}
-                            </span>
-                            <span className='contact-list-item-copy'>
-                              <strong>{contactDisplayName(item)}</strong>
-                              <small>{item.name?.trim() ? item.address : sendCountLabel(item.sendCount)}</small>
-                            </span>
-                          </span>
-                          <span className='settings-row__chevron' aria-hidden='true'>
-                            <ArrowIcon />
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className='contact-empty'>
-                      <UsersRound size={24} />
-                      <h2>{t('contacts.empty')}</h2>
-                      <p>{t('contacts.emptyHint')}</p>
-                    </div>
-                  )}
-                </section>
-                <section className='settings-section'>
-                  <p className='settings-section-label'>{t('contacts.recents')}</p>
-                  {recents.length ? (
-                    <div className='contact-list settings-row-group'>
-                      {recents.map((item) => {
-                        const saved = contacts.find((contact) => contact.address === item.address)
-                        return (
-                          <button
-                            key={item.address}
-                            type='button'
-                            className='settings-row contact-list-item contact-recent'
-                            aria-label={saved ? t('contacts.open') : t('contacts.convert')}
-                            onClick={() => (saved ? select(item.address) : openNew(item.address))}
-                          >
-                            <span className='settings-row__main'>
-                              <span className='contact-avatar contact-avatar--row' aria-hidden='true'>
-                                {initialFor(saved ? contactDisplayName(saved) : item.address)}
-                              </span>
-                              <span className='contact-list-item-copy'>
-                                <strong>{saved ? contactDisplayName(saved) : item.address}</strong>
-                                <small>{saved?.name?.trim() ? item.address : sendCountLabel(item.sendCount)}</small>
-                              </span>
-                            </span>
-                            <span className='contact-recent-action'>
-                              {saved ? t('contacts.open') : t('contacts.convert')}
-                            </span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  ) : (
-                    <p className='contact-history-empty'>{t('contacts.recentsEmpty')}</p>
-                  )}
-                </section>
-              </>
-            )}
-          </div>
+          <div className='settings-page contact-page'>{contact ? detailBody : listBody}</div>
         </Padded>
       </Content>
-      <SheetModal isOpen={editing} onClose={closeEditor}>
-        <div className='contact-form'>
-          <p className='settings-section-label'>{editorTitle}</p>
-          <ErrorMessage error={Boolean(error)} text={error} />
-          <InputContainer label={t('contacts.name')}>
-            <input
-              id='contact-name'
-              className='input'
-              aria-label={t('contacts.name')}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </InputContainer>
-          <InputContainer label={t('common.address')}>
-            <textarea
-              id='contact-address'
-              className='input contact-address-input'
-              aria-label={t('common.address')}
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              rows={3}
-            />
-          </InputContainer>
-          <Button label={t('contacts.save')} onClick={save} />
-          <Button label={t('common.cancel')} secondary onClick={closeEditor} />
-        </div>
-      </SheetModal>
+      {editor}
     </>
   )
 }

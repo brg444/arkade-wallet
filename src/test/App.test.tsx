@@ -660,3 +660,37 @@ describe('desktop Send and Receive panel', () => {
     expect(navigate).not.toHaveBeenCalledWith(Pages.Wallet)
   })
 })
+
+describe('desktop-native pages', () => {
+  beforeEach(() => {
+    setupTestEnvironment()
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(min-width: 64rem)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('gives setting up a wallet a column of its own beside the brand', async () => {
+    renderApp({ authState: 'locked', initialized: false, screen: Pages.Init, wallet: { nextRollover: 0 } })
+    expect(await screen.findByTestId('desktop-onboard')).toBeInTheDocument()
+    expect(screen.getByText('Your Bitcoin, ready to use')).toBeInTheDocument()
+  })
+
+  it('opens a transaction and a swap as a panel over Home', async () => {
+    const { showScreen } = renderApp({ authState: 'authenticated', initialized: true, screen: Pages.Transaction })
+    expect(await screen.findByTestId('desktop-panel')).toBeInTheDocument()
+    expect(document.querySelector('main.desktop-wallet-main')).toHaveAttribute('inert')
+    showScreen(Pages.WalletSwap)
+    expect(await screen.findByTestId('desktop-panel')).toBeInTheDocument()
+  })
+})

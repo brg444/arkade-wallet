@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Contacts from '../../../screens/Settings/Contacts'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
@@ -199,5 +199,49 @@ describe('Contacts', () => {
 
     fireEvent.click(container.querySelector('.activity-row')!)
     expect(navigate).toHaveBeenCalledWith(Pages.Transaction)
+  })
+})
+
+describe('Contacts on a desktop window', () => {
+  const realMatchMedia = window.matchMedia
+
+  beforeEach(() => {
+    localStorage.clear()
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(min-width: 64rem)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia
+  })
+
+  afterEach(() => {
+    window.matchMedia = realMatchMedia
+  })
+
+  it('shows the list beside the first contact, and the picked one once another is chosen', () => {
+    saveContact(alice, 'Alice')
+    saveContact(coffee, 'Coffee')
+    renderPage()
+
+    expect(screen.getByTestId('contacts-desk')).toBeInTheDocument()
+    const first = screen.getByRole('heading', { level: 2 })
+    expect(['Alice', 'Coffee']).toContain(first.textContent)
+    const other = first.textContent === 'Alice' ? 'Coffee' : 'Alice'
+
+    fireEvent.click(screen.getByRole('button', { name: other }))
+    expect(screen.getByRole('heading', { name: other })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: other })).toHaveAttribute('aria-current', 'true')
+    // the list stays on screen beside the contact
+    expect(screen.getByRole('button', { name: 'New contact' })).toBeInTheDocument()
+  })
+
+  it('says there are no contacts once, beside the list', () => {
+    renderPage()
+    expect(screen.getAllByText('No contacts yet')).toHaveLength(1)
   })
 })
