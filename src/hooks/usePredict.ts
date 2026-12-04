@@ -237,7 +237,11 @@ export function usePredict(): UsePredictResult {
     let active = true
     const controller = new AbortController()
     const poll = async () => {
-      const next = await fetchPredictMarket(config.oraclePricesUrl, marketRef.current?.samples ?? [], controller.signal)
+      const next = await fetchPredictMarket(
+        config.oraclePricesUrl,
+        marketRef.current?.samples ?? [],
+        controller.signal,
+      ).catch(() => null)
       if (!active) return
       if (next) {
         setMarket(next)
@@ -253,10 +257,19 @@ export function usePredict(): UsePredictResult {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
       void poll()
     }, 5_000)
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') void poll()
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange)
+    }
     return () => {
       active = false
       controller.abort()
       clearInterval(id)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+      }
     }
   }, [config.oraclePricesUrl])
 

@@ -50,7 +50,7 @@ export default defineConfig({
       '/predict-api/oracle/prices': {
         target: 'https://coinflip-mainnet-production.up.railway.app',
         changeOrigin: true,
-        rewrite: () => '/oracle/prices',
+        rewrite: (p) => p.replace(/^\/predict-api/, ''),
       },
       '/predict-api/oracle/fixing': {
         target: 'https://coinflip-mainnet-production.up.railway.app',

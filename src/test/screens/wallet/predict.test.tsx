@@ -11,6 +11,7 @@ import { WalletContext } from '../../../providers/wallet'
 import Predict from '../../../screens/Wallet/Predict/Index'
 import PositionDetail from '../../../screens/Wallet/Predict/PositionDetail'
 import PositionsList from '../../../screens/Wallet/Predict/PositionsList'
+import PredictChart from '../../../screens/Wallet/Predict/PredictChart'
 import ReviewSheet from '../../../screens/Wallet/Predict/ReviewSheet'
 import PredictSection from '../../../screens/Wallet/PredictSection'
 import { PredictFundingUncertain, type PredictQuote } from '../../../lib/predict/engine'
@@ -548,5 +549,49 @@ describe('Predict screen & desktop navigation', () => {
     fireEvent.click(confirmBtn)
 
     await waitFor(() => expect(onPlaced).toHaveBeenCalledWith(openPos))
+  })
+
+  it('PredictChart renders an SVG for both multi-point history and single-point fallback', () => {
+    const widthSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(360)
+    const heightSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
+    try {
+      const expiry = openWindow + 270
+      const { rerender } = render(
+        <PredictChart
+          samples={[{ priceCents: 6_500_000, time: openWindow }]}
+          lineCents={6_500_000}
+          expiry={expiry}
+          kind={2}
+          nowSec={openWindow}
+        />,
+      )
+
+      const container = screen.getByTestId('predict-chart')
+      const singlePath = container.querySelector('svg path.predict-chart__price')
+      expect(singlePath).not.toBeNull()
+      expect(singlePath?.getAttribute('d')).toMatch(/^M0\.0,\d+\.\d L\d+\.\d,\d+\.\d$/)
+      expect(container.querySelector('svg circle.predict-chart__dot')).not.toBeNull()
+
+      rerender(
+        <PredictChart
+          samples={[
+            { priceCents: 6_492_000, time: openWindow - 120 },
+            { priceCents: 6_498_000, time: openWindow - 60 },
+            { priceCents: 6_505_000, time: openWindow },
+          ]}
+          lineCents={6_500_000}
+          expiry={expiry}
+          kind={2}
+          nowSec={openWindow}
+        />,
+      )
+
+      const multiPath = container.querySelector('svg path.predict-chart__price')
+      expect(multiPath).not.toBeNull()
+      expect(multiPath?.getAttribute('d')?.split(' ')).toHaveLength(3)
+    } finally {
+      widthSpy.mockRestore()
+      heightSpy.mockRestore()
+    }
   })
 })

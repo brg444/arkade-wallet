@@ -28,8 +28,15 @@ export interface PredictMarketSnapshot {
 }
 
 const DERIBIT_INDEX_URL = 'https://www.deribit.com/api/v2/public/get_index_price?index_name=btc_usd'
+const DERIBIT_INDEX_CHART_URL = 'https://www.deribit.com/api/v2/public/get_index_chart_data?index_name=btc_usd&range=1h'
 const DERIBIT_VOL_URL = 'https://www.deribit.com/api/v2/public/get_historical_volatility?currency=BTC'
 const DEFAULT_VOL = 0.55
+const ORACLE_HISTORY_LOOKBACK_S = 1_800
+const ORACLE_HISTORY_LIMIT = 200
+const MAX_STORED_SAMPLES = 360
+const MIN_CHART_SAMPLES = 10
+const MIN_CHART_SPAN_S = 120
+const MAX_CHART_GAP_S = 60
 
 let cachedVol: { value: number; at: number } | null = null
 
@@ -104,12 +111,26 @@ export function isPriceWithinTolerance(
   return Math.abs(priceCents - referenceCents) * 10_000 <= referenceCents * maxDeviationBps
 }
 
+function buildOraclePricesUrl(oraclePricesUrl: string, nowSec: number): string {
+  if (oraclePricesUrl.includes('?')) return oraclePricesUrl
+  const from = Math.max(0, nowSec - ORACLE_HISTORY_LOOKBACK_S)
+  const to = nowSec + 60
+  return `${oraclePricesUrl}?from=${from}&to=${to}&limit=${ORACLE_HISTORY_LIMIT}`
+}
+
+function needsChartHistory(samples: readonly PriceSample[], nowSec: number): boolean {
+  if (samples.length < MIN_CHART_SAMPLES) return true
+  const first = samples[0]!
+  const last = samples[samples.length - 1]!
+  return nowSec - last.time > MAX_CHART_GAP_S || last.time - first.time < MIN_CHART_SPAN_S
+}
+
 export async function fetchOraclePriceSamples(
   oraclePricesUrl: string,
   signal?: AbortSignal,
   nowSec = Math.floor(Date.now() / 1000),
 ): Promise<PriceSample[]> {
-  const res = await fetch(oraclePricesUrl, { signal, cache: 'no-store' })
+  const res = await fetch(buildOraclePricesUrl(oraclePricesUrl, nowSec), { signal, cache: 'no-store' })
   if (!res.ok) throw new Error(`Oracle prices returned ${res.status}`)
   const body = (await res.json()) as { samples?: RawOracleSample[] }
   if (!body || !Array.isArray(body.samples)) throw new Error('Invalid oracle prices payload')
@@ -144,6 +165,34 @@ export async function fetchDeribitSpotCents(signal?: AbortSignal): Promise<numbe
   }
 }
 
+export async function fetchDeribitIndexChartSamples(
+  signal?: AbortSignal,
+  nowSec = Math.floor(Date.now() / 1000),
+): Promise<PriceSample[]> {
+  try {
+    const res = await fetch(DERIBIT_INDEX_CHART_URL, { signal })
+    if (!res.ok) return []
+    const body = (await res.json()) as { result?: unknown } | null
+    if (!body || !Array.isArray(body.result)) return []
+    const cutoff = nowSec - 3_600
+    const maxAllowedTime = nowSec + MAX_FUTURE_SKEW_S
+    const out: PriceSample[] = []
+    for (const row of body.result) {
+      if (!Array.isArray(row) || row.length < 2) continue
+      const tsMs = Number(row[0])
+      const usd = Number(row[1])
+      if (!Number.isFinite(tsMs) || tsMs <= 0 || !Number.isFinite(usd) || usd <= 0) continue
+      const time = Math.floor(tsMs / 1000)
+      if (time < cutoff || time > maxAllowedTime) continue
+      out.push({ priceCents: Math.round(usd * 100), time })
+    }
+    out.sort((a, b) => a.time - b.time)
+    return out
+  } catch {
+    return []
+  }
+}
+
 export async function fetchPredictMarket(
   oraclePricesUrl: string,
   prevSamples: PriceSample[] = [],
@@ -158,22 +207,35 @@ export async function fetchPredictMarket(
       deribitPromise,
     ])
     if (samples.length > 0) {
-      const merged = mergeSamples(prevSamples, samples, nowSec)
-      const latest = merged[merged.length - 1]
-      const fresh = latest !== undefined && nowSec - latest.time <= MAX_SAMPLE_AGE_S
-      if (fresh && latest) {
+      // Evaluate freshness strictly against the oracle response before merging prevSamples
+      // so stale DIA ticks cannot masquerade as fresh behind earlier Deribit points.
+      const oracleLatest = samples[samples.length - 1]!
+      const fresh = nowSec - oracleLatest.time <= MAX_SAMPLE_AGE_S
+      if (fresh) {
         // Cross-check the desk-hosted price feed against independent Deribit spot.
         // If they diverge beyond tolerance, refuse to quote on the skewed line.
-        if (deribitSpot != null && !isPriceWithinTolerance(latest.priceCents, deribitSpot)) {
+        if (deribitSpot != null && !isPriceWithinTolerance(oracleLatest.priceCents, deribitSpot)) {
           return null
         }
+        const prior = prevSamples.filter((s) => s.time <= oracleLatest.time)
+        const merged = mergeSamples(prior, samples, nowSec)
+        const oldestOracleTime = samples[0]!.time
+        const hasPrevGap = prior.length > 0 && oldestOracleTime - prior[prior.length - 1]!.time > MAX_CHART_GAP_S
+        let finalSamples = merged
+        if (needsChartHistory(samples, nowSec) && (needsChartHistory(merged, nowSec) || hasPrevGap)) {
+          const chartSamples = await fetchDeribitIndexChartSamples(signal, nowSec)
+          const older = chartSamples.filter((s) => s.time < oldestOracleTime)
+          if (older.length > 0) {
+            finalSamples = mergeSamples(older, merged, nowSec)
+          }
+        }
         return {
-          priceCents: latest.priceCents,
-          samples: merged,
+          priceCents: oracleLatest.priceCents,
+          samples: finalSamples,
           vol: await volPromise,
           source: 'dia',
           referenceSpotCents: deribitSpot ?? undefined,
-          updatedAt: latest.time * 1000,
+          updatedAt: oracleLatest.time * 1000,
         }
       }
     }
@@ -182,15 +244,25 @@ export async function fetchPredictMarket(
   }
 
   const spot = await deribitPromise
-  if (spot == null) return null
-  const merged = mergeSamples(prevSamples, [{ priceCents: spot, time: nowSec }], nowSec)
+  const shouldFetchChart = spot == null || needsChartHistory(prevSamples, nowSec)
+  const chartSamples = shouldFetchChart ? await fetchDeribitIndexChartSamples(signal, nowSec) : []
+  let resolvedSpot = spot
+  let resolvedTime = nowSec
+  if (resolvedSpot == null) {
+    const latestChart = chartSamples[chartSamples.length - 1]
+    if (!latestChart || nowSec - latestChart.time > MAX_SAMPLE_AGE_S) return null
+    resolvedSpot = latestChart.priceCents
+    resolvedTime = latestChart.time
+  }
+  const latestPoints = spot != null ? [...prevSamples, { priceCents: spot, time: nowSec }] : prevSamples
+  const merged = mergeSamples(chartSamples, latestPoints, nowSec)
   return {
-    priceCents: spot,
+    priceCents: resolvedSpot,
     samples: merged,
     vol: await volPromise,
     source: 'deribit',
-    referenceSpotCents: spot,
-    updatedAt: nowSec * 1000,
+    referenceSpotCents: resolvedSpot,
+    updatedAt: resolvedTime * 1000,
   }
 }
 
@@ -203,7 +275,7 @@ function mergeSamples(prev: PriceSample[], next: PriceSample[], nowSec = Math.fl
   return [...byTime.entries()]
     .filter(([time]) => time >= cutoff && time <= maxTime)
     .sort((a, b) => a[0] - b[0])
-    .slice(-180)
+    .slice(-MAX_STORED_SAMPLES)
     .map(([, sample]) => sample)
 }
 

@@ -31,7 +31,10 @@ export default function PredictChart({ samples, lineCents, expiry, kind, nowSec,
   useEffect(() => {
     const el = box.current
     if (!el) return
-    const measure = () => setSize({ w: el.clientWidth, h: el.clientHeight })
+    const measure = () =>
+      setSize((prev) =>
+        prev.w === el.clientWidth && prev.h === el.clientHeight ? prev : { w: el.clientWidth, h: el.clientHeight },
+      )
     measure()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)
@@ -43,7 +46,7 @@ export default function PredictChart({ samples, lineCents, expiry, kind, nowSec,
   const end = Math.max(expiry, nowSec + 1)
   const shown = samples.filter((s) => s.time >= start && s.time <= end)
   const { w, h } = size
-  const ready = w > 0 && h > 0 && shown.length >= 2
+  const ready = w > 0 && h > 0 && shown.length >= 1
 
   let body: JSX.Element | null = null
   if (ready) {
@@ -62,10 +65,13 @@ export default function PredictChart({ samples, lineCents, expiry, kind, nowSec,
     const bottom = h - PAD_BOTTOM
     const x = (time: number) => ((time - start) / (end - start)) * w
     const y = (cents: number) => PAD_TOP + ((hi - cents) / (hi - lo)) * (bottom - PAD_TOP)
-    const path = shown.map((s, i) => `${i ? 'L' : 'M'}${x(s.time).toFixed(1)},${y(s.priceCents).toFixed(1)}`).join(' ')
     const last = shown[shown.length - 1]!
     const lx = x(last.time)
     const ly = y(last.priceCents)
+    const path =
+      shown.length === 1
+        ? `M0.0,${ly.toFixed(1)} L${lx.toFixed(1)},${ly.toFixed(1)}`
+        : shown.map((s, i) => `${i ? 'L' : 'M'}${x(s.time).toFixed(1)},${y(s.priceCents).toFixed(1)}`).join(' ')
     const lineY = lineCents != null ? y(lineCents) : null
     const nowX = Math.min(w, Math.max(0, x(nowSec)))
     const tagY = lineY != null ? Math.min(bottom - 11, Math.max(PAD_TOP + 11, lineY)) : 0
