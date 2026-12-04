@@ -16,6 +16,7 @@ import { pwaCanInstall, usePwaInstalled, canPromptInstall, promptPwaInstall } fr
 import { isIOS, isAndroid } from '../../lib/browser'
 import { getBootAnimActive, subscribeBootAnim } from '../../lib/bootCover'
 import { getPredictConfig } from '../../lib/predict/constants'
+import { isSovereignEnabled } from '../../lib/sovereign/storage'
 import HomeHeader from './HomeHeader'
 import PortfolioHero from './PortfolioHero'
 import HomeQuickActions from './HomeQuickActions'
@@ -23,6 +24,7 @@ import AssetsSection, { useHomeAccountRows } from './AssetsSection'
 import AccountPickerSheet, { type AccountAction, useAccountAction } from './AccountPickerSheet'
 import { hasSpendable } from './accountSend'
 import PredictSection from './PredictSection'
+import SovereignSection from './SovereignSection'
 import RecentActivitySection from './RecentActivitySection'
 import ContactsSection from './ContactsSection'
 import { readContacts } from '../../lib/contacts'
@@ -40,6 +42,7 @@ export default function Wallet() {
   const { nudge, nudgeCheckComplete } = useContext(NudgeContext)
   const { t } = useTranslation()
   const predictEnabled = getPredictConfig(aspInfo.network, aspInfo.url || undefined).enabled
+  const sovereignEnabled = isSovereignEnabled(aspInfo.network)
 
   const [error, setError] = useState(false)
   const [homeScrolled, setHomeScrolled] = useState(false)
@@ -197,6 +200,11 @@ export default function Wallet() {
           {predictEnabled ? (
             <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
               <PredictSection />
+            </WalletStaggerChild>
+          ) : null}
+          {sovereignEnabled ? (
+            <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
+              <SovereignSection />
             </WalletStaggerChild>
           ) : null}
           <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>

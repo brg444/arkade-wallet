@@ -80,6 +80,13 @@ import { clearUsdcSession, setUsdcSessionFromMnemonic } from '../lib/usdc/keys'
 import { loadUsdcSwaps, subscribeUsdcSwaps, wipeSatoraData } from '../lib/usdc/swaps'
 import { normalizePredictNetwork } from '../lib/predict/constants'
 import { readPredictPositionsForWallet, subscribePredictPositions } from '../lib/predict/storage'
+import {
+  getDueSovereignPositions,
+  isSovereignEnabled,
+  normalizeSovereignNetwork,
+  readSovereignPositions,
+  subscribeSovereignPositions,
+} from '../lib/sovereign/storage'
 import { resolveWalletMode } from '../lib/walletMode'
 import { calcBatchLifetimeMs, calcNextRollover } from '../lib/wallet'
 import { setLoadingStatus } from '../lib/loadingStatus'
@@ -336,11 +343,22 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     const bump = () => setExternalActivityVersion((version) => version + 1)
     const unsubUsdc = subscribeUsdcSwaps(bump)
     const unsubPredict = subscribePredictPositions(bump)
+    const unsubSovereign = subscribeSovereignPositions(bump)
     return () => {
       unsubUsdc()
       unsubPredict()
+      unsubSovereign()
     }
   }, [])
+
+  const sovereignSignerPubkey = useMemo(() => {
+    if (!wallet.pubkey) return ''
+    try {
+      return toXOnlySignerHex(wallet.pubkey).toLowerCase()
+    } catch {
+      return ''
+    }
+  }, [wallet.pubkey])
 
   const predictLookupKeys = useMemo(() => {
     if (!wallet.pubkey) return []
@@ -363,6 +381,73 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialized, aspInfo.network, predictLookupKeys, externalActivityVersion])
 
+  const sovereignPositions = useMemo(() => {
+    if (!initialized || walletWiped.current || !sovereignSignerPubkey) return []
+    return readSovereignPositions(normalizeSovereignNetwork(aspInfo.network), sovereignSignerPubkey)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialized, aspInfo.network, sovereignSignerPubkey, externalActivityVersion])
+
+  // Cheap provider-level due-settlement sweep: only dynamically loads the Sovereign client
+  // when a local vault is past expiry + FIX_EXPIRY_LAG so vaults settle before the 24h void window
+  // even if the user hasn't navigated into Options.
+  const sovereignDueAttemptRef = useRef<Map<string, number>>(new Map())
+  useEffect(() => {
+    sovereignDueAttemptRef.current.clear()
+  }, [aspInfo.network, sovereignSignerPubkey])
+
+  useEffect(() => {
+    if (!initialized || !dataReady || !svcWallet || !sovereignSignerPubkey || walletWiped.current) return
+    if (!isSovereignEnabled(aspInfo.network)) return
+    const networkId = normalizeSovereignNetwork(aspInfo.network)
+    const generation = walletGeneration.current
+    let cancelled = false
+
+    const runDueSweep = () => {
+      if (cancelled || generation !== walletGeneration.current || walletWiped.current) return
+      const nowSec = Math.floor(Date.now() / 1000)
+      const nowMs = Date.now()
+      const due = getDueSovereignPositions(networkId, sovereignSignerPubkey, nowSec).filter((pos) => {
+        const lastTry = sovereignDueAttemptRef.current.get(pos.rfqId) ?? 0
+        return nowMs - lastTry >= 60_000
+      })
+      if (due.length === 0) return
+      for (const pos of due) sovereignDueAttemptRef.current.set(pos.rfqId, nowMs)
+      void Promise.all([import('../lib/sovereign/config'), import('../lib/sovereign/adapter')])
+        .then(([{ getSovereignConfig }, { settleDueSovereignPositions }]) => {
+          if (cancelled || generation !== walletGeneration.current || walletWiped.current) return 0
+          const sovConfig = getSovereignConfig(aspInfo.network, aspInfo.url || undefined)
+          return settleDueSovereignPositions(sovConfig, svcWallet, sovereignSignerPubkey, due, nowSec)
+        })
+        .then((settledCount) => {
+          if (settledCount > 0 && !cancelled && generation === walletGeneration.current && !walletWiped.current) {
+            actionsRef.current.reloadWallet().catch(consoleError)
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) consoleError(err, 'sovereign due-settlement sweep failed')
+        })
+    }
+
+    runDueSweep()
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      runDueSweep()
+    }, 60_000)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') runDueSweep()
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisible)
+    }
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisible)
+      }
+    }
+  }, [initialized, dataReady, svcWallet, aspInfo.network, aspInfo.url, sovereignSignerPubkey, externalActivityVersion])
+
   // Derived rather than merged once at load: the swap records are read from
   // IndexedDB, so they can arrive after the first history load — recomputing on
   // either input is what keeps a cold start from flashing bare funding rows.
@@ -371,6 +456,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       swaps: assetSwaps,
       usdcSwaps,
       predictPositions,
+      sovereignPositions,
       metadata: history.metadata,
       lnSends: history.lnSends,
       exits: history.exits,
@@ -378,7 +464,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       assetDisplay: (id) => assetMetadataCache.current.get(id)?.metadata,
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [history, assetSwaps, usdcSwaps, predictPositions, aspInfo.network, assetDisplayVersion])
+  }, [history, assetSwaps, usdcSwaps, predictPositions, sovereignPositions, aspInfo.network, assetDisplayVersion])
   // A snapshot is for the server it was taken on. Before the config has loaded there is no
   // server to compare with, and nothing is drawn that early either.
   const storedHome = lastHomeShown && Boolean(lastHome) && (!configLoaded || lastHome?.aspUrl === config.aspUrl)

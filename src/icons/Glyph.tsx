@@ -40,6 +40,7 @@ export const glyphs = {
   trendUp: 'M4 17l5.5-5.5 3.5 3.5L20 7M14.5 7H20v5.5',
   trendDown: 'M4 7l5.5 5.5 3.5-3.5L20 17M14.5 17H20v-5.5',
   predict: 'M4 17l5-5 3.5 3L20 7M15 7h5v5',
+  options: 'M4 17h5.5l5-10H20M4 20h16',
 } as const
 
 export type GlyphName = keyof typeof glyphs

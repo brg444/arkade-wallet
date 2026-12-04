@@ -5,6 +5,7 @@
 //    no components -> screens imports, no cross-vertical predict <-> usdc leaks).
 // 3. Zero unreachable production source files from app/worker entry points.
 // 4. Every Docker runtime-substituted VITE_* env var is wrapped in fromRuntimeEnv(...).
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
@@ -115,6 +116,12 @@ for (const file of prodFiles) {
   const sf = ts.createSourceFile(file, fs.readFileSync(path.join(ROOT, file), 'utf8'), ts.ScriptTarget.Latest, true)
   const deps = new Set()
   const record = (spec) => {
+    if (
+      (spec === '@arkade-os/sovereign-client' || spec.startsWith('@arkade-os/sovereign-client/')) &&
+      !file.startsWith('src/lib/sovereign/')
+    ) {
+      violations.push(`bare-specifier violation (sovereign client confined to src/lib/sovereign/): ${file} -> ${spec}`)
+    }
     const target = resolveLocal(file, spec)
     if (!target) return
     deps.add(target)
@@ -134,6 +141,12 @@ for (const file of prodFiles) {
     }
     if (file.startsWith('src/lib/usdc/') && target.startsWith('src/lib/predict/')) {
       violations.push(`cross-vertical leak (usdc -> predict): ${file} -> ${target}`)
+    }
+    if (file.startsWith('src/lib/sovereign/') && (target.startsWith('src/lib/predict/') || target.startsWith('src/lib/usdc/'))) {
+      violations.push(`cross-vertical leak (sovereign -> other vertical): ${file} -> ${target}`)
+    }
+    if ((file.startsWith('src/lib/predict/') || file.startsWith('src/lib/usdc/')) && target.startsWith('src/lib/sovereign/')) {
+      violations.push(`cross-vertical leak (other vertical -> sovereign): ${file} -> ${target}`)
     }
   }
   const visit = (node) => {
@@ -219,6 +232,29 @@ while (queue.length > 0) {
 for (const file of prodFiles) {
   if (!reachable.has(file) && !ALLOWED_ORPHANS.has(file)) {
     violations.push(`unreachable production file: ${file}`)
+  }
+}
+
+// Verify vendored @arkade-os/sovereign-client tarball is local (never an unpinned HTTP URL) and matches its SHA-256 file.
+const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
+const sovSpec = pkgJson.dependencies?.['@arkade-os/sovereign-client']
+if (typeof sovSpec === 'string') {
+  if (!sovSpec.startsWith('file:./vendor/')) {
+    violations.push(`unpinned sovereign-client dependency: expected file:./vendor/*.tgz, got ${sovSpec}`)
+  } else {
+    const tgzPath = path.join(ROOT, sovSpec.slice('file:'.length))
+    const shaPath = `${tgzPath}.sha256`
+    if (!fs.existsSync(tgzPath)) {
+      violations.push(`missing vendored tarball: ${sovSpec}`)
+    } else if (!fs.existsSync(shaPath)) {
+      violations.push(`missing SHA-256 checksum file for vendored tarball: ${path.relative(ROOT, shaPath)}`)
+    } else {
+      const expectedSha = fs.readFileSync(shaPath, 'utf8').trim().split(/\s+/)[0]?.toLowerCase()
+      const actualSha = crypto.createHash('sha256').update(fs.readFileSync(tgzPath)).digest('hex')
+      if (actualSha !== expectedSha) {
+        violations.push(`SHA-256 mismatch for ${sovSpec}: expected ${expectedSha}, got ${actualSha}`)
+      }
+    }
   }
 }
 
