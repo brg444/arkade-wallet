@@ -1160,7 +1160,7 @@ export const translations = {
       protectKeep: 'It stays in your wallet. Only the cost leaves it.',
       protectKeepTitle: 'Keep your Bitcoin',
       protectLede:
-        'You pay once, today. If Bitcoin has fallen by the date you choose, the contract pays you for that fall between two prices you set.',
+        'Hedge against a falling Bitcoin price. If it ends lower on the date you pick, the contract pays you the difference, up to a limit you set.',
       protectPaid: 'On the date, any payout lands in your wallet by itself.',
       protectPaidTitle: 'Paid automatically',
       protectRange: 'From {lo} for 30 days',
