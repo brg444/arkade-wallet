@@ -24,12 +24,14 @@ interface TermsSheetProps {
   spotCents: number | null
   /** Adds the four worked prices as their own tab. */
   showWorked?: boolean
+  /** One part on its own, without the tabs, for a screen that has its own. */
+  section?: 'terms' | 'settle'
 }
 
 type Tab = 'terms' | 'worked' | 'settle'
 
 /** Every term the contract fixes, what it pays at four prices, and how it settles: one tab each, so each fits. */
-type TermsPanelProps = Pick<TermsSheetProps, 'terms' | 'premiumSats' | 'spotCents' | 'showWorked'>
+type TermsPanelProps = Pick<TermsSheetProps, 'terms' | 'premiumSats' | 'spotCents' | 'showWorked' | 'section'>
 
 export default function TermsSheet({ isOpen, onClose, ...panel }: TermsSheetProps) {
   const { t } = useOptionsTranslation()
@@ -49,10 +51,11 @@ export default function TermsSheet({ isOpen, onClose, ...panel }: TermsSheetProp
 }
 
 /** The terms, worked prices and how it settles, as tabs: in the sheet on a phone, beside the deal on a desktop window. */
-export function TermsPanel({ terms, premiumSats, spotCents, showWorked }: TermsPanelProps) {
+export function TermsPanel({ terms, premiumSats, spotCents, showWorked, section }: TermsPanelProps) {
   const { config: walletConfig } = useContext(ConfigContext)
   const { language, t } = useOptionsTranslation()
-  const [tab, setTab] = useState<Tab>('terms')
+  const [picked, setPicked] = useState<Tab>('terms')
+  const tab: Tab = section ?? picked
   const btc = (sats: bigint | number) => formatOptionBtc(sats, walletConfig.unit)
   const earn = terms.side === 0
   const upfront = (on: typeof terms, premium: bigint) => {
@@ -84,25 +87,27 @@ export function TermsPanel({ terms, premiumSats, spotCents, showWorked }: TermsP
 
   return (
     <>
-      <div className='predict-calls sovereign-sheet__tabs' role='tablist' aria-label={t('sovereign.fullTerms')}>
-        {tabs.map(([id, label]) => (
-          <button
-            key={id}
-            type='button'
-            role='tab'
-            aria-selected={tab === id}
-            aria-checked={tab === id}
-            className='predict-call'
-            data-testid={`sovereign-terms-tab-${id}`}
-            onClick={() => {
-              hapticSubtle()
-              setTab(id)
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      {section ? null : (
+        <div className='predict-calls sovereign-sheet__tabs' role='tablist' aria-label={t('sovereign.fullTerms')}>
+          {tabs.map(([id, label]) => (
+            <button
+              key={id}
+              type='button'
+              role='tab'
+              aria-selected={tab === id}
+              aria-checked={tab === id}
+              className='predict-call'
+              data-testid={`sovereign-terms-tab-${id}`}
+              onClick={() => {
+                hapticSubtle()
+                setPicked(id)
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {tab === 'terms' ? (
         <div className='predict-rows sovereign-sheet__rows' role='tabpanel'>

@@ -18,14 +18,8 @@ import {
   type SurfacePoint,
 } from '../../../lib/sovereign/adapter'
 
-/** One question in a flow: how much, until when, then the one or two prices the contract turns on. */
+/** A term of the contract the person sets: how much, until when, then the one or two prices it turns on. */
 export type StepKind = 'amount' | 'date' | 'near' | 'far'
-
-export const FLOW_STEPS: Record<OptionFlow, StepKind[]> = {
-  cap: ['amount', 'date', 'near'],
-  carry: ['amount', 'date', 'near', 'far'],
-  protect: ['amount', 'date', 'near', 'far'],
-}
 
 export const isEarnFlow = (flow: OptionFlow): boolean => flow === 'cap' || flow === 'carry'
 

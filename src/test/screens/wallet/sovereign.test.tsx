@@ -183,7 +183,7 @@ describe('Sovereign Options screens & navigation', () => {
         </AspContext.Provider>
       </NavigationContext.Provider>,
     )
-    expect(screen.getByText('Get paid today on the Bitcoin you hold')).toBeInTheDocument()
+    expect(screen.getByText(/Lock Bitcoin until a date you choose and get paid today/)).toBeInTheDocument()
     expect(screen.getByTestId('sovereign-pick-carry')).toHaveTextContent('Sell downside protection')
   })
 
@@ -235,73 +235,114 @@ describe('Sovereign Options screens & navigation', () => {
     expect(screen.getByTestId('sovereign-config-warning')).toBeInTheDocument()
   })
 
-  it('walks Sell your upside to the deal in preview mode: firm price stays off, the chart scrubs, the sentence edits, full terms open', () => {
+  it('composes Sell your upside as one sentence: terms open their choices in place, the estimate follows, the deal opens with its tabs', () => {
     renderWithProviders(<Sovereign />)
 
     expect(screen.getByTestId('sovereign-preview-banner')).toBeInTheDocument()
-    expect(screen.getByTestId('sovereign-pick-cap')).toHaveTextContent('Sell your upside')
+    expect(screen.getByTestId('sovereign-pick-cap')).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByTestId('sovereign-pick-carry')).toHaveTextContent('Sell downside protection')
     expect(screen.queryByText(/APY|APR/)).not.toBeInTheDocument()
-    fireEvent.click(screen.getByTestId('sovereign-pick-cap'))
-    expect(screen.getByTestId('sovereign-flow-cap')).toBeInTheDocument()
-    expect(screen.getByTestId('sovereign-chip-max')).toBeInTheDocument()
 
-    // amount -> date -> cap
-    fireEvent.click(screen.getByTestId('sovereign-flow-continue'))
+    const sentence = screen.getByTestId('sovereign-sentence')
+    expect(sentence).toHaveTextContent(/^Lock .+ until .+ with a cap at \$[\d,]+/)
+    expect(screen.getByTestId('sovereign-estimate')).toHaveTextContent(/paid today/)
+    expect(screen.getByTestId('sovereign-readout')).toHaveTextContent(/[\d.]+% of your Bitcoin locked for \d+ days/)
+
+    // the date opens its choices with what each would pay, and picking one closes them
+    fireEvent.click(screen.getByTestId('sovereign-term-date'))
+    expect(screen.getByText('How long can you leave it locked?')).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('sovereign-tenor-90'))
-    expect(screen.getByTestId('sovereign-tenor-90')).toHaveAttribute('aria-checked', 'true')
-    fireEvent.click(screen.getByTestId('sovereign-flow-continue'))
+    expect(screen.queryByText('How long can you leave it locked?')).not.toBeInTheDocument()
+    expect(screen.getByTestId('sovereign-readout')).toHaveTextContent(/for (8[89]|9[01]) days/)
+
+    // the cap shows every choice with its chance, which is not a forecast
+    fireEvent.click(screen.getByTestId('sovereign-term-near'))
     expect(screen.getByText('Where should your gains stop?')).toBeInTheDocument()
+    expect(screen.getAllByText(/% chance/).length).toBeGreaterThan(0)
+    expect(screen.getByText(/not a forecast/)).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('sovereign-pop-close'))
 
-    // a value already set in the sentence goes back to its question
-    fireEvent.click(within(screen.getByTestId('sovereign-said')).getByRole('button', { name: /BTC/ }))
-    expect(screen.getByText('How much Bitcoin do you want to lock?')).toBeInTheDocument()
-    fireEvent.click(screen.getByTestId('sovereign-flow-continue'))
-    fireEvent.click(screen.getByTestId('sovereign-flow-continue'))
-    expect(screen.getByTestId('sovereign-estimate')).toHaveTextContent(/paid today · [\d.]+% for \d+ days/)
-    fireEvent.click(screen.getByTestId('sovereign-flow-continue'))
+    // the amount takes a typed value and offers Max for Earn
+    fireEvent.click(screen.getByTestId('sovereign-term-amount'))
+    expect(screen.getByTestId('sovereign-chip-max')).toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('sovereign-amount-input'), { target: { value: '0.05' } })
+    fireEvent.click(screen.getByTestId('sovereign-amount-done'))
+    expect(within(screen.getByTestId('sovereign-sentence')).getByTestId('sovereign-term-amount')).toHaveTextContent(
+      '0.05 BTC',
+    )
 
-    expect(screen.getByTestId('sovereign-deal-view')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('sovereign-see-deal'))
+    expect(screen.getByTestId('sovereign-deal-view')).toHaveTextContent(
+      /You’re locking 0.05 BTC until .+ with a cap at/,
+    )
     expect(screen.getByTestId('sovereign-get-firm-price')).toBeDisabled()
     expect(screen.getByTestId('sovereign-indicative-disabled-note')).toBeInTheDocument()
+    expect(within(screen.getByTestId('sovereign-outcomes')).getAllByText(/BTC/).length).toBeGreaterThanOrEqual(4)
+    expect(screen.getByText('What you take on')).toBeInTheDocument()
 
+    fireEvent.click(screen.getByTestId('sovereign-deal-tab-chart'))
     const slider = screen.getByRole('slider')
     const before = screen.getByTestId('sovereign-chart-price').textContent
     fireEvent.keyDown(slider, { key: 'ArrowRight' })
     expect(screen.getByTestId('sovereign-chart-price').textContent).not.toBe(before)
 
-    fireEvent.click(screen.getByTestId('sovereign-open-terms'))
-    expect(screen.getByTestId('sovereign-term-sheet')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('sovereign-deal-tab-terms'))
     expect(screen.getByText('Held in the contract')).toBeInTheDocument()
     expect(screen.getByText('Upfront return')).toBeInTheDocument()
     expect(screen.getAllByText(/08:00 UTC/).length).toBeGreaterThan(0)
-    fireEvent.click(screen.getByTestId('sovereign-terms-tab-worked'))
-    expect(within(screen.getByTestId('sovereign-outcomes')).getAllByText(/BTC/).length).toBeGreaterThanOrEqual(4)
-    fireEvent.click(screen.getByTestId('sovereign-terms-tab-settle'))
+    fireEvent.click(screen.getByTestId('sovereign-deal-tab-settle'))
     expect(screen.getByText(/Nostr relays/)).toBeInTheDocument()
+
+    // Back returns to the sentence as it was left
+    fireEvent.click(screen.getAllByRole('button', { name: /back/i })[0]!)
+    expect(screen.getByTestId('sovereign-term-amount')).toHaveTextContent('0.05 BTC')
   })
 
-  it('walks Protect without a Max chip and flags missing live prices on the deal', () => {
+  it('composes Sell downside protection with where losses start and where all is lost', () => {
+    renderWithProviders(<Sovereign />)
+    fireEvent.click(screen.getByTestId('sovereign-pick-carry'))
+    expect(screen.getByTestId('sovereign-sentence')).toHaveTextContent(
+      /^Lock .+ until .+ and carry any fall in price from \$[\d,]+.* down to \$[\d,]+/,
+    )
+    fireEvent.click(screen.getByTestId('sovereign-term-far'))
+    expect(screen.getByText('At what price is all of it lost?')).toBeInTheDocument()
+  })
+
+  it('composes Protect without a Max chip and flags missing live prices on the deal', () => {
     mockHookState = buildHookState({ surface: null, surfaceUnavailable: true })
     renderWithProviders(<Sovereign />)
 
     fireEvent.click(screen.getByTestId('sovereign-tab-protect'))
-    expect(screen.getByTestId('sovereign-protect-range')).toBeInTheDocument()
-    fireEvent.click(screen.getByTestId('sovereign-pick-protect'))
-    expect(screen.getByTestId('sovereign-flow-protect')).toBeInTheDocument()
-    expect(screen.queryByTestId('sovereign-chip-max')).not.toBeInTheDocument()
+    expect(screen.getByTestId('sovereign-sentence')).toHaveTextContent(/^Protect .+ until .+, from .+ down to /)
+    expect(screen.queryByTestId('sovereign-pick-cap')).not.toBeInTheDocument()
     expect(screen.getByTestId('sovereign-estimate')).toHaveTextContent(/unavailable/i)
+    fireEvent.click(screen.getByTestId('sovereign-term-amount'))
+    expect(screen.queryByTestId('sovereign-chip-max')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('sovereign-pop-close'))
 
-    for (let i = 0; i < 4; i++) fireEvent.click(screen.getByTestId('sovereign-flow-continue'))
+    fireEvent.click(screen.getByTestId('sovereign-see-deal'))
     expect(screen.getByTestId('sovereign-surface-unavailable')).toBeInTheDocument()
   })
 
-  it('blocks an Earn amount above the spendable balance', () => {
+  it('shows an Earn deal the wallet cannot fund yet, and keeps the firm price closed until it can', () => {
+    mockHookState = buildHookState({ config: { ...getSovereignConfig('bitcoin'), enabled: true, rfqReady: true } })
     renderWithProviders(<Sovereign />, { availableBalance: 500_000, balance: 500_000 })
-    fireEvent.click(screen.getByTestId('sovereign-pick-cap'))
+    fireEvent.click(screen.getByTestId('sovereign-term-amount'))
     fireEvent.click(screen.getByTestId('sovereign-chip-10000000'))
-    expect(screen.getByTestId('sovereign-amount-error')).toHaveTextContent(/Not enough/)
-    expect(screen.getByTestId('sovereign-flow-continue')).toBeDisabled()
+    expect(screen.getAllByText(/Not enough to spend/).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByTestId('sovereign-amount-done'))
+    expect(screen.getByTestId('sovereign-see-deal')).toBeEnabled()
+    fireEvent.click(screen.getByTestId('sovereign-see-deal'))
+    expect(screen.getByTestId('sovereign-deal-short')).toHaveTextContent(/Not enough/)
+    expect(screen.getByTestId('sovereign-get-firm-price')).toBeDisabled()
+  })
+
+  it('keeps an amount outside the desk’s range from reaching the deal', () => {
+    renderWithProviders(<Sovereign />)
+    fireEvent.click(screen.getByTestId('sovereign-term-amount'))
+    fireEvent.change(screen.getByTestId('sovereign-amount-input'), { target: { value: '0.00001' } })
+    expect(screen.getAllByText(/The least you can use is/).length).toBeGreaterThan(0)
+    expect(screen.getByTestId('sovereign-see-deal')).toBeDisabled()
   })
 
   it('keeps the review sheet up while sending, warns on a >20% move from the estimate, and needs the acknowledgement', async () => {

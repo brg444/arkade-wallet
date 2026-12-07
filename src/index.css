@@ -6659,3 +6659,704 @@ button.predict-field:active {
     min-width: 0;
   }
 }
+
+/* ---------------------------------------------------------------------------
+ * Options composer: the contract as one sentence whose terms open their
+ * choices in place, what it pays or costs under it, then the deal with its
+ * outcomes, chart, terms and settlement one tab at a time.
+ * ------------------------------------------------------------------------- */
+.sovereign-composer {
+  display: flex;
+  min-height: 100%;
+  flex-direction: column;
+  gap: clamp(0.75rem, 2dvh, 1.25rem);
+}
+
+.sovereign-tabs {
+  margin-top: clamp(0.25rem, 1dvh, 0.75rem);
+}
+
+.sovereign-open {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 0.9375rem;
+  line-height: 1.45;
+}
+
+.sovereign-open__how {
+  display: inline-flex;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-left: 0.25rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: var(--ink-3);
+  vertical-align: -0.3em;
+}
+
+.sovereign-open__how:hover {
+  background: var(--surface);
+  color: var(--fg);
+}
+
+.sovereign-strat {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.sovereign-strat button {
+  display: inline-flex;
+  min-height: 2.5rem;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0 0.75rem;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  color: var(--ink-2);
+  font-size: 0.875rem;
+  font-weight: 500;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sovereign-strat button[aria-checked='true'] {
+  background: var(--brand-tint);
+  box-shadow: inset 0 0 0 1.5px var(--brand);
+  color: var(--brand-text);
+}
+
+.sovereign-stage {
+  position: relative;
+}
+
+.sovereign-sentence {
+  margin: 0;
+  font-family: var(--font-family-heading);
+  font-size: clamp(1.625rem, 7vw, 2.125rem);
+  font-weight: 500;
+  line-height: 1.42;
+  letter-spacing: -0.02em;
+  text-wrap: pretty;
+}
+
+/* a term you can change: a tinted pill with its caret, never a highlight under the words */
+.sovereign-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.18em;
+  margin: 0 0.06em;
+  padding: 0 0.32em 0.04em;
+  border-radius: 0.36em;
+  background: var(--brand-tint);
+  color: var(--brand-text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition: box-shadow var(--duration-fast, 150ms) ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sovereign-chip:hover,
+.sovereign-chip[aria-expanded='true'] {
+  box-shadow: inset 0 0 0 1.5px var(--brand);
+}
+
+.sovereign-chip:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.sovereign-chip__tag {
+  font-family: var(--font-family-mono);
+  font-size: 0.42em;
+  font-weight: 500;
+  letter-spacing: 0;
+  opacity: 0.8;
+}
+
+.sovereign-chip__caret {
+  align-self: center;
+  opacity: 0.7;
+}
+
+.sovereign-read {
+  padding-top: clamp(0.75rem, 2dvh, 1.25rem);
+  border-top: 1px solid var(--hairline);
+}
+
+.sovereign-read .predict-field__label {
+  margin: 0;
+}
+
+.sovereign-read__hero {
+  display: flex;
+  margin: 0.25rem 0 0;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.sovereign-read__hero b {
+  font-family: var(--font-family-heading);
+  font-size: clamp(2rem, 6vw, 2.5rem);
+  font-weight: 500;
+  letter-spacing: -0.035em;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-read__hero span {
+  color: var(--ink-3);
+  font-size: 1rem;
+}
+
+.sovereign-read__hero--wait span {
+  font-size: 0.9375rem;
+}
+
+.sovereign-read__meta {
+  margin: 0.375rem 0 0;
+  color: var(--brand-text);
+  font-family: var(--font-family-mono);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.sovereign-read__cue {
+  margin: 0.5rem 0 0;
+  color: var(--ink-2);
+  font-size: 0.9375rem;
+  line-height: 1.45;
+}
+
+/* the term pickers */
+.sovereign-pop__scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+}
+
+.sovereign-pop--anchored {
+  position: absolute;
+  z-index: 30;
+  width: min(27rem, 100%);
+  padding: 1rem 1.125rem 1.125rem;
+  border-radius: 1.25rem;
+  background: var(--sheet-bg);
+  box-shadow:
+    var(--elevation-xl),
+    0 0 0 1px var(--hairline);
+  animation: sovereign-pop-in 160ms ease-out;
+}
+
+@keyframes sovereign-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.sovereign-pop__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.sovereign-pop__title {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+.sovereign-pop__sub {
+  margin: 0.25rem 0 0;
+}
+
+.sovereign-pop__x {
+  display: inline-flex;
+  width: 2rem;
+  height: 2rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: var(--ink-3);
+}
+
+.sovereign-pop__x:hover {
+  background: var(--surface);
+  color: var(--fg);
+}
+
+.sovereign-pop .sovereign-choices {
+  margin-top: 0.5rem;
+}
+
+.sovereign-pop .sovereign-choice {
+  min-height: 3.25rem;
+}
+
+.sovereign-pop__cap {
+  margin: 0.75rem 0 0;
+}
+
+.sovereign-pop__err {
+  margin: 0.5rem 0 0;
+}
+
+.sovereign-pop__foot {
+  display: flex;
+  margin-top: 0.75rem;
+  align-items: center;
+  gap: 1rem;
+}
+
+.sovereign-pop__foot .predict-note {
+  flex: 1;
+  margin: 0;
+}
+
+.sovereign-pop__foot .sovereign-pop__done {
+  width: auto;
+  min-width: 6rem;
+}
+
+.sovereign-pop--sheet .sovereign-pop__foot {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.sovereign-pop--sheet .sovereign-pop__foot .sovereign-pop__done {
+  width: 100%;
+}
+
+.sovereign-amount-input {
+  display: flex;
+  margin-top: 0.875rem;
+  padding-bottom: 0.375rem;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  border-bottom: 1.5px solid var(--hairline);
+}
+
+.sovereign-amount-input:focus-within {
+  border-bottom-color: var(--brand);
+}
+
+.sovereign-amount-input input {
+  width: 10ch;
+  min-width: 0;
+  flex: 0 1 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-family: var(--font-family-heading);
+  font-size: 2rem;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.sovereign-amount-input__unit {
+  color: var(--ink-3);
+  font-size: 1rem;
+  font-weight: 500;
+}
+
+.sovereign-amount-input__fiat {
+  margin-left: auto;
+  color: var(--ink-3);
+  font-size: 0.875rem;
+}
+
+.sovereign-pop .sovereign-presets {
+  margin-top: 0.75rem;
+  padding: 0;
+}
+
+/* the deal */
+.sovereign-checkout {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: clamp(0.75rem, 1.8dvh, 1rem);
+  padding: 0 var(--padded-x, 1rem);
+}
+
+.sovereign-recap {
+  margin: 0;
+  font-family: var(--font-family-heading);
+  font-size: 1.1875rem;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+}
+
+.sovereign-recap__term {
+  color: var(--brand-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sovereign-pay {
+  padding: 0.875rem 1rem;
+  border-radius: 1rem;
+  background: var(--surface);
+}
+
+.sovereign-pay__head {
+  display: flex;
+  margin: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.sovereign-pay__head b {
+  color: var(--fg);
+  font-family: var(--font-family-heading);
+  font-size: 1.5rem;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-pay__sub {
+  margin: 0.25rem 0 0;
+  color: var(--ink-3);
+  font-family: var(--font-family-mono);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.sovereign-checkout__tabs {
+  flex: none;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.sovereign-checkout__tabs .predict-call {
+  min-height: 2.5rem;
+  padding: 0 0.25rem;
+  font-size: 0.8125rem;
+}
+
+.sovereign-checkout__panel {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.sovereign-worked__head {
+  display: flex;
+  padding-bottom: 0.375rem;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--ink-3);
+  font-size: 0.75rem;
+}
+
+.sovereign-worked__row {
+  display: flex;
+  gap: 0.75rem;
+  padding: clamp(0.45rem, 1.3dvh, 0.7rem) 0;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--hairline);
+}
+
+/* each price on one line: the price and what it is, then what you end with and its worth */
+.sovereign-worked__at,
+.sovereign-worked__val {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.sovereign-worked__val {
+  flex-direction: row-reverse;
+  text-align: right;
+}
+
+.sovereign-worked__row small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sovereign-worked__val b {
+  white-space: nowrap;
+}
+
+.sovereign-worked__row b {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.sovereign-worked__row small {
+  color: var(--ink-3);
+  font-size: 0.75rem;
+}
+
+.sovereign-worked__val--pos b {
+  color: var(--success);
+}
+
+.sovereign-worked__val--neg b {
+  color: var(--danger);
+}
+
+.sovereign-takeon {
+  margin-top: clamp(0.625rem, 1.6dvh, 1rem);
+  padding: 0.75rem 0.875rem;
+  border-radius: 0.875rem;
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+.sovereign-takeon b {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.sovereign-takeon p {
+  margin: 0.25rem 0 0;
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.sovereign-checkout__panel .sovereign-sheet__rows {
+  margin-top: 0;
+}
+
+@media (min-width: 64rem) {
+  .sovereign-desk__main .sovereign-composer {
+    max-width: 52rem;
+    padding-top: clamp(0.5rem, 2dvh, 1.5rem);
+  }
+
+  .sovereign-sentence {
+    font-size: clamp(1.875rem, 2.6vw, 2.625rem);
+    line-height: 1.4;
+  }
+
+  .sovereign-strat {
+    max-width: 30rem;
+  }
+
+  .sovereign-read__act {
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+  }
+
+  .sovereign-read__act .button {
+    width: auto;
+    min-width: 13rem;
+    flex: none;
+  }
+
+  .sovereign-read__act .predict-estimate {
+    margin: 0;
+    text-align: left;
+  }
+
+  .sovereign-facts {
+    display: grid;
+    margin-top: auto;
+    padding-top: clamp(1rem, 2.4dvh, 1.5rem);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1.5rem;
+    border-top: 1px solid var(--hairline);
+  }
+
+  .sovereign-facts b {
+    display: block;
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+
+  .sovereign-facts span {
+    display: block;
+    margin-top: 0.25rem;
+    color: var(--ink-3);
+    font-size: 0.8125rem;
+    line-height: 1.45;
+  }
+
+  .sovereign-read__hero b {
+    font-size: 3rem;
+  }
+}
+
+@media (min-width: 64rem) and (max-height: 760px) {
+  .sovereign-facts {
+    display: none;
+  }
+
+  .sovereign-sentence {
+    font-size: clamp(1.625rem, 2.2vw, 2.125rem);
+  }
+
+  .sovereign-desk__main .sovereign-composer {
+    gap: 0.75rem;
+    padding-top: 0;
+  }
+
+  .sovereign-read__hero b {
+    font-size: 2.25rem;
+  }
+}
+
+@media (min-width: 64rem) and (max-height: 680px) {
+  .sovereign-tabs .predict-call {
+    min-height: 2.5rem;
+  }
+
+  .sovereign-strat button {
+    min-height: 2.25rem;
+  }
+
+  .sovereign-read__cue {
+    display: none;
+  }
+}
+
+@media (max-width: 26rem) {
+  .sovereign-strat button {
+    font-size: 0.8125rem;
+    white-space: nowrap;
+  }
+
+  .sovereign-strat button svg {
+    display: none;
+  }
+}
+
+/* a phone of modest height gives the sentence and the estimate a little less room each */
+@media (max-height: 720px) and (max-width: 63.99rem) {
+  .sovereign-composer {
+    gap: 0.625rem;
+  }
+
+  .sovereign-tabs .predict-call {
+    min-height: 2.5rem;
+  }
+
+  .sovereign-open {
+    font-size: 0.8125rem;
+  }
+
+  .sovereign-strat button {
+    min-height: 2.25rem;
+  }
+
+  .sovereign-sentence {
+    font-size: 1.4375rem;
+    line-height: 1.38;
+  }
+
+  .sovereign-read {
+    padding-top: 0.625rem;
+  }
+
+  .sovereign-read__hero b {
+    font-size: 1.75rem;
+  }
+
+  .sovereign-read__cue {
+    display: none;
+  }
+}
+
+/* the deal in a short window, on a phone or in the desktop panel: the same parts, set tighter */
+@media (max-height: 760px) {
+  .sovereign-checkout {
+    gap: 0.5rem;
+  }
+
+  .sovereign-recap {
+    font-size: 0.9375rem;
+    line-height: 1.35;
+  }
+
+  .sovereign-pay {
+    padding: 0.5rem 0.75rem;
+  }
+
+  .sovereign-pay__head b {
+    font-size: 1.25rem;
+  }
+
+  .sovereign-pay__sub {
+    display: none;
+  }
+
+  .sovereign-checkout__tabs .predict-call {
+    min-height: 2.125rem;
+  }
+
+  .sovereign-worked__row {
+    padding: 0.3rem 0;
+  }
+
+  .sovereign-takeon {
+    margin-top: 0.5rem;
+    padding: 0.5rem 0.625rem;
+  }
+
+  .sovereign-takeon p {
+    font-size: 0.75rem;
+    line-height: 1.4;
+  }
+
+  .sovereign-checkout__panel .predict-field {
+    min-height: 2.125rem;
+    font-size: 0.875rem;
+  }
+
+  .sovereign-checkout__panel .sovereign-list {
+    font-size: 0.8125rem;
+    line-height: 1.4;
+  }
+
+  .sovereign-checkout__panel .sovereign-list li + li {
+    margin-top: 0.25rem;
+  }
+}
+
+.desktop-panel__page {
+  display: flex;
+  flex-direction: column;
+  background: var(--sheet-bg);
+}
+
+@media (min-width: 64rem) {
+  /* a prediction or an options position opens over the page in the Send/Receive panel */
+  .desktop-panel--detail {
+    z-index: 71;
+  }
+}
+
+@media (max-height: 660px) {
+  .sovereign-worked__head {
+    padding-bottom: 0.25rem;
+  }
+
+  .sovereign-worked__row {
+    padding: 0.2rem 0;
+  }
+
+  .sovereign-checkout__tabs {
+    padding: 0.1875rem;
+  }
+}
