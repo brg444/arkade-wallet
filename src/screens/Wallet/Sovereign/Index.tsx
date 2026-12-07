@@ -6,9 +6,10 @@ import { useIsDesktop } from '../../../hooks/useIsDesktop'
 import { useSovereign } from '../../../hooks/useSovereign'
 import { hapticLight } from '../../../lib/haptics'
 import type { FlowPicks, OptionFlow } from '../../../lib/sovereign/adapter'
+import { setEarnProtectTab, useEarnProtectTab } from '../../../lib/sovereign/tab'
 import { NavigationContext, holdBackLayer } from '../../../providers/navigation'
 import Checkout from './Checkout'
-import Composer, { type OptionsTab } from './Composer'
+import Composer from './Composer'
 import { useOptionsTranslation } from './english'
 import HowSheet from './HowSheet'
 import PositionDetail from './PositionDetail'
@@ -22,9 +23,9 @@ type View =
   | { name: 'position'; rfqId: string }
 
 /**
- * Options: Earn (Sell your upside, Sell downside protection) and Protect, each one
- * sentence whose terms you change in place, with what it pays or costs under it;
- * then the deal, a firm price from the desk, and the positions they open.
+ * Earn (Sell your upside, Sell downside protection) and Protect, each one sentence
+ * whose terms you change in place, with what it pays or costs under it; then the
+ * deal, a firm price from the desk, and the positions they open.
  */
 export default function Sovereign() {
   const { goBack } = useContext(NavigationContext)
@@ -33,7 +34,7 @@ export default function Sovereign() {
   const { config, spotCents, surface, positions, activeCount, refreshPositions } = sov
   const desktop = useIsDesktop()
 
-  const [tab, setTab] = useState<OptionsTab>('earn')
+  const tab = useEarnProtectTab()
   const [earnFlow, setEarnFlow] = useState<'cap' | 'carry'>('cap')
   const [view, setView] = useState<View>({ name: 'hub' })
   const [picks, setPicks] = useState<Record<OptionFlow, FlowPicks>>(() => ({
@@ -44,6 +45,14 @@ export default function Sovereign() {
   const [howOpen, setHowOpen] = useState(false)
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000))
   const flow: OptionFlow = tab === 'protect' ? 'protect' : earnFlow
+
+  // switching between Earn and Protect, here or from the sidebar, starts from its sentence
+  const shownTab = useRef(tab)
+  useEffect(() => {
+    if (shownTab.current === tab) return
+    shownTab.current = tab
+    setView({ name: 'hub' })
+  }, [tab])
 
   useEffect(() => {
     const id = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1_000)
@@ -135,7 +144,7 @@ export default function Sovereign() {
       surfaceUnavailable={sov.surfaceUnavailable}
       nowSec={nowSec}
       desktop={desktop}
-      onTab={setTab}
+      onTab={setEarnProtectTab}
       onFlow={setEarnFlow}
       onPicks={(next) => setPicks((prev) => ({ ...prev, [flow]: next }))}
       onReview={(snapshot) => setView({ name: 'deal', snapshot })}
@@ -146,7 +155,7 @@ export default function Sovereign() {
   return (
     <>
       <Header
-        text={t('sovereign.title')}
+        text={tab === 'earn' ? t('sovereign.tabEarn') : t('sovereign.tabProtect')}
         back={() => {
           if (!back()) goBack()
         }}

@@ -8,6 +8,7 @@ import { prettyFiatAmount } from '../../../lib/format'
 import { hapticLight, hapticSubtle } from '../../../lib/haptics'
 import type { FlowPicks, OptionFlow, SurfacePoint } from '../../../lib/sovereign/adapter'
 import type { SovereignWalletConfig } from '../../../lib/sovereign/config'
+import type { EarnProtectTab } from '../../../lib/sovereign/tab'
 import { Currencies } from '../../../lib/types'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
@@ -17,7 +18,7 @@ import { useOptionsTranslation } from './english'
 import { formatExpiryShort, formatOptionBtc, formatShare, formatUsdCents } from './format'
 import { estimate, isEarnFlow, shortfall, templateParts, type DealSnapshot, type Market, type StepKind } from './model'
 
-export type OptionsTab = 'earn' | 'protect'
+export type OptionsTab = EarnProtectTab
 
 interface ComposerProps {
   tab: OptionsTab
@@ -267,26 +268,29 @@ export default function Composer({
         </p>
       ) : null}
 
-      <div className='predict-calls sovereign-tabs' role='radiogroup' aria-label={t('sovereign.title')}>
-        {(['earn', 'protect'] as const).map((id) => (
-          <button
-            key={id}
-            type='button'
-            role='radio'
-            aria-checked={tab === id}
-            className='predict-call'
-            data-testid={`sovereign-tab-${id}`}
-            onClick={() => {
-              hapticSubtle()
-              setOpen(null)
-              onTab(id)
-            }}
-          >
-            <Glyph name={id === 'earn' ? 'layers' : 'shield'} size={18} strokeWidth={2} />
-            {id === 'earn' ? t('sovereign.tabEarn') : t('sovereign.tabProtect')}
-          </button>
-        ))}
-      </div>
+      {/* a desktop window switches between them in the sidebar */}
+      {desktop ? null : (
+        <div className='predict-calls sovereign-tabs' role='radiogroup' aria-label={t('sovereign.title')}>
+          {(['earn', 'protect'] as const).map((id) => (
+            <button
+              key={id}
+              type='button'
+              role='radio'
+              aria-checked={tab === id}
+              className='predict-call'
+              data-testid={`sovereign-tab-${id}`}
+              onClick={() => {
+                hapticSubtle()
+                setOpen(null)
+                onTab(id)
+              }}
+            >
+              <Glyph name={id === 'earn' ? 'layers' : 'shield'} size={18} strokeWidth={2} />
+              {id === 'earn' ? t('sovereign.tabEarn') : t('sovereign.tabProtect')}
+            </button>
+          ))}
+        </div>
+      )}
 
       <p className='sovereign-open'>
         {earn ? t('sovereign.openEarn') : t('sovereign.openProtect')}

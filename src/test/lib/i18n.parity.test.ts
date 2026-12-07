@@ -104,11 +104,13 @@ function collectUsedKeys(): Set<string> {
   }
   return used
 }
-// Options ships in English only (see src/screens/Wallet/Sovereign/english.ts), so its
+// Earn and Protect ship in English only (see src/screens/Wallet/Sovereign/english.ts), so its
 // strings live in the English dictionary alone. The wallet's own navigation label and
-// Activity lines for Options stay translated with the rest of the wallet.
+// Activity lines for Earn and Protect stay translated with the rest of the wallet.
 const translatedOptionsKeys = new Set([
   'sovereign.title',
+  'sovereign.navEarn',
+  'sovereign.navProtect',
   'sovereign.activityEarnMeta',
   'sovereign.activityProtectMeta',
 ])

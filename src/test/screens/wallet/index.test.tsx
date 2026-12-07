@@ -1,3 +1,4 @@
+import { getEarnProtectTab } from '../../../lib/sovereign/tab'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -243,7 +244,8 @@ describe('Wallet screen', () => {
         </AspContext.Provider>
       </NavigationContext.Provider>,
     )
-    expect(screen.queryByTestId('home-action-sovereign')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('home-action-earn')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('home-action-protect')).not.toBeInTheDocument()
     unmount()
 
     vi.stubEnv('VITE_SOVEREIGN_ENABLED', 'true')
@@ -261,11 +263,15 @@ describe('Wallet screen', () => {
       )
 
       const predictCard = screen.getByTestId('home-action-predict')
-      const optionsCard = screen.getByTestId('home-action-sovereign')
-      expect(predictCard.compareDocumentPosition(optionsCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      const earnCard = screen.getByTestId('home-action-earn')
+      const protectCard = screen.getByTestId('home-action-protect')
+      expect(predictCard.compareDocumentPosition(earnCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(earnCard.compareDocumentPosition(protectCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(screen.queryByText(/Options/)).not.toBeInTheDocument()
 
-      await user.click(optionsCard)
+      await user.click(protectCard)
       expect(navigate).toHaveBeenCalledWith(Pages.Sovereign)
+      expect(getEarnProtectTab()).toBe('protect')
     } finally {
       vi.unstubAllEnvs()
     }

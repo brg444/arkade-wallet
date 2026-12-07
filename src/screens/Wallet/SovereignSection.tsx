@@ -14,9 +14,10 @@ import { useOptionsTranslation } from './Sovereign/english'
 import { NavigationContext, Pages } from '../../providers/navigation'
 import { WalletContext } from '../../providers/wallet'
 import { formatShare } from './Sovereign/format'
+import { setEarnProtectTab, type EarnProtectTab } from '../../lib/sovereign/tab'
 
 /**
- * Home's entry card into Sovereign Options (below PredictSection).
+ * Home's entries into Earn and Protect (below PredictSection).
  * Never opens Arkade/Nostr sockets and never runs 30s polling: reads active count
  * from localStorage and loads one cached 5-minute TTL Deribit preview lazily.
  */
@@ -76,8 +77,9 @@ export default function SovereignSection() {
 
   if (!enabled) return null
 
-  const open = () => {
+  const open = (tab: EarnProtectTab) => {
     hapticLight()
+    setEarnProtectTab(tab)
     navigate(Pages.Sovereign)
   }
 
@@ -86,29 +88,35 @@ export default function SovereignSection() {
   return (
     <section className='home-section'>
       <div className='home-section__header'>
-        <button type='button' className='predict-home__heading' onClick={open}>
-          <h2 className='home-section-label'>{t('sovereign.homeTitle')}</h2>
-          <Glyph name='chevronRight' size={18} strokeWidth={2} />
-        </button>
-      </div>
-      <button type='button' className='predict-home focusable' onClick={open} data-testid='home-action-sovereign'>
-        <span className='predict-well predict-well--tint' aria-hidden='true'>
-          <Glyph name='options' size={20} strokeWidth={2} />
-        </span>
-        <span className='flex min-w-0 flex-1 flex-col gap-0.5 text-left'>
-          <span className='predict-home__title'>{t('sovereign.homeCard')}</span>
-          <span className='predict-note' data-testid='home-sovereign-line'>
-            {line}
-          </span>
-        </span>
+        <h2 className='home-section-label'>{t('sovereign.title')}</h2>
         {activeCount > 0 ? (
           <span className='predict-tag predict-tag--won' data-testid='home-sovereign-active'>
             {t('sovereign.homeOpen', { count: activeCount })}
           </span>
-        ) : (
+        ) : null}
+      </div>
+      {(['earn', 'protect'] as const).map((tab) => (
+        <button
+          key={tab}
+          type='button'
+          className='predict-home focusable sovereign-home__row'
+          onClick={() => open(tab)}
+          data-testid={`home-action-${tab}`}
+        >
+          <span className='predict-well predict-well--tint' aria-hidden='true'>
+            <Glyph name={tab === 'earn' ? 'layers' : 'shield'} size={20} strokeWidth={2} />
+          </span>
+          <span className='flex min-w-0 flex-1 flex-col gap-0.5 text-left'>
+            <span className='predict-home__title'>
+              {tab === 'earn' ? t('sovereign.tabEarn') : t('sovereign.tabProtect')}
+            </span>
+            <span className='predict-note' data-testid={tab === 'earn' ? 'home-sovereign-line' : 'home-protect-line'}>
+              {tab === 'earn' ? line : t('sovereign.homeProtectLine')}
+            </span>
+          </span>
           <Glyph name='chevronRight' size={18} strokeWidth={2} className='sovereign-home__chev' />
-        )}
-      </button>
+        </button>
+      ))}
     </section>
   )
 }

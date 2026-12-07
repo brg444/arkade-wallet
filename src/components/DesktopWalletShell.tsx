@@ -11,6 +11,7 @@ import { OptionsContext } from '../providers/options'
 import { AspContext } from '../providers/asp'
 import { getPredictConfig } from '../lib/predict/constants'
 import { isSovereignEnabled } from '../lib/sovereign/storage'
+import { setEarnProtectTab, useEarnProtectTab, type EarnProtectTab } from '../lib/sovereign/tab'
 import UsersRound from '../icons/UsersRound'
 
 interface DesktopWalletShellProps {
@@ -29,6 +30,7 @@ export default function DesktopWalletShell({ logoVisible, page }: DesktopWalletS
   const sovereignEnabled = isSovereignEnabled(aspInfo.network)
   const predictActive = page === Pages.Predict
   const sovereignActive = page === Pages.Sovereign
+  const earnProtectTab = useEarnProtectTab()
   const activityActive = page === Pages.Activity || page === Pages.Transaction
   const contactsPage = page === Pages.Settings && option === SettingsOptions.Contacts
   const settingsActive = (page === Pages.Settings && !contactsPage) || page === Pages.Vtxos
@@ -44,8 +46,9 @@ export default function DesktopWalletShell({ logoVisible, page }: DesktopWalletS
     navigate(Pages.Predict)
   }
 
-  const goToSovereign = () => {
+  const goToEarnProtect = (tab: EarnProtectTab) => {
     hapticLight()
+    setEarnProtectTab(tab)
     navigate(Pages.Sovereign)
   }
 
@@ -94,20 +97,26 @@ export default function DesktopWalletShell({ logoVisible, page }: DesktopWalletS
             <span>{t('predict.title')}</span>
           </button>
         ) : null}
-        {sovereignEnabled ? (
-          <button
-            type='button'
-            className={
-              sovereignActive ? 'desktop-wallet-nav__item desktop-wallet-nav__item--active' : 'desktop-wallet-nav__item'
-            }
-            aria-current={sovereignActive ? 'page' : undefined}
-            data-testid='desktop-nav-sovereign'
-            onClick={goToSovereign}
-          >
-            <Glyph name='options' size={20} strokeWidth={1.8} />
-            <span>{t('sovereign.title')}</span>
-          </button>
-        ) : null}
+        {sovereignEnabled
+          ? (['earn', 'protect'] as const).map((tab) => {
+              const active = sovereignActive && earnProtectTab === tab
+              return (
+                <button
+                  key={tab}
+                  type='button'
+                  className={
+                    active ? 'desktop-wallet-nav__item desktop-wallet-nav__item--active' : 'desktop-wallet-nav__item'
+                  }
+                  aria-current={active ? 'page' : undefined}
+                  data-testid={`desktop-nav-${tab}`}
+                  onClick={() => goToEarnProtect(tab)}
+                >
+                  <Glyph name={tab === 'earn' ? 'layers' : 'shield'} size={20} strokeWidth={1.8} />
+                  <span>{tab === 'earn' ? t('sovereign.navEarn') : t('sovereign.navProtect')}</span>
+                </button>
+              )
+            })
+          : null}
         <button
           type='button'
           className={

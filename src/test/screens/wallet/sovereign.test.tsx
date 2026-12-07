@@ -4,6 +4,7 @@ import DesktopWalletShell from '../../../components/DesktopWalletShell'
 import type { UseSovereignResult } from '../../../hooks/useSovereign'
 import type { FirmQuote, OptionTerms, SurfacePoint } from '../../../lib/sovereign/adapter'
 import { getSovereignConfig } from '../../../lib/sovereign/config'
+import { getEarnProtectTab, setEarnProtectTab } from '../../../lib/sovereign/tab'
 import type { WalletSovereignPosition } from '../../../lib/sovereign/storage'
 import { AspContext } from '../../../providers/asp'
 import { Language } from '../../../lib/types'
@@ -149,6 +150,7 @@ function renderWithProviders(ui: JSX.Element, walletOverrides: Record<string, un
 describe('Sovereign Options screens & navigation', () => {
   beforeEach(() => {
     mockHookState = buildHookState()
+    setEarnProtectTab('earn')
   })
 
   afterEach(() => {
@@ -200,7 +202,8 @@ describe('Sovereign Options screens & navigation', () => {
         </AspContext.Provider>
       </NavigationContext.Provider>,
     )
-    expect(screen.queryByTestId('desktop-nav-sovereign')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('desktop-nav-earn')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('desktop-nav-protect')).not.toBeInTheDocument()
     unmount()
 
     vi.stubEnv('VITE_SOVEREIGN_ENABLED', 'true')
@@ -216,10 +219,15 @@ describe('Sovereign Options screens & navigation', () => {
       </NavigationContext.Provider>,
     )
 
-    const navBtn = screen.getByTestId('desktop-nav-sovereign')
-    expect(navBtn).toHaveTextContent('Options')
-    fireEvent.click(navBtn)
+    // Earn and Protect are entries of their own, never "Options"
+    expect(screen.getByTestId('desktop-nav-earn')).toHaveTextContent('Earn')
+    const protect = screen.getByTestId('desktop-nav-protect')
+    expect(protect).toHaveTextContent('Protect')
+    expect(screen.queryByText('Options')).not.toBeInTheDocument()
+    fireEvent.click(protect)
     expect(navigate).toHaveBeenCalledWith(Pages.Sovereign)
+    expect(getEarnProtectTab()).toBe('protect')
+    setEarnProtectTab('earn')
   })
 
   it('displays an explicit warning banner when backupPubkey conflicts with desk or oracle key', () => {
@@ -312,7 +320,10 @@ describe('Sovereign Options screens & navigation', () => {
     mockHookState = buildHookState({ surface: null, surfaceUnavailable: true })
     renderWithProviders(<Sovereign />)
 
+    expect(screen.getByRole('heading', { name: 'Earn', level: 1 })).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('sovereign-tab-protect'))
+    expect(screen.getByRole('heading', { name: 'Protect', level: 1 })).toBeInTheDocument()
+    expect(screen.queryByText(/\bOptions\b/)).not.toBeInTheDocument()
     expect(screen.getByTestId('sovereign-sentence')).toHaveTextContent(/^Protect .+ until .+, from .+ down to /)
     expect(screen.queryByTestId('sovereign-pick-cap')).not.toBeInTheDocument()
     expect(screen.getByTestId('sovereign-estimate')).toHaveTextContent(/unavailable/i)
