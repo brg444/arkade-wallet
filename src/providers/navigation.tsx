@@ -43,6 +43,7 @@ export enum Pages {
   WalletSwap,
   // appended, not alphabetical: page values are numeric
   Usdc,
+  Advance,
 }
 
 const ROOT_PAGES = new Set([Pages.Wallet])

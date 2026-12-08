@@ -26,6 +26,7 @@ const NotesRedeem = lazy(() => import('./Wallet/Notes/Redeem'))
 const NotesSuccess = lazy(() => import('./Wallet/Notes/Success'))
 const Predict = lazy(() => import('./Wallet/Predict/Index'))
 const Usdc = lazy(() => import('./Wallet/Usdc/Index'))
+const AdvancePage = lazy(() => import('./Wallet/Usdc/AdvancePage'))
 const WalletScan = lazy(() => import('./Wallet/Scan'))
 const WalletSwap = lazy(() => import('./Wallet/Swap/Index'))
 const Settings = lazy(() => import('./Settings/Index'))
@@ -112,6 +113,8 @@ export const pageComponent = (page: Pages): JSX.Element => {
       return <Unlock />
     case Pages.Usdc:
       return withSuspense(<Usdc />)
+    case Pages.Advance:
+      return withSuspense(<AdvancePage />)
     case Pages.Vtxos:
       return withSuspense(<Vtxos />)
     case Pages.Wallet:

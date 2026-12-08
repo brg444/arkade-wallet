@@ -271,3 +271,33 @@ export const executeSatoraSwap = async ({
   recordSwap(funded)
   return funded
 }
+
+export {
+  COLLATERAL_ADVANCE_MIN_VOID_AFTER_S,
+  CollateralAdvanceFundingUncertain,
+  CollateralAdvanceRejected,
+  DEFAULT_ADVANCE_BUFFER_BPS,
+  MAX_SATORA_FUNDING_WINDOW_S,
+  MIN_INTENT_TO_VHTLC_MARGIN_S,
+  MIN_VHTLC_COIN_EXPIRY_MARGIN_S,
+  SOVEREIGN_OPTION_INTENT_V2_PROGRAM_ID,
+  SOVEREIGN_OPTION_VAULT_V4_PROGRAM_ID,
+  UNFUNDED_RECHECK_WINDOW_S,
+  UNFUNDED_RECONCILE_GRACE_S,
+  computeAllInCostDisclosure,
+  deriveOptionIntentV2,
+  deriveOptionVaultV4,
+  executeCollateralAdvance,
+  reconcileCollateralAdvance,
+  verifyCollateralAdvanceQuote,
+  type AllInCostDisclosure,
+  type CollateralAdvanceChainState,
+  type CollateralAdvanceOutcome,
+  type CollateralAdvancePositionRecord,
+  type CollateralAdvancePositionStatus,
+  type CollateralAdvanceRequestParams,
+  type PinnedSovereignKeys,
+  type ReconcileCollateralAdvanceResult,
+  type SovereignCollateralQuote,
+  type VerifiedCollateralAdvance,
+} from './collateralAdvance'

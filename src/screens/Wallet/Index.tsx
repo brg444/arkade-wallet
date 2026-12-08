@@ -23,6 +23,7 @@ import AssetsSection, { useHomeAccountRows } from './AssetsSection'
 import AccountPickerSheet, { type AccountAction, useAccountAction } from './AccountPickerSheet'
 import { hasSpendable } from './accountSend'
 import PredictSection from './PredictSection'
+import AdvanceSection from './AdvanceSection'
 import RecentActivitySection from './RecentActivitySection'
 import ContactsSection from './ContactsSection'
 import { readContacts } from '../../lib/contacts'
@@ -199,6 +200,9 @@ export default function Wallet() {
               <PredictSection />
             </WalletStaggerChild>
           ) : null}
+          <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
+            <AdvanceSection />
+          </WalletStaggerChild>
           <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
             <RecentActivitySection />
           </WalletStaggerChild>

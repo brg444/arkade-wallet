@@ -21,6 +21,16 @@ interface ImportMetaEnv {
   readonly VITE_SATORA_API_URL?: string
   readonly VITE_USDC_HISTORY_URL?: string
   readonly VITE_USDC_HISTORY_API_KEY?: string
+  readonly VITE_SOVEREIGN_DESK_URL?: string
+  readonly VITE_SOVEREIGN_EMULATOR_URL?: string
+  readonly VITE_SOVEREIGN_EXECUTOR_URL?: string
+  readonly VITE_SOVEREIGN_DESK_PUBKEY?: string
+  readonly VITE_SOVEREIGN_DESKS?: string
+  readonly VITE_SOVEREIGN_ORACLE_PUBKEY?: string
+  readonly VITE_SOVEREIGN_ORACLE_B_PUBKEY?: string
+  readonly VITE_SOVEREIGN_ORACLE_C_PUBKEY?: string
+  readonly VITE_SOVEREIGN_BACKUP_PUBKEY?: string
+  readonly VITE_SOVEREIGN_EMULATOR_PUBKEY?: string
   // Add other env variables as needed
 }
 

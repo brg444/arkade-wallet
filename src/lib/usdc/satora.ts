@@ -163,6 +163,10 @@ export interface ToUsdcSwap {
   /** The Arkade address the wallet must send `fundSats` to. */
   vhtlcAddress: string
   fundSats: number
+  /** Locally verified Arkade VHTLC refund locktime (unix seconds). */
+  vhtlcRefundLocktimeSec?: number
+  /** Server-reported swap creation timestamp (unix seconds), used to bound Satora's funding acceptance window. */
+  swapCreatedAtSec?: number
 }
 
 /** What Satora created, for checking against the quote before funding. */
@@ -210,9 +214,15 @@ export const createToUsdcSwap = async (
     throw err
   }
   const now = Date.now()
+  const parsedCreatedMs = Date.parse(response.created_at)
+  const swapCreatedAtSec = Number.isFinite(parsedCreatedMs)
+    ? Math.floor(parsedCreatedMs / 1000)
+    : Math.floor(now / 1000)
   return {
     vhtlcAddress: response.btc_vhtlc_address,
     fundSats: Number(response.source_amount),
+    vhtlcRefundLocktimeSec: response.vhtlc_refund_locktime,
+    swapCreatedAtSec,
     record: {
       id: response.id,
       direction: 'toUsdc',

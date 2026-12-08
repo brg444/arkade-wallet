@@ -48,6 +48,8 @@ export interface UsdcSwapRecord {
   /** Sats for `toUsdc`, USDC base units for `toArkade`, as decimal strings. */
   sourceAmount: string
   targetAmount: string
+  /** Optional explicit minimum USDC output (6-decimal base units) enforced on Arbitrum claim (overrides default -2% floor when higher). */
+  minTargetAmount?: string
   /** Satora's raw status. */
   status: string
   /** Arkade address that receives Bitcoin, or refunds for `toUsdc`. */
@@ -191,6 +193,7 @@ export const mergeUsdcSwap = (existing: UsdcSwapRecord | undefined, incoming: Us
     counterparties: counterparties.length ? counterparties : undefined,
     arkadeTxid: incoming.arkadeTxid || existing.arkadeTxid || undefined,
     arkadeRefundTxid: incoming.arkadeRefundTxid || existing.arkadeRefundTxid || undefined,
+    minTargetAmount: existing.minTargetAmount ?? incoming.minTargetAmount,
     evmTerms: existing.evmTerms ?? incoming.evmTerms,
   }
 }
@@ -222,6 +225,20 @@ export const saveUsdcSwap = (record: UsdcSwapRecord): UsdcSwapRecord[] => {
   const next = [merged, ...stored.filter((existing) => existing.id !== record.id)].sort(
     (a, b) => b.createdAt - a.createdAt,
   )
+  localStorage.setItem(USDC_SWAPS_STORAGE_KEY, JSON.stringify(next))
+  notifyUsdcSwaps()
+  return next
+}
+
+/**
+ * Removes an unfunded swap from the local index (e.g. after `OptionIntentV2` cancel
+ * finalized so no funds ever reached Satora's VHTLC). Refuses to remove a funded swap.
+ */
+export const removeUnfundedUsdcSwap = (id: string): UsdcSwapRecord[] => {
+  const stored = loadUsdcSwaps()
+  const existing = stored.find((item) => item.id === id)
+  if (!existing || existing.funded) return stored
+  const next = stored.filter((item) => item.id !== id)
   localStorage.setItem(USDC_SWAPS_STORAGE_KEY, JSON.stringify(next))
   notifyUsdcSwaps()
   return next
@@ -281,7 +298,7 @@ export class SatoraSwapRejected extends Error {
   }
 }
 
-/** Empties and deletes Satora's own database. Never throws: a reset must finish. */
+/** Empties and deletes Satora's own database and collateral-advance records. Never throws: a reset must finish. */
 export const wipeSatoraData = async (): Promise<void> => {
   wipes += 1
   try {
@@ -290,6 +307,11 @@ export const wipeSatoraData = async (): Promise<void> => {
     // fall through to the delete below
   }
   forgetSatora?.()
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem('usdcCollateralAdvances')
+  } catch {
+    // storage may be unavailable during teardown
+  }
   if (typeof indexedDB !== 'undefined') indexedDB.deleteDatabase(SATORA_DATABASE_NAME)
 }
 

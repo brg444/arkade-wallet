@@ -745,7 +745,10 @@ export const claimVerifiedToUsdcSwap = async ({
   await verifyArbitrumHtlcActive(evmTerms, rpcUrl, nowSec)
 
   const reviewedTarget = UINT_STRING_RE.test(record.targetAmount) ? BigInt(record.targetAmount) : BigInt(0)
-  const minPayoutFloor = computeMinClaimOutput(reviewedTarget)
+  const defaultFloor = computeMinClaimOutput(reviewedTarget)
+  const explicitMinTarget =
+    record.minTargetAmount && UINT_STRING_RE.test(record.minTargetAmount) ? BigInt(record.minTargetAmount) : BigInt(0)
+  const minPayoutFloor = explicitMinTarget > defaultFloor ? explicitMinTarget : defaultFloor
   const { calls, minAmountOut } = await fetchVerifiedDexCalls(
     evmTerms,
     minPayoutFloor,

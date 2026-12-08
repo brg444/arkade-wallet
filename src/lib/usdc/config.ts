@@ -1,4 +1,4 @@
-import { fromRuntimeEnv, isMainnet } from '../constants'
+import { fromRuntimeEnv, getEmulatorPubkeyOverrideForNetwork, isMainnet } from '../constants'
 
 /**
  * Native Circle USDC on Arbitrum One: the only stablecoin rail this wallet
@@ -129,3 +129,142 @@ export const usdcAvailable = (network: string | undefined, walletHasMnemonic: bo
   fromRuntimeEnv(import.meta.env.VITE_USDC_ENABLED) === 'true' && !!network && isMainnet(network) && walletHasMnemonic
 
 export const explorerTxUrl = (hash: string): string => `${usdcConfig().explorerUrl}/tx/${hash}`
+
+export interface CollateralAdvanceConfig {
+  deskApiUrl?: string
+  emulatorUrl?: string
+  executorUrl?: string
+  deskPubkey?: string
+  oraclePubkey?: string
+  oracleBPubkey?: string
+  oracleCPubkey?: string
+  backupPubkey?: string
+  emulatorPubkey?: string
+}
+
+const cleanUrl = (value: string | undefined): string | undefined => {
+  const trimmed = value?.trim().replace(/\/+$/, '')
+  return trimmed && /^https?:\/\//i.test(trimmed) ? trimmed : undefined
+}
+
+const cleanHex64 = (value: string | undefined): string | undefined => {
+  const trimmed = value?.trim().toLowerCase()
+  return trimmed && /^[0-9a-f]{64}$/.test(trimmed) ? trimmed : undefined
+}
+
+const cleanCompressedPubkeyHex = (value: string | undefined): string | undefined => {
+  const trimmed = value?.trim().toLowerCase()
+  return trimmed && /^0[23][0-9a-f]{64}$/.test(trimmed) ? trimmed : undefined
+}
+
+export type SovereignNetwork = 'bitcoin' | 'mutinynet' | 'regtest' | 'testnet' | 'signet'
+
+export const normalizeSovereignNetwork = (network: string | undefined | null): SovereignNetwork => {
+  const clean = (network ?? '').trim().toLowerCase()
+  if (clean === 'bitcoin' || clean === 'mainnet') return 'bitcoin'
+  if (clean === 'regtest') return 'regtest'
+  if (clean === 'testnet') return 'testnet'
+  if (clean === 'signet') return 'signet'
+  return 'mutinynet'
+}
+
+const DEFAULT_SOVEREIGN_EMULATOR_URL: Record<SovereignNetwork, string> = {
+  bitcoin: 'https://emulator.arkade.computer',
+  mutinynet: 'https://emulator.mutinynet.arkade.sh',
+  regtest: 'http://127.0.0.1:7073',
+  testnet: 'https://emulator.mutinynet.arkade.sh',
+  signet: 'https://emulator.mutinynet.arkade.sh',
+}
+
+const DEFAULT_SOVEREIGN_EXECUTOR_URL: Record<SovereignNetwork, string> = {
+  bitcoin: 'https://executor.arkade.sh',
+  mutinynet: 'https://executor.mutinynet.arkade.sh',
+  regtest: 'http://127.0.0.1:7080',
+  testnet: 'https://executor.mutinynet.arkade.sh',
+  signet: 'https://executor.mutinynet.arkade.sh',
+}
+
+const firstDeskPubkeyFromList = (raw: string | undefined): string | undefined => {
+  if (!raw) return undefined
+  for (const part of raw.split(',')) {
+    const entry = part.trim()
+    if (!entry) continue
+    const sep = entry.indexOf(':')
+    const candidate = cleanHex64(sep > 0 ? entry.slice(sep + 1) : entry)
+    if (candidate) return candidate
+  }
+  return undefined
+}
+
+/**
+ * Provably unspendable NUMS x-only secp256k1 pubkeys (`sha256("sovereign:testnet:unused-oracle-b:0")`
+ * and `sha256("sovereign:testnet:unused-oracle-c:1")`) used on non-mainnet networks when backup
+ * DIA relayers are not configured. Mainnet (`bitcoin`) MUST always pin real backup oracle keys.
+ */
+export const TESTNET_UNUSED_ORACLE_B_PUBKEY = 'ac7af4600606284cdea4b5d4d47edc09dcfe99ef8ddf778548a17abb33cf21a9'
+export const TESTNET_UNUSED_ORACLE_C_PUBKEY = 'c64e76cee6211357e6da117fe514cd785ee5f7403723b281fedbd389aaa5dd29'
+
+export const collateralAdvanceConfig = (network?: SovereignNetwork): CollateralAdvanceConfig => {
+  const envExecutor = fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_EXECUTOR_URL)?.trim()
+  const isNonMainnet = Boolean(network && network !== 'bitcoin')
+  return {
+    deskApiUrl: cleanUrl(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_DESK_URL)),
+    emulatorUrl:
+      cleanUrl(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_EMULATOR_URL)) ??
+      (network ? DEFAULT_SOVEREIGN_EMULATOR_URL[network] : undefined),
+    executorUrl:
+      envExecutor === 'none'
+        ? undefined
+        : (cleanUrl(envExecutor) ?? (network ? DEFAULT_SOVEREIGN_EXECUTOR_URL[network] : undefined)),
+    deskPubkey:
+      cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_DESK_PUBKEY)) ??
+      firstDeskPubkeyFromList(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_DESKS)),
+    oraclePubkey: cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_ORACLE_PUBKEY)),
+    oracleBPubkey:
+      cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_ORACLE_B_PUBKEY)) ??
+      (isNonMainnet ? TESTNET_UNUSED_ORACLE_B_PUBKEY : undefined),
+    oracleCPubkey:
+      cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_ORACLE_C_PUBKEY)) ??
+      (isNonMainnet ? TESTNET_UNUSED_ORACLE_C_PUBKEY : undefined),
+    backupPubkey: cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_BACKUP_PUBKEY)),
+    emulatorPubkey:
+      fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_EMULATOR_PUBKEY)
+        ?.trim()
+        .toLowerCase() || undefined,
+  }
+}
+
+/**
+ * Resolve the wallet's locally pinned compressed Arkade emulator pubkey for `network`.
+ * Uses explicit `VITE_SOVEREIGN_EMULATOR_PUBKEY` when set, otherwise the wallet's
+ * compiled-in per-network pin (`getEmulatorPubkeyOverrideForNetwork`). Fails closed
+ * (`undefined`) if absent or malformed; NEVER trusts desk-reported emulator keys.
+ */
+export const resolvePinnedEmulatorPubkeyHex = (
+  network: SovereignNetwork,
+  cfg: CollateralAdvanceConfig = collateralAdvanceConfig(network),
+): string | undefined => {
+  if (cfg.emulatorPubkey !== undefined) {
+    return cleanCompressedPubkeyHex(cfg.emulatorPubkey)
+  }
+  return cleanCompressedPubkeyHex(getEmulatorPubkeyOverrideForNetwork(network))
+}
+
+/**
+ * True when Sovereign desk + emulator endpoints and all pinned V4 verification keys
+ * (desk, primary oracle, independent backup relayers B/C, backup key, and network emulator pin)
+ * are configured.
+ */
+export const collateralAdvanceAvailable = (cfg?: CollateralAdvanceConfig, network?: SovereignNetwork): boolean => {
+  const resolved = cfg ?? collateralAdvanceConfig(network)
+  return Boolean(
+    resolved.deskApiUrl &&
+      resolved.emulatorUrl &&
+      resolved.deskPubkey &&
+      resolved.oraclePubkey &&
+      resolved.oracleBPubkey &&
+      resolved.oracleCPubkey &&
+      resolved.backupPubkey &&
+      (network === undefined || resolvePinnedEmulatorPubkeyHex(network, resolved)),
+  )
+}

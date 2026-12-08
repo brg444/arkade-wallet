@@ -50,6 +50,7 @@ const DESKTOP_WALLET_PAGES = new Set([
   Pages.Settings,
   Pages.Transaction,
   Pages.Usdc,
+  Pages.Advance,
   Pages.Vtxos,
   Pages.Wallet,
   Pages.WalletSwap,

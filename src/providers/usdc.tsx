@@ -8,7 +8,14 @@ import {
 import { consoleError } from '../lib/logs'
 import { hasMnemonic } from '../lib/mnemonic'
 import { fetchUsdcTransfers, readUsdcBalance, type UsdcTransfer } from '../lib/usdc/chain'
-import { usdcAvailable } from '../lib/usdc/config'
+import type { CollateralAdvancePositionRecord } from '../lib/usdc/collateralAdvance'
+import {
+  COLLATERAL_ADVANCE_POSITIONS_KEY,
+  loadCollateralAdvancePositions,
+  needsCollateralAdvanceReconcile,
+  saveCollateralAdvancePosition,
+} from '../lib/usdc/collateralAdvanceStorage'
+import { collateralAdvanceConfig, normalizeSovereignNetwork, usdcAvailable } from '../lib/usdc/config'
 import { getUsdcSession, onUsdcSession, type UsdcSession } from '../lib/usdc/keys'
 import {
   USDC_SWAPS_STORAGE_KEY,
@@ -44,8 +51,10 @@ interface UsdcContextProps {
   syncing?: boolean
   transfers: UsdcTransfer[]
   swaps: UsdcSwapRecord[]
+  collateralPositions?: CollateralAdvancePositionRecord[]
   refresh: () => Promise<void>
   recordSwap: (record: UsdcSwapRecord) => void
+  recordCollateralPosition?: (record: CollateralAdvancePositionRecord) => void
 }
 
 export const UsdcContext = createContext<UsdcContextProps>({
@@ -56,8 +65,10 @@ export const UsdcContext = createContext<UsdcContextProps>({
   syncing: false,
   transfers: [],
   swaps: [],
+  collateralPositions: [],
   refresh: () => Promise.resolve(),
   recordSwap: () => {},
+  recordCollateralPosition: () => {},
 })
 
 export const UsdcProvider = ({ children }: { children: ReactNode }) => {
@@ -67,6 +78,8 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
   const [liveState, setLiveState] = useState<{ address: string; network: string; balance: bigint }>()
   const [transfers, setTransfers] = useState<UsdcTransfer[]>([])
   const [swaps, setSwaps] = useState<UsdcSwapRecord[]>(loadUsdcSwaps)
+  const [collateralPositions, setCollateralPositions] =
+    useState<CollateralAdvancePositionRecord[]>(loadCollateralAdvancePositions)
   const advancing = useRef(false)
   const reconciledFor = useRef<string>()
   const { authState, storedHome, svcWallet, wallet } = useContext(WalletContext)
@@ -74,6 +87,8 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
   const available = usdcAvailable(aspInfo.network, hasMnemonic() || Boolean(wallet.passkeyPrf))
   const liveAddress = available ? session?.address : undefined
   const arkServerUrl = aspInfo.url
+  const authStateRef = useRef(authState)
+  authStateRef.current = authState
 
   useEffect(
     () =>
@@ -86,7 +101,7 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     if (!session) {
-      // locked or reset: nothing of the account stays on screen, and a reset
+      // locked or reset: nothing of the Arbitrum account stays on screen, and a reset
       // has not emptied storage yet when this runs, so storage is not re-read
       setLiveState(undefined)
       setTransfers([])
@@ -96,6 +111,16 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
     }
     setSwaps(loadUsdcSwaps())
   }, [session])
+
+  // Collateral advance positions run on both mainnet (USD/Satora or BTC) and Mutinynet
+  // (Arkade USD asset or BTC, where no Arbitrum session exists). Hide only while locked.
+  useEffect(() => {
+    if (authState === 'locked') {
+      setCollateralPositions([])
+      return
+    }
+    setCollateralPositions(loadCollateralAdvancePositions())
+  }, [authState, session])
 
   // Persist the public USD deposit address once unlocked so USD Receive opens immediately during boot sync.
   useEffect(() => {
@@ -108,10 +133,13 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
     })
   }, [liveAddress, available, wallet.pubkey, aspInfo.network])
 
-  // another tab drove a swap forward
+  // another tab drove a swap or collateral position forward
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key === USDC_SWAPS_STORAGE_KEY && getUsdcSession()) setSwaps(loadUsdcSwaps())
+      if (event.key === COLLATERAL_ADVANCE_POSITIONS_KEY && authStateRef.current !== 'locked') {
+        setCollateralPositions(loadCollateralAdvancePositions())
+      }
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
@@ -191,6 +219,10 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
 
   const recordSwap = useCallback((record: UsdcSwapRecord) => {
     setSwaps(saveUsdcSwap(record))
+  }, [])
+
+  const recordCollateralPosition = useCallback((record: CollateralAdvancePositionRecord) => {
+    setCollateralPositions(saveCollateralAdvancePosition(record))
   }, [])
 
   // Serializes swap-driving and unlock reconcile across tabs (Web Locks) and
@@ -356,6 +388,61 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [session, available, hasPending, arkServerUrl, svcWallet, refresh, runExclusive])
 
+  // Reconciles any interrupted collateral-advance positions across reloads/crashes:
+  // marks filled vaults + linked Satora swaps funded, or executes permissionless cancelAuto
+  // past deadline strictly before forgetting an unfunded swap.
+  const hasPendingCollateral = collateralPositions.some((pos) => needsCollateralAdvanceReconcile(pos))
+  useEffect(() => {
+    const sovereignNet = normalizeSovereignNetwork(aspInfo.network)
+    const emulatorUrl = collateralAdvanceConfig(sovereignNet).emulatorUrl
+    if (!hasPendingCollateral || !arkServerUrl || !emulatorUrl || authState === 'locked') return
+    let cancelled = false
+    const reconcilePositions = async () => {
+      const generation = satoraWipeCount()
+      const { reconcileLiveCollateralAdvance } = await import('../lib/usdc/collateralAdvanceLive')
+      if (cancelled || satoraWipeCount() !== generation) return
+      const pending = loadCollateralAdvancePositions().filter((pos) => needsCollateralAdvanceReconcile(pos))
+      for (const pos of pending) {
+        if (cancelled || satoraWipeCount() !== generation) return
+        if (pos.swapId && isFunding(pos.swapId)) continue
+        try {
+          await reconcileLiveCollateralAdvance({
+            position: pos,
+            arkServerUrl,
+            emulatorUrl,
+            network: sovereignNet,
+            session: getUsdcSession(),
+            recordPosition: (updated) => {
+              if (satoraWipeCount() === generation) setCollateralPositions(saveCollateralAdvancePosition(updated))
+            },
+            recordSwap: (updated) => {
+              if (satoraWipeCount() === generation) setSwaps(saveUsdcSwap(updated))
+            },
+          })
+        } catch (err) {
+          consoleError(err, `failed to reconcile collateral advance ${pos.rfqId}`)
+        }
+      }
+    }
+    const tick = async () => {
+      try {
+        const ran = await runExclusive('skip', reconcilePositions)
+        if (ran && !cancelled) {
+          setCollateralPositions(loadCollateralAdvancePositions())
+          if (getUsdcSession()) setSwaps(loadUsdcSwaps())
+        }
+      } catch (err) {
+        consoleError(err, 'failed to drive collateral advance reconciliation')
+      }
+    }
+    tick()
+    const id = setInterval(tick, SWAP_POLL_MS)
+    return () => {
+      cancelled = true
+      clearInterval(id)
+    }
+  }, [hasPendingCollateral, arkServerUrl, aspInfo.network, authState, runExclusive])
+
   const value = useMemo(
     () => ({
       available,
@@ -365,10 +452,24 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
       syncing,
       transfers,
       swaps,
+      collateralPositions,
       refresh,
       recordSwap,
+      recordCollateralPosition,
     }),
-    [available, session, address, balance, syncing, transfers, swaps, refresh, recordSwap],
+    [
+      available,
+      session,
+      address,
+      balance,
+      syncing,
+      transfers,
+      swaps,
+      collateralPositions,
+      refresh,
+      recordSwap,
+      recordCollateralPosition,
+    ],
   )
 
   return <UsdcContext.Provider value={value}>{children}</UsdcContext.Provider>

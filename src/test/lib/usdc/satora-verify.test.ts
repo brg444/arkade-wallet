@@ -449,6 +449,30 @@ describe('Satora BTC -> USD verified claim preimage protection (#3)', () => {
     expect(decoded.args[7]).toBe(BigInt(94_000_000))
     expect(decoded.args[8].toLowerCase()).toBe(WALLET_ADDRESS.toLowerCase())
   })
+
+  it('enforces explicit record.minTargetAmount floor above the default -2% tolerance on Arbitrum claim', async () => {
+    const { record, storedSwap, nowSec } = makeClaimFixtures()
+    // Reviewed target is 95 USDC (default -2% floor = 93.1 USDC), but user was promised at least 94.5 USDC.
+    const recordWithFloor = { ...record, minTargetAmount: '94500000' }
+    const fetchMock = vi.fn(async (url: string | URL) => {
+      if (String(url).includes('dex-calldata/fund')) {
+        return new Response(
+          JSON.stringify({
+            estimated_amount_out: '94000000', // above 93.1 default floor, but below 94.5 promised minTargetAmount
+            payload: { kind: 'evm', calls: [{ target: DEX_ROUTER_ADDRESS, value: '0', data: '0x12345678' }] },
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: `0x${'0'.repeat(63)}1` }), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(
+      claimVerifiedToUsdcSwap({ storedSwap, record: recordWithFloor, destination: WALLET_ADDRESS, nowSec }),
+    ).rejects.toThrow(/below reviewed minimum/i)
+    expect(smartAccountMocks.sendUserOperation).not.toHaveBeenCalled()
+  })
 })
 
 describe('Satora USD -> BTC Permit2 & creation-term pinning (#15)', () => {

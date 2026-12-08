@@ -35,7 +35,9 @@ import { FiatContext } from '../../providers/fiat'
 import { FlowContext, emptyRecvInfo } from '../../providers/flow'
 import { NavigationContext, Pages } from '../../providers/navigation'
 import { buildConstantMarketSeries, buildCrossRatePoints, fetchHistoricalMarketData } from '../../lib/marketData'
-import { accountChartColorToken } from '../../lib/accountAssets'
+import { MUTINYNET_USDT_ASSET_ID, accountChartColorToken } from '../../lib/accountAssets'
+import { collateralAdvanceAvailable, normalizeSovereignNetwork } from '../../lib/usdc/config'
+import { AspContext } from '../../providers/asp'
 import { WalletContext } from '../../providers/wallet'
 import { useTranslation } from '../../providers/language'
 import { UsdcContext } from '../../providers/usdc'
@@ -68,6 +70,7 @@ const unavailableRow: PortfolioRow = {
 }
 
 export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string }) {
+  const { aspInfo } = useContext(AspContext)
   const { config } = useContext(ConfigContext)
   const { fromFiatAmount, toFiatAmount } = useContext(FiatContext)
   const { setRecvInfo, setSendInfo, setSwapFromAssetId } = useContext(FlowContext)
@@ -193,6 +196,16 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
     }
   }
 
+  const advanceNetwork = normalizeSovereignNetwork(aspInfo.network)
+  const showAdvanceAction =
+    (isBitcoin || row.assetId === MUTINYNET_USDT_ASSET_ID) &&
+    (collateralAdvanceAvailable(undefined, advanceNetwork) || (usdc.collateralPositions?.length ?? 0) > 0)
+
+  const handleAdvance = () => {
+    hapticLight()
+    navigate(Pages.Advance)
+  }
+
   const handleChartPress = useCallback(() => {
     if (prefersReduced) return
     hapticSubtle()
@@ -294,6 +307,16 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
                 <Glyph name='swap' size={17} strokeWidth={2} />
                 {t('wallet.swap')}
               </button>
+              {showAdvanceAction ? (
+                <button
+                  type='button'
+                  onClick={handleAdvance}
+                  className='home-section-action asset-detail-swap'
+                  data-testid='asset-detail-advance'
+                >
+                  {t('usdc.advanceAction')}
+                </button>
+              ) : null}
             </motion.div>
 
             <motion.section

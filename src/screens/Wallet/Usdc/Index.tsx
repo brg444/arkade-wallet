@@ -8,6 +8,7 @@ import { PrivacyAmount } from '../../../components/PrivacyAmount'
 import TokenLogo from '../../../components/TokenLogo'
 import { usePortfolioFiat, type PortfolioSource } from '../../../hooks/usePortfolioFiat'
 import { prettyFiatAmount } from '../../../lib/format'
+import { AspContext } from '../../../providers/asp'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
 import Glyph from '../../../icons/Glyph'
@@ -16,19 +17,21 @@ import { formatUsdBalance } from '../../../lib/usdc/amount'
 import { Currencies } from '../../../lib/types'
 import { NavigationContext, Pages, holdBackLayer } from '../../../providers/navigation'
 import { FlowContext } from '../../../providers/flow'
-import { USD_ACCOUNT_ID } from '../../../lib/usdc/config'
+import { USD_ACCOUNT_ID, collateralAdvanceAvailable, normalizeSovereignNetwork } from '../../../lib/usdc/config'
 import { useTranslation } from '../../../providers/language'
 import { UsdcContext } from '../../../providers/usdc'
 import { WalletContext } from '../../../providers/wallet'
 import HomeQuickActions from '../HomeQuickActions'
 import UsdcActivity from './Activity'
+import UsdcAdvance from './Advance'
 import UsdcReceive from './Receive'
 import UsdcSend from './Send'
 
-export type UsdcView = 'overview' | 'receive' | 'send'
+export type UsdcView = 'overview' | 'receive' | 'send' | 'advance'
 
 export default function Usdc() {
-  const { session, address, balance, refresh } = useContext(UsdcContext)
+  const { aspInfo } = useContext(AspContext)
+  const { session, address, balance, collateralPositions = [], refresh } = useContext(UsdcContext)
   const { authState, initialized } = useContext(WalletContext)
   const { config } = useContext(ConfigContext)
   const { fiatDecimals } = useContext(FiatContext)
@@ -86,6 +89,10 @@ export default function Usdc() {
   }
 
   if (view === 'send') return <UsdcSend back={back} />
+  if (view === 'advance') return <UsdcAdvance back={back} />
+
+  const advanceNetwork = normalizeSovereignNetwork(aspInfo.network)
+  const showAdvanceAction = collateralAdvanceAvailable(undefined, advanceNetwork) || collateralPositions.length > 0
 
   // sends go out from the account's own USDC; dollars held on Arkade send
   // from their own screen, one tap away in the breakdown
@@ -158,6 +165,19 @@ export default function Usdc() {
                 <Glyph name='swap' size={17} strokeWidth={2} />
                 {t('wallet.swap')}
               </button>
+              {showAdvanceAction ? (
+                <button
+                  type='button'
+                  onClick={() => {
+                    hapticLight()
+                    setView('advance')
+                  }}
+                  className='home-section-action asset-detail-swap'
+                  data-testid='usdc-action-advance'
+                >
+                  {t('usdc.advanceAction')}
+                </button>
+              ) : null}
             </div>
 
             {sources.length > 1 ? <UsdBreakdown sources={sources} total={total} onOpen={openSource} /> : null}
