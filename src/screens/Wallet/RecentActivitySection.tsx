@@ -11,7 +11,7 @@ import { useTranslation } from '../../providers/language'
  * Compact "Recent activity" module for the home screen.
  * Shows the most recent transactions with a View all link.
  */
-export default function RecentActivitySection() {
+export default function RecentActivitySection({ limit = 3 }: { limit?: number }) {
   const { txs } = useContext(WalletContext)
   const { navigate } = useContext(NavigationContext)
   const { t } = useTranslation()
@@ -41,7 +41,7 @@ export default function RecentActivitySection() {
         </button>
       </div>
       <div className='home-section__content'>
-        {empty ? <EmptyTxList /> : <TransactionsList mode='static' limit={3} />}
+        {empty ? <EmptyTxList /> : <TransactionsList mode='static' limit={limit} />}
       </div>
     </section>
   )

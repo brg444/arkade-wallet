@@ -20,6 +20,7 @@ import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import optionIntentV2ArtifactJson from './artifacts/option_intent_v2.artifact.json'
 import optionVaultV4ArtifactJson from './artifacts/option_vault_v4.artifact.json'
+import { isTestnetUnusedOracleKey } from './config'
 import type { CreatedSwapTerms, ToUsdcSwap, UsdcSwapQuote } from './satora'
 import { CLAIM_MIN_OUT_TOLERANCE_BPS, computeMinClaimOutput, MAX_VHTLC_REFUND_LOCKTIME_S } from './satoraVerify'
 import { beginCreatingSwap, beginFunding, endCreatingSwap, endFunding, type UsdcSwapRecord } from './swaps'
@@ -41,6 +42,8 @@ export const MIN_VHTLC_COIN_EXPIRY_MARGIN_S = 60 * 60
  * `clientfundedtoolate` and trap the advance until `vhtlc_refund_locktime`.
  */
 export const MAX_SATORA_FUNDING_WINDOW_S = 10 * 60
+/** Maximum allowed OptionIntentV2 deadline beyond `nowSec` in both BTC and USDC modes (10 minutes). */
+export const MAX_INTENT_DEADLINE_S = 10 * 60
 /** Default buffer below indicative advance (10 bps = 0.10%) to absorb live market ticks before bound pinning. */
 export const DEFAULT_ADVANCE_BUFFER_BPS = 10
 /** Grace period past `deadline` before an unfunded ambiguous attempt may be marked cancelled (15 minutes). */
@@ -428,6 +431,8 @@ export const computeAllInCostDisclosure = (input: {
   swapQuote?: UsdcSwapQuote | null
   /** Optional explicit user-requested minimum USDC output (6-decimal base units) enforced on Arbitrum claim. */
   minTargetUsdc?: bigint
+  /** Identifies the USD conversion rail so disclosure text never misattributes Mutinynet swaps to Satora. */
+  usdRail?: 'satora' | 'arkade'
 }): AllInCostDisclosure => {
   const {
     collateralSats,
@@ -439,6 +444,7 @@ export const computeAllInCostDisclosure = (input: {
     nowSec,
     swapQuote,
     minTargetUsdc,
+    usdRail = 'satora',
   } = input
   if (collateralSats <= COLLATERAL_ADVANCE_DUST_SATS) {
     throw new CollateralAdvanceRejected('collateral must exceed dust')
@@ -482,8 +488,10 @@ export const computeAllInCostDisclosure = (input: {
     effectiveReceivedUsd > 0 && strikeUsd > 0 ? ((strikeUsd / effectiveReceivedUsd) ** (1 / years) - 1) * 100 : 0
 
   const disclosureText = swapQuote
-    ? `Estimated USD payout includes option cost plus Satora fees and live Arbitrum DEX conversion (aborts if final payout falls more than ${Number(CLAIM_MIN_OUT_TOLERANCE_BPS) / 100}% below quote). Collateral settles in Bitcoin at expiry based on the fixing price; there is no dollar repayment path.`
-    : 'You receive the Bitcoin advance directly into your wallet. Collateral settles in Bitcoin at expiry based on the fixing price; there is no dollar repayment path.'
+    ? usdRail === 'arkade'
+      ? 'Estimated USD payout includes option cost plus the Arkade USD asset swap quote. Collateral settles in Bitcoin at expiry based on the fixing price; you never send dollars back.'
+      : `Estimated USD payout includes option cost plus Satora fees and live Arbitrum DEX conversion (aborts if final payout falls below your minimum or more than ${Number(CLAIM_MIN_OUT_TOLERANCE_BPS) / 100}% below quote). Collateral settles in Bitcoin at expiry based on the fixing price; you never send dollars back.`
+    : 'You receive the Bitcoin advance directly into your wallet. Collateral settles in Bitcoin at expiry based on the fixing price; you never send dollars back.'
 
   return {
     collateralSats,
@@ -566,6 +574,12 @@ export const verifyCollateralAdvanceQuote = (input: {
   const oraclePk = parseXOnlyHex(pinned.oraclePubkey, 'pinned oraclePubkey')
   const oracleBPk = parseXOnlyHex(pinned.oracleBPubkey, 'pinned oracleBPubkey')
   const oracleCPk = parseXOnlyHex(pinned.oracleCPubkey, 'pinned oracleCPubkey')
+  if (
+    pinned.network === 'bitcoin' &&
+    (isTestnetUnusedOracleKey(pinned.oracleBPubkey) || isTestnetUnusedOracleKey(pinned.oracleCPubkey))
+  ) {
+    throw new CollateralAdvanceRejected('mainnet requires real pinned backup oracle relayers, not testnet NUMS keys')
+  }
   const backupPk = parseXOnlyHex(pinned.backupPubkey, 'pinned backupPubkey')
 
   if (quote.solver_pubkey.toLowerCase() !== deskPkHex) {
@@ -642,7 +656,12 @@ export const verifyCollateralAdvanceQuote = (input: {
   ) {
     throw new CollateralAdvanceRejected('quote L1 exit delay mismatch')
   }
-  if (quote.valid_until <= nowSec || p.deadline <= nowSec + 15 || p.deadline >= p.expiry - 30) {
+  if (
+    quote.valid_until <= nowSec ||
+    p.deadline <= nowSec + 15 ||
+    p.deadline > nowSec + MAX_INTENT_DEADLINE_S ||
+    p.deadline >= p.expiry - 30
+  ) {
     throw new CollateralAdvanceRejected('quote deadline or validity window is unsafe')
   }
 
@@ -908,6 +927,8 @@ export const executeCollateralAdvance = async (input: {
   advanceBufferBps?: number
   /** Optional explicit minimum USDC payout (6-decimal base units) promised to the user and enforced on claim. */
   minTargetUsdc?: bigint
+  /** Optional minimum BTC advance (sats) verified before funding in BTC payout mode (prevents adverse quote slip). */
+  minPayoutSats?: bigint
   /** Maximum delay allowed between Satora swap creation and OptionIntentV2 deadline (default 10m). */
   maxFundingWindowSec?: number
   fundingCoins?: readonly FundingCoinSummary[]
@@ -954,6 +975,11 @@ export const executeCollateralAdvance = async (input: {
       expectedFinalExitDelaySec: input.expectedFinalExitDelaySec,
       fundingCoins: input.fundingCoins,
     })
+    if (input.minPayoutSats !== undefined && verified.payoutSats < input.minPayoutSats) {
+      throw new CollateralAdvanceRejected(
+        `desk BTC advance ${verified.payoutSats.toString()} sats fell below reviewed minimum ${input.minPayoutSats.toString()} sats`,
+      )
+    }
     if (input.registerAutoCancel) await input.registerAutoCancel(verified)
 
     let position = buildPositionRecord(verified, 'btc', undefined, input.nowSec() * 1000)
@@ -1090,6 +1116,11 @@ export const executeCollateralAdvance = async (input: {
         },
         fundingCoins: input.fundingCoins,
       })
+      if (input.minPayoutSats !== undefined && verified.payoutSats < input.minPayoutSats) {
+        throw new CollateralAdvanceRejected(
+          `desk BTC advance ${verified.payoutSats.toString()} sats fell below reviewed minimum ${input.minPayoutSats.toString()} sats`,
+        )
+      }
       if (input.registerAutoCancel) await input.registerAutoCancel(verified)
     } catch (err) {
       // Never funded: delete Satora record cleanly so unlock reconcile does not adopt it.

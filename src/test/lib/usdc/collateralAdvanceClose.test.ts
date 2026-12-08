@@ -1,4 +1,4 @@
-import { SingleKey, Transaction } from '@arkade-os/sdk'
+import { CSVMultisigTapscript, SingleKey, Transaction } from '@arkade-os/sdk'
 import { schnorr, secp256k1 } from '@noble/curves/secp256k1.js'
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import { base64 } from '@scure/base'
@@ -352,5 +352,85 @@ describe('collateralAdvanceClose (OptionVaultV4 cooperative early settle)', () =
     const persisted = loadCollateralAdvancePositions()
     expect(persisted[0]?.status).toBe('closed')
     expect(persisted[0]?.closeTxid).toBe(closeTxid)
+  })
+
+  it('Pass 3: uses live checkpointTapscriptHex with forfeitPubkeyHex verification and enforces close quote TTL', () => {
+    const f = buildCloseFixture()
+    const vaultScript = rebuildPositionVaultV4(f.position, f.pinned)
+    const forfeitKey = xOnlyFromByte(88)
+    const liveCheckpoint = CSVMultisigTapscript.encode({
+      pubkeys: [forfeitKey],
+      timelock: { value: BigInt(1024), type: 'seconds' },
+    })
+    const liveCheckpointHex = bytesToHex(liveCheckpoint.script)
+
+    // Sighash with live checkpointTapscript differs from fallback signerKey checkpoint
+    const tplFallback = buildOptionVaultV4CloseTemplate({
+      vaultScript,
+      vaultCoin: { txid: f.vaultTxid, vout: 0, value: f.collateralSats, prevTx: f.vaultTx.toBytes(true, true) },
+      holderAmountSats: BigInt(18_500_000),
+      writerAmountSats: BigInt(21_500_000),
+      holderPkScriptHex: f.position.userPkScriptHex,
+      writerPkScriptHex: f.position.writerPkScriptHex,
+      closeDeadline: f.nowSec + 30,
+      exitSec: f.position.exitSec,
+      serverKey: f.serverKey,
+    })
+    const tplLive = buildOptionVaultV4CloseTemplate({
+      vaultScript,
+      vaultCoin: { txid: f.vaultTxid, vout: 0, value: f.collateralSats, prevTx: f.vaultTx.toBytes(true, true) },
+      holderAmountSats: BigInt(18_500_000),
+      writerAmountSats: BigInt(21_500_000),
+      holderPkScriptHex: f.position.userPkScriptHex,
+      writerPkScriptHex: f.position.writerPkScriptHex,
+      closeDeadline: f.nowSec + 30,
+      exitSec: f.position.exitSec,
+      serverKey: f.serverKey,
+      checkpointTapscriptHex: liveCheckpointHex,
+      forfeitPubkeyHex: bytesToHex(forfeitKey),
+    })
+    expect(bytesToHex(calcArkadeCloseSighash(tplLive))).not.toBe(bytesToHex(calcArkadeCloseSighash(tplFallback)))
+
+    // Mismatched forfeitPubkeyHex fails closed
+    expect(() =>
+      buildOptionVaultV4CloseTemplate({
+        vaultScript,
+        vaultCoin: { txid: f.vaultTxid, vout: 0, value: f.collateralSats, prevTx: f.vaultTx.toBytes(true, true) },
+        holderAmountSats: BigInt(18_500_000),
+        writerAmountSats: BigInt(21_500_000),
+        holderPkScriptHex: f.position.userPkScriptHex,
+        writerPkScriptHex: f.position.writerPkScriptHex,
+        closeDeadline: f.nowSec + 30,
+        exitSec: f.position.exitSec,
+        serverKey: f.serverKey,
+        checkpointTapscriptHex: liveCheckpointHex,
+        forfeitPubkeyHex: bytesToHex(xOnlyFromByte(99)),
+      }),
+    ).toThrow(/forfeitPubkey/)
+
+    // Close quote TTL > 120s is rejected
+    expect(() =>
+      verifyCloseQuote({
+        raw: {
+          v: 1,
+          type: 'close_quote',
+          close_id: 'ee'.repeat(32),
+          rfq_id: f.position.rfqId,
+          valid_until: f.nowSec + 300,
+          close_deadline: f.nowSec + 300,
+          vault_txid: f.vaultTxid,
+          vault_vout: 0,
+          locked: f.collateralSats.toString(),
+          holder_amount: '18500000',
+          writer_amount: '21500000',
+          user_payout: '18500000',
+          solver_pubkey: f.pinned.deskPubkey,
+        },
+        expectedCloseId: 'ee'.repeat(32),
+        position: f.position,
+        pinned: f.pinned,
+        nowSec: f.nowSec,
+      }),
+    ).toThrow(/safe upper bound/i)
   })
 })

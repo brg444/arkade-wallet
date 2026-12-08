@@ -39,7 +39,8 @@ const pubFromByte = (b: number): Uint8Array => {
 const xOnlyHex = (b: number): string => bytesToHex(pubFromByte(b).subarray(1))
 
 const serverKey = pubFromByte(71).subarray(1)
-const userPk = pubFromByte(74).subarray(1)
+const userCompressedPk = pubFromByte(74)
+const userPk = userCompressedPk.subarray(1)
 const userVtxo = new DefaultVtxo.Script({
   pubKey: userPk,
   serverPubKey: serverKey,
@@ -174,7 +175,7 @@ const renderAdvance = ({
                   ...mockWalletContextValue,
                   balance: btcBalance,
                   svcWallet: mockSvcWallet as never,
-                  wallet: { ...mockWalletContextValue.wallet, pubkey: bytesToHex(userPk) },
+                  wallet: { ...mockWalletContextValue.wallet, pubkey: bytesToHex(userCompressedPk) },
                   reloadWallet,
                 }}
               >
@@ -527,7 +528,8 @@ describe('UsdcAdvance screen', () => {
     await openReview()
     expect(screen.getByTestId('collateral-advance-hero-label').textContent).toBe('You receive at least')
     expect(screen.getByTestId('collateral-advance-hero').textContent).toBe('$1,000.00')
-    expect(document.body.textContent).toMatch(/at least \$1,000\.00, or your Bitcoin back/i)
+    expect(document.body.textContent).toMatch(/at least \$1,000\.00, or your Bitcoin advance returns/i)
+    expect(document.body.textContent).not.toMatch(/\b(loan|borrow|borrowing|interest|repay|repayment)\b/i)
   })
 
   it('refuses amounts above the per-position cap before any quote is requested', async () => {
@@ -652,15 +654,12 @@ describe('UsdcAdvance screen', () => {
         updatedAt: Date.now(),
       },
     }))
-    const firmSwapQuote = { id: 'firm-ark-usd-1' }
-    const quoteExchange = vi.fn(async () => firmSwapQuote)
-    const acceptSwapQuote = vi.fn(async () => ({ id: 'swap-ark-usd-1' }))
+    const exchange = vi.fn(async () => ({ id: 'swap-ark-usd-1' }))
 
     renderAdvance({
       usdcSession: null,
       swapMarkets: [sampleMutinynetUsdMarket],
-      quoteExchange,
-      acceptSwapQuote,
+      exchange,
       overrides: {
         config: sampleConfig,
         fetchDeskInfo: async () => sampleDeskInfo,
@@ -673,18 +672,22 @@ describe('UsdcAdvance screen', () => {
     expect((screen.getByTestId('collateral-advance-amount') as HTMLInputElement).value).toBe('50')
     await openReview()
     expect(fetchPreviewQuote.mock.calls.every(([arg]) => arg.indicative === true)).toBe(true)
+    // Pass 3: compressed 66-hex wallet.pubkey must be normalized to 64-hex x-only in RFQ requests
+    expect(fetchPreviewQuote.mock.calls.every(([arg]) => arg.request.userPubkey === bytesToHex(userPk))).toBe(true)
     expect(screen.getByTestId('collateral-advance-hero-label').textContent).toBe('You receive about')
     expect(screen.getByTestId('collateral-advance-hero').textContent).toMatch(/^\$50\./)
+    expect(document.body.textContent).not.toMatch(
+      /\b(loan|borrow|borrowing|interest|repay|repayment|Satora|Arbitrum)\b/i,
+    )
 
     const confirmBtn = screen.getByTestId('collateral-advance-confirm')
     await waitFor(() => expect(confirmBtn).not.toBeDisabled())
     fireEvent.click(confirmBtn)
 
     await waitFor(() => expect(executeAdvance).toHaveBeenCalledTimes(1))
-    // Leg 1 settles BTC payout to wallet; Leg 2 converts payoutSats -> MUTINYNET_USDT_ASSET_ID via SwapsContext
+    // Leg 1 settles BTC payout to wallet; Leg 2 converts payoutSats -> MUTINYNET_USDT_ASSET_ID via SwapsContext.exchange
     expect(executeAdvance.mock.calls[0]?.[0].request.payoutMode).toBe('btc')
-    await waitFor(() => expect(quoteExchange).toHaveBeenCalledTimes(1))
-    expect(acceptSwapQuote).toHaveBeenCalledWith(firmSwapQuote)
+    await waitFor(() => expect(exchange).toHaveBeenCalledTimes(1))
   })
 
   it('passes explicit minTargetUsdc on mainnet Satora confirmation and supports early settle from Positions', async () => {

@@ -25,6 +25,7 @@ import {
   networks,
   P2A,
   PrevArkTxField,
+  RestArkProvider,
   RestIndexerProvider,
   setArkPsbtField,
   Transaction,
@@ -66,6 +67,8 @@ const UINT_RE = /^[0-9]+$/
 
 /** Positions cannot be cooperatively closed within 15 minutes of expiry (matches Sovereign `CLOSE_CUTOFF_S`). */
 export const COLLATERAL_CLOSE_CUTOFF_S = 900
+/** Maximum acceptable close_quote validity / packet-33 deadline TTL beyond now (prevents long-dated free option). */
+export const MAX_CLOSE_QUOTE_TTL_S = 120
 
 const enc = new TextEncoder()
 const ARKADE_SIGHASH_TAG_HASH = sha256(enc.encode('ArkadeTapSighash'))
@@ -426,6 +429,10 @@ export const buildOptionVaultV4CloseTemplate = (input: {
   closeDeadline: number
   exitSec: number
   serverKey: Uint8Array
+  /** Live Arkade server `checkpointTapscript` hex (commits to `forfeitPubkey` + checkpoint CSV delay). */
+  checkpointTapscriptHex?: string
+  /** Optional Arkade server `forfeitPubkey` hex to cross-check against `checkpointTapscriptHex`. */
+  forfeitPubkeyHex?: string
 }): { arkTx: Transaction; checkpointTx: Transaction } => {
   const fn = input.vaultScript.functionByName('close')
   if (!fn || !fn.arkadeScript) {
@@ -448,10 +455,23 @@ export const buildOptionVaultV4CloseTemplate = (input: {
   const condition = (fn.def.tapscript.witness ?? []).map((ref) =>
     arkade.witnessRefToBytes(ref, callArgs, input.vaultScript.args),
   )
-  const checkpoint = CSVMultisigTapscript.encode({
-    timelock: { value: BigInt(input.exitSec), type: 'seconds' },
-    pubkeys: [input.serverKey],
-  })
+  let checkpoint: CSVMultisigTapscript.Type
+  if (input.checkpointTapscriptHex?.trim()) {
+    const decoded = CSVMultisigTapscript.decode(hexToBytes(input.checkpointTapscriptHex.trim()))
+    if (input.forfeitPubkeyHex?.trim()) {
+      const expectedForfeit = input.forfeitPubkeyHex.trim().toLowerCase().slice(-64)
+      const pubkeys = decoded.params.pubkeys.map((pk) => bytesToHex(pk).toLowerCase())
+      if (pubkeys.length !== 1 || pubkeys[0] !== expectedForfeit) {
+        throw new CollateralAdvanceRejected('Arkade checkpointTapscript pubkey does not match forfeitPubkey')
+      }
+    }
+    checkpoint = decoded
+  } else {
+    checkpoint = CSVMultisigTapscript.encode({
+      timelock: { value: BigInt(input.exitSec), type: 'seconds' },
+      pubkeys: [input.serverKey],
+    })
+  }
   const { arkTx, checkpoints } = buildOffchainTx(
     [
       {
@@ -517,6 +537,9 @@ export const verifyCloseQuote = (input: {
   }
   if (!Number.isInteger(validUntil) || validUntil <= nowSec) {
     throw new CollateralAdvanceRejected('close_quote is already expired')
+  }
+  if (validUntil > nowSec + MAX_CLOSE_QUOTE_TTL_S || validUntil >= position.expiry) {
+    throw new CollateralAdvanceRejected('close_quote deadline window exceeds safe upper bound')
   }
   // V4 vaults MUST carry a packet-33 close_deadline bound to valid_until so signatures cannot be replayed later.
   if (!Number.isInteger(closeDeadline) || closeDeadline !== validUntil) {
@@ -606,6 +629,9 @@ export const requestCollateralAdvanceCloseQuote = async (input: {
   await assertIdentityMatchesPosition(input.identity, input.position)
 
   const now = (input.nowSec ?? (() => Math.floor(Date.now() / 1000)))()
+  if (!canEarlySettlePosition(input.position, now)) {
+    throw new CollateralAdvanceRejected('position is not eligible for early settlement')
+  }
   const closeId = (input.closeId ?? randomHex32()).toLowerCase()
   const authDigest = closeRequestAuthDigest({ closeId, rfqId: input.position.rfqId, timestamp: now })
   const authSig = bytesToHex(await input.identity.signMessage(authDigest, 'schnorr')).toLowerCase()
@@ -619,7 +645,7 @@ export const requestCollateralAdvanceCloseQuote = async (input: {
       type: 'close_request',
       close_id: closeId,
       rfq_id: input.position.rfqId,
-      user_pubkey: input.position.userPubkey.toLowerCase(),
+      user_pubkey: input.position.userPubkey.toLowerCase().slice(-64),
       timestamp: now,
       auth_sig: authSig,
     }),
@@ -647,6 +673,10 @@ export const executeCollateralAdvanceClose = async (input: {
   arkServerUrl: string
   arkServerPubkey: string
   network: PinnedSovereignKeys['network']
+  /** Live Arkade server `checkpointTapscript` hex (from `aspInfo.checkpointTapscript`). */
+  checkpointTapscriptHex?: string
+  /** Optional Arkade server `forfeitPubkey` hex (from `aspInfo.forfeitPubkey`) to verify checkpointTapscript. */
+  forfeitPubkeyHex?: string
   reportedDeskEmulatorKeyHex?: string
   config?: CollateralAdvanceConfig
   recordPosition?: (record: CollateralAdvancePositionRecord) => void
@@ -667,11 +697,22 @@ export const executeCollateralAdvanceClose = async (input: {
   })
   const nowSec = input.deps?.nowSec ?? (() => Math.floor(Date.now() / 1000))
   const now = nowSec()
-  if (now > input.quote.validUntil) {
+  if (!canEarlySettlePosition(input.position, now)) {
+    throw new CollateralAdvanceRejected('position is not eligible for early settlement')
+  }
+  if (now >= input.quote.validUntil) {
     throw new CollateralAdvanceRejected('early settle quote expired — request a fresh quote')
   }
   const vaultScript = rebuildPositionVaultV4(input.position, pinned)
   await assertIdentityMatchesPosition(input.identity, input.position)
+
+  let checkpointTapscriptHex = input.checkpointTapscriptHex?.trim() || undefined
+  let forfeitPubkeyHex = input.forfeitPubkeyHex?.trim() || undefined
+  if (!checkpointTapscriptHex && !input.deps?.indexer) {
+    const arkInfo = await new RestArkProvider(input.arkServerUrl).getInfo()
+    checkpointTapscriptHex = arkInfo.checkpointTapscript?.trim() || undefined
+    forfeitPubkeyHex = forfeitPubkeyHex ?? (arkInfo.forfeitPubkey?.trim() || undefined)
+  }
 
   const indexer: CollateralIndexerLike =
     input.deps?.indexer ?? (new RestIndexerProvider(input.arkServerUrl) as unknown as CollateralIndexerLike)
@@ -682,6 +723,7 @@ export const executeCollateralAdvanceClose = async (input: {
       !c.spentBy &&
       !c.settledBy &&
       !c.arkTxId &&
+      !c.isSwept &&
       !c.isUnrolled &&
       c.txid.toLowerCase() === input.quote.vaultTxid &&
       c.vout === input.quote.vaultVout &&
@@ -722,6 +764,8 @@ export const executeCollateralAdvanceClose = async (input: {
     closeDeadline: input.quote.closeDeadline,
     exitSec: input.position.exitSec,
     serverKey: pinned.serverKey,
+    checkpointTapscriptHex,
+    forfeitPubkeyHex,
   })
   const sighash = calcArkadeCloseSighash({ arkTx, checkpointTx })
   const userSig = bytesToHex(await input.identity.signMessage(sighash, 'schnorr')).toLowerCase()
@@ -757,6 +801,40 @@ export const executeCollateralAdvanceClose = async (input: {
   const closeTxid = String(body.close_txid ?? '').toLowerCase()
   if (!HEX64_RE.test(closeTxid)) {
     throw new CollateralAdvanceRejected('close_settled missing valid close_txid')
+  }
+  if (
+    String(body.holder_amount ?? '') !== input.quote.holderAmountSats.toString() ||
+    String(body.writer_amount ?? '') !== input.quote.writerAmountSats.toString()
+  ) {
+    throw new CollateralAdvanceRejected('close_settled payout amounts do not match signed quote')
+  }
+  // Confirm closeTxid landed on Arkade before marking closed (skip only for minimal unit-test mocks).
+  if (!input.deps?.indexer) {
+    let confirmed = false
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const check = await indexer.getVirtualTxs([closeTxid]).catch(() => ({ txs: [] }))
+      if ((check.txs ?? []).length > 0) {
+        confirmed = true
+        break
+      }
+      const latestVault = await getAllScriptVtxos(indexer, input.position.vaultPkScriptHex.toLowerCase()).catch(
+        () => [],
+      )
+      const spent = latestVault.some(
+        (c) =>
+          c.txid.toLowerCase() === input.quote.vaultTxid &&
+          c.vout === input.quote.vaultVout &&
+          Boolean(c.isSpent || c.spentBy || c.settledBy || c.arkTxId),
+      )
+      if (spent) {
+        confirmed = true
+        break
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 400))
+    }
+    if (!confirmed) {
+      throw new CollateralAdvanceRejected('early settle transaction was not confirmed on Arkade indexer')
+    }
   }
   const closedAt = nowSec() * 1000
   const updated: CollateralAdvancePositionRecord = {

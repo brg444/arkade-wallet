@@ -23,11 +23,10 @@ import { UsdcContext } from '../../../providers/usdc'
 import { WalletContext } from '../../../providers/wallet'
 import HomeQuickActions from '../HomeQuickActions'
 import UsdcActivity from './Activity'
-import UsdcAdvance from './Advance'
 import UsdcReceive from './Receive'
 import UsdcSend from './Send'
 
-export type UsdcView = 'overview' | 'receive' | 'send' | 'advance'
+export type UsdcView = 'overview' | 'receive' | 'send'
 
 export default function Usdc() {
   const { aspInfo } = useContext(AspContext)
@@ -89,7 +88,6 @@ export default function Usdc() {
   }
 
   if (view === 'send') return <UsdcSend back={back} />
-  if (view === 'advance') return <UsdcAdvance back={back} />
 
   const advanceNetwork = normalizeSovereignNetwork(aspInfo.network)
   const showAdvanceAction = collateralAdvanceAvailable(undefined, advanceNetwork) || collateralPositions.length > 0
@@ -170,7 +168,7 @@ export default function Usdc() {
                   type='button'
                   onClick={() => {
                     hapticLight()
-                    setView('advance')
+                    navigate(Pages.Advance)
                   }}
                   className='home-section-action asset-detail-swap'
                   data-testid='usdc-action-advance'

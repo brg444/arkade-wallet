@@ -25,6 +25,7 @@ const NotesForm = lazy(() => import('./Wallet/Notes/Form'))
 const NotesRedeem = lazy(() => import('./Wallet/Notes/Redeem'))
 const NotesSuccess = lazy(() => import('./Wallet/Notes/Success'))
 const Predict = lazy(() => import('./Wallet/Predict/Index'))
+const Sovereign = lazy(() => import('./Wallet/Sovereign/Index'))
 const Usdc = lazy(() => import('./Wallet/Usdc/Index'))
 const AdvancePage = lazy(() => import('./Wallet/Usdc/AdvancePage'))
 const WalletScan = lazy(() => import('./Wallet/Scan'))
@@ -93,6 +94,8 @@ export const pageComponent = (page: Pages): JSX.Element => {
       return withSuspense(<NotesSuccess />)
     case Pages.Predict:
       return withSuspense(<Predict />)
+    case Pages.Sovereign:
+      return withSuspense(<Sovereign />)
     case Pages.ReceiveQRCode:
       return withSuspense(<ReceiveQRCode />)
     case Pages.ReceiveSuccess:

@@ -8,26 +8,31 @@ interface SheetModalProps {
   isOpen: boolean
   onClose: () => void
   labelledBy?: string
+  dismissible?: boolean
 }
 
-export default function SheetModal({ children, isOpen, onClose, labelledBy }: SheetModalProps) {
+export default function SheetModal({ children, isOpen, onClose, labelledBy, dismissible = true }: SheetModalProps) {
   const close = useRef(onClose)
   close.current = onClose
+  const canDismiss = useRef(dismissible)
+  canDismiss.current = dismissible
 
   useEffect(() => {
     if (!isOpen) return
-    return holdBackLayer(() => close.current())
+    return holdBackLayer(() => {
+      if (canDismiss.current) close.current()
+    })
   }, [isOpen])
 
   const handleOpenChange = (open: boolean) => {
-    if (!open) {
+    if (!open && dismissible) {
       hapticLight()
       onClose()
     }
   }
 
   return (
-    <Drawer open={isOpen} onOpenChange={handleOpenChange}>
+    <Drawer open={isOpen} onOpenChange={handleOpenChange} dismissible={dismissible}>
       <DrawerContent className='mx-auto max-w-[640px]' aria-labelledby={labelledBy}>
         <div className='w-full px-4 pt-3 pb-5'>{children}</div>
       </DrawerContent>

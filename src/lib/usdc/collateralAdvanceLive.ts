@@ -49,6 +49,7 @@ import { saveCollateralAdvancePosition } from './collateralAdvanceStorage'
 import {
   USDC_DECIMALS,
   collateralAdvanceConfig,
+  isTestnetUnusedOracleKey,
   resolvePinnedEmulatorPubkeyHex,
   type CollateralAdvanceConfig,
 } from './config'
@@ -273,6 +274,8 @@ export const quoteArkadeUsdAssetSwap = (input: {
   usdAssetId: string
   sats: bigint
   spotUsd: number
+  carrierSats?: bigint
+  safetyBps?: number
 }): ArkadeUsdSwapPlan | null => {
   if (!(input.sats > BigInt(0)) || !Number.isFinite(input.spotUsd) || !(input.spotUsd > 0)) return null
   const found = findMarket([...input.markets], BTC_ASSET_ID, input.usdAssetId)
@@ -283,12 +286,33 @@ export const quoteArkadeUsdAssetSwap = (input: {
     give,
     giveAmount: input.sats,
     feedValue: input.spotUsd,
+    ...(input.carrierSats !== undefined ? { carrierSats: input.carrierSats } : {}),
     ...QUOTE_OPTIONS,
+    ...(input.safetyBps !== undefined ? { safetyBps: input.safetyBps } : {}),
   })
-  const limits = sideLimits(market, give)
+  const giveLimits = sideLimits(market, give)
+  const receiveSide: Side = give === 'base' ? 'quote' : 'base'
+  const receiveLimits = sideLimits(market, receiveSide)
   const targetDecimals = give === 'base' ? market.quote_asset.decimals : market.base_asset.decimals
   const targetAmount = normalizeAssetMinorUnits(plan.receive.atomic, targetDecimals, USDC_DECIMALS)
   const feeSats = Math.ceil((Number(input.sats) * market.fee_bps) / 10_000)
+
+  let minSats = giveLimits?.min ?? BigInt(1_000)
+  let maxSats = giveLimits?.max ?? BigInt(100_000_000)
+  if (receiveLimits?.max && receiveLimits.max > BigInt(0)) {
+    const maxReceiveUsd = Number(normalizeAssetMinorUnits(receiveLimits.max, targetDecimals, USDC_DECIMALS)) / 1e6
+    const maxReceiveSats = BigInt(Math.floor((maxReceiveUsd / input.spotUsd) * 1e8))
+    if (maxReceiveSats > BigInt(0) && maxReceiveSats < maxSats) maxSats = maxReceiveSats
+  }
+  if (receiveLimits?.min && receiveLimits.min > BigInt(0)) {
+    const minReceiveUsd = Number(normalizeAssetMinorUnits(receiveLimits.min, targetDecimals, USDC_DECIMALS)) / 1e6
+    const minReceiveSats = BigInt(Math.ceil((minReceiveUsd / input.spotUsd) * 1e8))
+    if (minReceiveSats > minSats) minSats = minReceiveSats
+  }
+  if (!plan.limits.withinLimits && input.sats <= maxSats) {
+    maxSats = input.sats > BigInt(1) ? input.sats - BigInt(1) : BigInt(0)
+  }
+
   return {
     market,
     give,
@@ -296,8 +320,8 @@ export const quoteArkadeUsdAssetSwap = (input: {
     quote: {
       sourceAmount: input.sats,
       targetAmount,
-      minSats: limits?.min ?? BigInt(1_000),
-      maxSats: limits?.max ?? BigInt(100_000_000),
+      minSats,
+      maxSats,
       feeSats,
     },
   }
@@ -566,10 +590,14 @@ export const cancelCollateralAdvanceIntentLive = async (
       })()
 
   if (!client.emulatorKey) throw new Error('Arkade emulator key unavailable for cancel')
+  const pinnedEmulatorHex = resolvePinnedEmulatorPubkeyHex(opts.network)
+  if (!opts.connectClient && pinnedEmulatorHex && bytesToHex(client.emulatorKey).toLowerCase() !== pinnedEmulatorHex) {
+    throw new CollateralAdvanceRejected('Arkade emulator key during cancel does not match wallet pin')
+  }
   const serverKey = xOnlyBytes(client.serverKey)
   const intentProgram = arkade.programFromArtifact(optionIntentV2ArtifactJson as unknown as arkade.ContractArtifact)
   const intent = client.contract(intentProgram, {
-    userPk: hexToBytes(position.userPubkey),
+    userPk: hexToBytes(position.userPubkey.toLowerCase().slice(-64)),
     'userScript.program': hexToBytes(position.userPkScriptHex.slice(4)),
     'userScript.version': BigInt(1),
     'solverScript.program': hexToBytes(position.writerPkScriptHex.slice(4)),
@@ -587,6 +615,13 @@ export const cancelCollateralAdvanceIntentLive = async (
     exit: bip68ExitSequence(BigInt(position.exitSec)),
     server: serverKey,
   })
+  const rebuiltIntentScript = (intent as unknown as { pkScript?: Uint8Array }).pkScript
+  if (
+    rebuiltIntentScript &&
+    bytesToHex(rebuiltIntentScript).toLowerCase() !== position.intentPkScriptHex.toLowerCase()
+  ) {
+    throw new CollateralAdvanceRejected('rebuilt OptionIntentV2 script does not match stored position')
+  }
 
   const spendableVtxos = await getAllScriptVtxos(indexer, position.intentPkScriptHex.toLowerCase(), true)
   const coins = spendableVtxos.filter((c) => !isCoinSpentLike(c) && BigInt(c.value) > COLLATERAL_ADVANCE_DUST_SATS)
@@ -775,6 +810,12 @@ export const resolvePinnedSovereignKeys = (input: {
   if (!cfg.deskPubkey || !cfg.oraclePubkey || !cfg.oracleBPubkey || !cfg.oracleCPubkey || !cfg.backupPubkey) {
     throw new CollateralAdvanceRejected('Sovereign V4 pinned keys are not fully configured')
   }
+  if (
+    network === 'bitcoin' &&
+    (isTestnetUnusedOracleKey(cfg.oracleBPubkey) || isTestnetUnusedOracleKey(cfg.oracleCPubkey))
+  ) {
+    throw new CollateralAdvanceRejected('mainnet requires real pinned backup oracle relayers, not testnet NUMS keys')
+  }
   const cleanServer = arkServerPubkey.trim().toLowerCase()
   if (!/^[0-9a-f]{64,66}$/.test(cleanServer)) {
     throw new CollateralAdvanceRejected('invalid Arkade server pubkey')
@@ -819,6 +860,7 @@ export const runLiveCollateralAdvance = async (input: {
   config?: CollateralAdvanceConfig
   advanceBufferBps?: number
   minTargetUsdc?: bigint
+  minPayoutSats?: bigint
   recordSwap: (record: UsdcSwapRecord) => void
   recordPosition?: (record: CollateralAdvancePositionRecord) => void
   onStage?: (stage: 'quoting' | 'verifying' | 'funding' | 'waiting_fill' | 'cancelling') => void
@@ -904,6 +946,7 @@ export const runLiveCollateralAdvance = async (input: {
     expectedFinalExitDelaySec: expectedFinalExitDelayForNetwork(input.network),
     advanceBufferBps: input.advanceBufferBps,
     minTargetUsdc: input.minTargetUsdc,
+    minPayoutSats: input.minPayoutSats,
     fundingCoins,
     requestQuote: async ({ payoutPkScript, payoutAmount, minCoinExpiry, indicative }) => {
       input.onStage?.('quoting')
@@ -1025,7 +1068,9 @@ export const reconcileLiveCollateralAdvance = async (input: {
       await input.deps.forgetSwap(swapId)
       return
     }
-    if (!input.session) return
+    if (!input.session) {
+      throw new Error('USD account session is locked; retry swap cleanup once unlocked')
+    }
     const satoraMod = await import('./satora')
     const client = await satoraMod.satoraClient(input.session, input.arkServerUrl)
     await satoraMod.forgetUnfundedSwap(client, swapId)

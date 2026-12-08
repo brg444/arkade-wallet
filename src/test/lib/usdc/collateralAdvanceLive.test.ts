@@ -49,7 +49,9 @@ import {
 import {
   TESTNET_UNUSED_ORACLE_B_PUBKEY,
   TESTNET_UNUSED_ORACLE_C_PUBKEY,
+  collateralAdvanceAvailable,
   collateralAdvanceConfig,
+  normalizeSovereignNetwork,
 } from '../../../lib/usdc/config'
 import { loadUsdcSwaps, saveUsdcSwap, wipeSatoraData } from '../../../lib/usdc/swaps'
 
@@ -766,8 +768,23 @@ describe('collateralAdvanceLive adapters', () => {
     expect(planned).not.toBeNull()
     expect(planned!.quote.sourceAmount).toBe(BigInt(100_000))
     expect(Number(planned!.quote.targetAmount) / 1e6).toBeCloseTo(47.95, 1)
-    expect(planned!.quote.minSats).toBe(BigInt(1_000))
-    expect(planned!.quote.maxSats).toBe(BigInt(100_000_000))
+    // Receive-side limits ($1 min, $630 max at $48,000/BTC) tighten BTC bounds
+    expect(planned!.quote.minSats).toBe(BigInt(2_084))
+    expect(planned!.quote.maxSats).toBe(BigInt(1_312_500))
+
+    // Pass 3: normalizeSovereignNetwork fails closed on empty/unknown network and mainnet rejects NUMS oracle keys
+    expect(normalizeSovereignNetwork('')).toBeUndefined()
+    expect(normalizeSovereignNetwork('unknown-net')).toBeUndefined()
+    expect(
+      collateralAdvanceAvailable(
+        {
+          ...f.config,
+          oracleBPubkey: TESTNET_UNUSED_ORACLE_B_PUBKEY,
+          oracleCPubkey: TESTNET_UNUSED_ORACLE_C_PUBKEY,
+        },
+        'bitcoin',
+      ),
+    ).toBe(false)
 
     let sentIndicative: boolean | undefined
     await fetchDeskCollateralQuote({

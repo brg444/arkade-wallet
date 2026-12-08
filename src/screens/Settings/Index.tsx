@@ -8,10 +8,11 @@ import Vtxos from './Vtxos'
 import NotesForm from '../Wallet/Notes/Form'
 import Server from './Server'
 import Support from './Support'
-import { OptionsContext } from '../../providers/options'
+import { OptionsContext, options } from '../../providers/options'
+import { useIsDesktop } from '../../hooks/useIsDesktop'
 import SettingsMenu from './Menu'
 import Logs from './Logs'
-import { SettingsOptions } from '../../lib/types'
+import { SettingsOptions, SettingsSections } from '../../lib/types'
 import Advanced from './Advanced'
 import Display from './Display'
 import Theme from './Theme'
@@ -82,8 +83,40 @@ function settingsContent(option: SettingsOptions): JSX.Element {
   }
 }
 
+/** The setting a desktop window shows beside the menu before one is picked. */
+export const DESKTOP_DEFAULT_SETTING = SettingsOptions.Display
+
+/** Settings the menu lists itself, as opposed to the ones reached from inside another. */
+export const isTopSetting = (option: SettingsOptions): boolean =>
+  options.some(
+    (o) => o.option === option && (o.section === SettingsSections.General || o.section === SettingsSections.Security),
+  )
+
 export default function Settings() {
   const { option, direction } = useContext(OptionsContext)
+  const desktop = useIsDesktop()
+
+  // Contacts has a page of its own on a desktop window, the list beside the contact
+  if (desktop && option === SettingsOptions.Contacts) return <Contacts />
+
+  if (desktop) {
+    const shown = option === SettingsOptions.Menu ? DESKTOP_DEFAULT_SETTING : option
+    return (
+      // a desktop window keeps the menu beside whichever setting is open
+      <div className='settings-desk' data-testid='settings-desk'>
+        <aside className='settings-desk__menu'>
+          <SettingsMenu />
+        </aside>
+        <section
+          className={isTopSetting(shown) ? 'settings-desk__detail settings-desk__detail--top' : 'settings-desk__detail'}
+        >
+          <SettingsPageTransition direction={direction} optionKey={String(shown)}>
+            {settingsContent(shown)}
+          </SettingsPageTransition>
+        </section>
+      </div>
+    )
+  }
 
   return (
     <SettingsPageTransition direction={direction} optionKey={String(option)}>

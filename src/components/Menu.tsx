@@ -1,7 +1,8 @@
 import { useContext } from 'react'
 import ArrowIcon from '../icons/Arrow'
-import { Option, OptionsContext } from '../providers/options'
-import { SettingsOptions } from '../lib/types'
+import { Option, OptionsContext, options } from '../providers/options'
+import { useIsDesktop } from '../hooks/useIsDesktop'
+import { SettingsOptions, SettingsSections } from '../lib/types'
 import FlexCol from './FlexCol'
 import { hapticSubtle } from '../lib/haptics'
 import { cn } from '@/lib/utils'
@@ -13,8 +14,20 @@ interface MenuProps {
   styled?: boolean
 }
 
+/** The menu row an open setting belongs to, so the menu beside it on a desktop window can mark it. */
+function menuRowFor(option: SettingsOptions): SettingsOptions {
+  if (option === SettingsOptions.Menu) return SettingsOptions.Display
+  if (option === SettingsOptions.Password) return SettingsOptions.Lock
+  const section = options.find((o) => o.option === option)?.section
+  if (section === SettingsSections.Display) return SettingsOptions.Display
+  if (section === SettingsSections.Advanced) return SettingsOptions.Advanced
+  return option
+}
+
 export default function Menu({ rows, styled }: MenuProps) {
-  const { setOption } = useContext(OptionsContext)
+  const { option: current, setOption } = useContext(OptionsContext)
+  const desktop = useIsDesktop()
+  const marked = desktop ? menuRowFor(current) : undefined
   const { navigate } = useContext(NavigationContext)
   const { language } = useLanguage()
 
@@ -33,6 +46,7 @@ export default function Menu({ rows, styled }: MenuProps) {
         <button
           type='button'
           onClick={() => selectOption(option)}
+          aria-current={marked === option ? 'page' : undefined}
           className={cn('settings-row', option === SettingsOptions.Reset && 'settings-row--danger')}
           key={option}
         >

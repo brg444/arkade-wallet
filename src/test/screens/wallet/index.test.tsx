@@ -1,3 +1,4 @@
+import { getEarnProtectTab } from '../../../lib/sovereign/tab'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -226,5 +227,53 @@ describe('Wallet screen', () => {
     expect(within(recentSection).getByText(/Higher than \$95,000\.00/)).toBeInTheDocument()
     expect(within(recentSection).queryByText('Sent')).not.toBeInTheDocument()
     expect(within(recentSection).queryByText('Received')).not.toBeInTheDocument()
+  })
+
+  it('hides the Sovereign Options card by default when unpinned and renders it below Predict when enabled', async () => {
+    const user = userEvent.setup()
+    const navigate = vi.fn()
+
+    const { unmount } = render(
+      <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate }}>
+        <AspContext.Provider
+          value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+        >
+          <SwapsContext.Provider value={{ swapAvailable: true, swaps: [] } as any}>
+            <Wallet />
+          </SwapsContext.Provider>
+        </AspContext.Provider>
+      </NavigationContext.Provider>,
+    )
+    expect(screen.queryByTestId('home-action-earn')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('home-action-protect')).not.toBeInTheDocument()
+    unmount()
+
+    vi.stubEnv('VITE_SOVEREIGN_ENABLED', 'true')
+    try {
+      render(
+        <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate }}>
+          <AspContext.Provider
+            value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+          >
+            <SwapsContext.Provider value={{ swapAvailable: true, swaps: [] } as any}>
+              <Wallet />
+            </SwapsContext.Provider>
+          </AspContext.Provider>
+        </NavigationContext.Provider>,
+      )
+
+      const predictCard = screen.getByTestId('home-action-predict')
+      const earnCard = screen.getByTestId('home-action-earn')
+      const protectCard = screen.getByTestId('home-action-protect')
+      expect(predictCard.compareDocumentPosition(earnCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(earnCard.compareDocumentPosition(protectCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(screen.queryByText(/Options/)).not.toBeInTheDocument()
+
+      await user.click(protectCard)
+      expect(navigate).toHaveBeenCalledWith(Pages.Sovereign)
+      expect(getEarnProtectTab()).toBe('protect')
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })

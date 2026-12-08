@@ -1,3 +1,4 @@
+import type { Tx } from '../../lib/types'
 import { useContext, useEffect, useState, useSyncExternalStore } from 'react'
 import Button from '../../components/Button'
 import ButtonsOnBottom from '../../components/ButtonsOnBottom'
@@ -52,9 +53,14 @@ import {
   AlertDialogTitle,
 } from '../../components/ui/alert-dialog'
 
-export default function Transaction() {
+/**
+ * `embedded` shows it in desktop Activity's detail pane, under that page's own title. That pane
+ * passes the row as `row`, so its first render already shows it rather than whatever the flow held.
+ */
+export default function Transaction({ embedded = false, row }: { embedded?: boolean; row?: Tx }) {
   const { utxoTxsAllowed, vtxoTxsAllowed } = useContext(LimitsContext)
-  const { txInfo } = useContext(FlowContext)
+  const { txInfo: flowTx } = useContext(FlowContext)
+  const txInfo = row ?? flowTx
   const { cancelSwap, recoverSwap, swaps } = useContext(SwapsContext)
   const { aspInfo, calcBestMarketHour } = useContext(AspContext)
   const { assetMetadataCache, isVerifiedAsset, settlePreconfirmed, vtxos, vtxoManager, wallet, svcWallet } =
@@ -219,9 +225,9 @@ export default function Transaction() {
   if (!tx) return <></>
 
   // Only a reusable destination that is not already a contact earns the action;
-  // an invoice, Lightning-only send, or single-use prediction covenant has nothing stable to name.
+  // an invoice, Lightning-only send, or single-use option/prediction covenant has nothing stable to name.
   const destinationAddress =
-    tx.type === 'sent' && !tx.boardingTxid && !tx.predict ? savableActivityAddress(tx) : undefined
+    tx.type === 'sent' && !tx.boardingTxid && !tx.predict && !tx.sovereign ? savableActivityAddress(tx) : undefined
   const destinationContact = contactForAddress(destinationAddress)
   const canSaveContact = Boolean(destinationAddress && !destinationContact && !savedContact)
   const contactBadge = destinationContact ? destinationContact.name?.trim() || t('contacts.badge') : undefined
@@ -257,25 +263,37 @@ export default function Transaction() {
   // The asset-aware rows below replace the legacy Amount/Total rows.
   const assetTransfer = Boolean(tx.assets?.length)
   const summaryLabel =
-    tx.predict?.role === 'payout'
-      ? t('transaction.predictPayout')
-      : tx.predict?.role === 'lost'
-        ? t('transaction.predictLost')
-        : tx.predict?.role === 'refund'
-          ? t('transaction.predictRefund')
-          : tx.predict
-            ? t('transaction.predictStake')
-            : tx.assetAction === 'reissued'
-              ? t('transaction.amountReissued')
-              : issuanceTx
-                ? t('transaction.amountIssued')
-                : burnTx
-                  ? t('transaction.amountBurned')
-                  : exitTx
-                    ? t('transaction.amountExited')
-                    : tx.type === 'sent'
-                      ? t('transaction.amountSent')
-                      : t('transaction.amountReceived')
+    tx.sovereign?.role === 'lock'
+      ? t('transaction.sovereignLock')
+      : tx.sovereign?.role === 'cost'
+        ? t('transaction.sovereignCost')
+        : tx.sovereign?.role === 'premium'
+          ? t('transaction.sovereignPremium')
+          : tx.sovereign?.role === 'returned'
+            ? t('transaction.sovereignReturned')
+            : tx.sovereign?.role === 'payout'
+              ? t('transaction.sovereignPayout')
+              : tx.sovereign?.role === 'refund'
+                ? t('transaction.sovereignRefund')
+                : tx.predict?.role === 'payout'
+                  ? t('transaction.predictPayout')
+                  : tx.predict?.role === 'lost'
+                    ? t('transaction.predictLost')
+                    : tx.predict?.role === 'refund'
+                      ? t('transaction.predictRefund')
+                      : tx.predict
+                        ? t('transaction.predictStake')
+                        : tx.assetAction === 'reissued'
+                          ? t('transaction.amountReissued')
+                          : issuanceTx
+                            ? t('transaction.amountIssued')
+                            : burnTx
+                              ? t('transaction.amountBurned')
+                              : exitTx
+                                ? t('transaction.amountExited')
+                                : tx.type === 'sent'
+                                  ? t('transaction.amountSent')
+                                  : t('transaction.amountReceived')
   const date = tx.createdAt
     ? prettyDate(tx.createdAt, language)
     : !unconfirmedBoardingTx
@@ -560,7 +578,7 @@ export default function Transaction() {
 
   return (
     <>
-      <Header text={t('wallet.transaction')} back />
+      {embedded ? null : <Header text={t('wallet.transaction')} back />}
       {settling ? <WaitingForRound settle /> : body}
       <Buttons />
     </>

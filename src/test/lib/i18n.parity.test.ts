@@ -9,8 +9,12 @@ import { SETTINGS_OPTION_KEY } from '../../providers/language'
 // translation, not an English fallback.
 const keepEnglishTermAllowList = new Set([
   'accounts.arknote',
+  'wallet.chartRange1m',
+  'wallet.chartRange3m',
   'usdc.railArbitrum',
   'usdc.railArkade',
+  'usdc.advanceDeliveryUsd',
+  'usdc.advanceDeliveryBtc',
   'accounts.solver',
   'accounts.total',
   'apps.dfx',
@@ -102,15 +106,28 @@ function collectUsedKeys(): Set<string> {
   }
   return used
 }
+// Earn and Protect ship in English only (see src/screens/Wallet/Sovereign/english.ts), so its
+// strings live in the English dictionary alone. The wallet's own navigation label and
+// Activity lines for Earn and Protect stay translated with the rest of the wallet.
+const translatedOptionsKeys = new Set([
+  'sovereign.title',
+  'sovereign.navEarn',
+  'sovereign.navProtect',
+  'sovereign.activityEarnMeta',
+  'sovereign.activityProtectMeta',
+])
+const isEnglishOnly = (key: string) => key.startsWith('sovereign.') && !translatedOptionsKeys.has(key)
+
 describe('i18n dictionary integrity', () => {
   const englishSet = new Set(collectLeafKeys(translations.en))
+  const translatedSet = new Set([...englishSet].filter((key) => !isEnglishOnly(key)))
 
   it('es expose the same key set', () => {
-    expect(englishSet).toEqual(new Set(collectLeafKeys(translations.es)))
+    expect(translatedSet).toEqual(new Set(collectLeafKeys(translations.es)))
   })
 
   it('pt expose the same key set', () => {
-    expect(englishSet).toEqual(new Set(collectLeafKeys(translations.pt)))
+    expect(translatedSet).toEqual(new Set(collectLeafKeys(translations.pt)))
   })
 
   it('theres no unused keys in the translations object', () => {
@@ -130,7 +147,7 @@ describe('i18n dictionary integrity', () => {
     Object.values(Language).forEach((lang) => {
       if (lang === Language.English) return
       const unlocalized = collectLeafKeys(translations.en)
-        .filter((key) => !keepEnglishTermAllowList.has(key))
+        .filter((key) => !keepEnglishTermAllowList.has(key) && !isEnglishOnly(key))
         .filter((key) => resolve(translations[lang], key) === resolve(translations.en, key))
       expect(unlocalized).toEqual([])
     })

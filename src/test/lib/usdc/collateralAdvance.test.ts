@@ -442,11 +442,23 @@ describe('verifyCollateralAdvanceQuote', () => {
       }),
     ).toThrow(/per-swap cap/)
 
-    // M-3: OptionIntentV2 deadline exceeds Satora funding acceptance window (late fill risk)
+    // Pass 3: OptionIntentV2 deadline exceeding MAX_INTENT_DEADLINE_S (10 min) fails closed
     expect(() =>
       verifyCollateralAdvanceQuote({
         ...baseInput,
         quote: f.makeQuote(f.vhtlcPkScriptHex, { deadline: f.nowSec + MAX_SATORA_FUNDING_WINDOW_S + 60 }),
+      }),
+    ).toThrow(/unsafe/)
+
+    // M-3: OptionIntentV2 deadline within MAX_INTENT_DEADLINE_S but past swapCreatedAtSec + maxFundingWindowSec
+    expect(() =>
+      verifyCollateralAdvanceQuote({
+        ...baseInput,
+        quote: f.makeQuote(f.vhtlcPkScriptHex, { deadline: f.nowSec + 200 }),
+        swap: {
+          ...baseInput.swap,
+          swapCreatedAtSec: f.nowSec - 500,
+        },
       }),
     ).toThrow(/funding acceptance window/)
 
@@ -1106,5 +1118,57 @@ describe('executeCollateralAdvance and reconcileCollateralAdvance scenarios', ()
     ).rejects.toThrow(/requested minimum USD payout/i)
     expect(fundIntent).not.toHaveBeenCalled()
     expect(forgetSwap).toHaveBeenCalled()
+  })
+
+  it('Pass 3: enforces BTC-mode minPayoutSats, rejects NUMS backup oracles on mainnet, and keeps disclosure free of forbidden wording', async () => {
+    const f = buildFixture()
+    // 1. Forbidden-word check across both Satora and Arkade rails
+    const discSatora = computeAllInCostDisclosure({
+      collateralSats: f.collateralSats,
+      payoutSats: f.payoutSats,
+      strikeCents: f.request.strikeCents,
+      limitCents: f.request.limitCents,
+      spotCents: f.spotCents,
+      expirySec: f.request.expirySec,
+      nowSec: f.nowSec,
+      swapQuote: f.makeSwapQuote(f.payoutSats),
+      usdRail: 'satora',
+    })
+    const discArkade = computeAllInCostDisclosure({
+      collateralSats: f.collateralSats,
+      payoutSats: f.payoutSats,
+      strikeCents: f.request.strikeCents,
+      limitCents: f.request.limitCents,
+      spotCents: f.spotCents,
+      expirySec: f.request.expirySec,
+      nowSec: f.nowSec,
+      swapQuote: f.makeSwapQuote(f.payoutSats),
+      usdRail: 'arkade',
+    })
+    expect(discSatora.disclosureText).not.toMatch(/\b(loan|borrow|borrowing|interest|repay|repayment)\b/i)
+    expect(discArkade.disclosureText).not.toMatch(
+      /\b(loan|borrow|borrowing|interest|repay|repayment|Satora|Arbitrum)\b/i,
+    )
+
+    // 2. BTC-mode minPayoutSats rejects an unexpectedly low desk advance before funding
+    const fundIntent = vi.fn(async () => '11'.repeat(32))
+    await expect(
+      executeCollateralAdvance({
+        request: { ...f.request, payoutMode: 'btc' },
+        pinned: f.pinned,
+        spotCents: f.spotCents,
+        nowSec: () => f.nowSec,
+        expectedExitSec: f.exit,
+        expectedFallbackDelaySec: f.fallbackDelay,
+        expectedFinalExitDelaySec: f.finalExitDelay,
+        minPayoutSats: f.payoutSats + BigInt(10_000),
+        requestQuote: async ({ payoutPkScript }) => f.makeQuote(payoutPkScript),
+        recordPosition: () => {},
+        fundIntent,
+        waitForFill: async () => ({ status: 'filled', fillTxid: '22'.repeat(32) }),
+        cancelIntent: async () => '99'.repeat(32),
+      }),
+    ).rejects.toThrow(/below reviewed minimum/i)
+    expect(fundIntent).not.toHaveBeenCalled()
   })
 })

@@ -18,7 +18,7 @@ export default function AdvanceSection() {
   const visible = collateralAdvanceAvailable(undefined, network) || collateralPositions.length > 0
   if (!visible) return null
 
-  const activeCount = collateralPositions.filter((pos) => pos.status !== 'cancelled').length
+  const activeCount = collateralPositions.filter((pos) => pos.status !== 'cancelled' && pos.status !== 'closed').length
 
   const open = () => {
     hapticLight()

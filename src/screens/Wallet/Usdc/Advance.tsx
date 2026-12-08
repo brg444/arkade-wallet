@@ -1,3 +1,4 @@
+import { toXOnlySignerHex } from '@arkade-os/sdk'
 import { BTC_ASSET_ID, findMarket } from '@arkade-os/swap/protocol'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import Button from '../../../components/Button'
@@ -66,8 +67,8 @@ export const MAX_SPOT_DIVERGENCE = 0.01 // 1% max drift between desk spot and wa
 /** Largest dollar amount offered per position while the single-swap route is the only USD path. */
 export const MAX_ADVANCE_USD = 5_000
 const MIN_ADVANCE_USD = 50
-/** Extra Bitcoin sent into the USD swap so the user receives at least the amount they asked for. */
-export const USD_TARGET_BUFFER_BPS = 100
+/** Extra Bitcoin sent into the USD swap so the user receives at least the amount they asked for (clears Satora's 1% slippage tolerance). */
+export const USD_TARGET_BUFFER_BPS = 150
 /** Collateral headroom covering the 10 bps payout pin applied when the firm quote is requested. */
 const COLLATERAL_HEADROOM_BPS = 15
 
@@ -102,8 +103,10 @@ const copy = {
   until: 'until',
   perYear: 'a year',
   receiveAtLeast: 'You receive at least',
-  receiveAtLeastOrBack: 'at least {target}, or your Bitcoin back',
+  receiveAtLeastOrBack: 'at least {target}, or your Bitcoin advance returns',
   receiveAbout: 'You receive about',
+  arkadeSwapCapExceeded:
+    'This amount exceeds the Mutinynet USD swap cap (~{cap} BTC). Try a smaller amount or receive Bitcoin.',
   receiveBitcoin: 'You receive',
   receiveVerb: 'receive',
   receiveAboutVerb: 'receive about',
@@ -254,13 +257,17 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
     refresh,
   } = useContext(UsdcContext)
   const { balance: btcBalance, svcWallet, wallet, reloadWallet } = useContext(WalletContext)
-  const { markets, exchange, quoteExchange, acceptSwapQuote } = useContext(SwapsContext)
+  const { markets, exchange } = useContext(SwapsContext)
   const { language, t } = useTranslation()
 
   const network = normalizeSovereignNetwork(aspInfo.network)
   const cfg = useMemo(() => overrides?.config ?? collateralAdvanceConfig(network), [overrides?.config, network])
-  const pinnedEmulatorKeyHex = useMemo(() => resolvePinnedEmulatorPubkeyHex(network, cfg), [network, cfg])
-  const configured = collateralAdvanceAvailable(cfg, network)
+  const pinnedEmulatorKeyHex = useMemo(
+    () => (network ? resolvePinnedEmulatorPubkeyHex(network, cfg) : undefined),
+    [network, cfg],
+  )
+  const configured = Boolean(network) && collateralAdvanceAvailable(cfg, network)
+  const carrierSats = aspInfo.dust > BigInt(0) ? aspInfo.dust : undefined
 
   const overrideFetchDeskInfo = overrides?.fetchDeskInfo
   const overrideFetchPreviewQuote = overrides?.fetchPreviewQuote
@@ -276,7 +283,9 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
   const testnetLowMin = !session && !overrideFetchSwapQuote && network !== 'bitcoin'
   const minAdvanceUsd = testnetLowMin ? 5 : MIN_ADVANCE_USD
 
-  const [view, setView] = useState<View>('configure')
+  const [view, setView] = useState<View>(() =>
+    !configured && collateralPositions.length > 0 ? 'positions' : 'configure',
+  )
   const [reviewTab, setReviewTab] = useState<'terms' | 'maturity'>('terms')
   const [openPicker, setOpenPicker] = useState<Picker | null>(null)
   const [capHelpOpen, setCapHelpOpen] = useState(false)
@@ -288,6 +297,8 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
   const [capped, setCapped] = useState(false)
   const [payoutMode, setPayoutMode] = useState<'usdc' | 'btc'>(() => (usdRail === 'none' ? 'btc' : 'usdc'))
   const userPickedMode = useRef(false)
+  const confirmLockRef = useRef(false)
+  const closeLockRef = useRef(false)
 
   // Auto-select Arkade USD once Mutinynet market discovery finishes unless user already chose manually.
   useEffect(() => {
@@ -327,7 +338,14 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
   const targetUsd = parseUsd(amountText)
   const overCap = targetUsd !== undefined && targetUsd > maxAdvanceUsd
   const spendableSats = BigInt(Math.max(0, btcBalance))
-  const userPubkey = (wallet.pubkey ?? '').toLowerCase()
+  const userPubkey = useMemo(() => {
+    if (!wallet.pubkey) return ''
+    try {
+      return toXOnlySignerHex(wallet.pubkey).toLowerCase()
+    } catch {
+      return ''
+    }
+  }, [wallet.pubkey])
   const walletSpotUsd = toFiatAmount(100_000_000, Currencies.USD)
 
   // Load user's canonical Arkade payout script and Sovereign desk capabilities.
@@ -424,6 +442,7 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
                       usdAssetId: MUTINYNET_USDT_ASSET_ID,
                       sats,
                       spotUsd: spotCents / 100,
+                      carrierSats,
                     })
                     if (!planned) throw new Error(copy.swapUnavailable)
                     return planned.quote
@@ -479,7 +498,13 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
             const probeAdvance = BigInt(indicative.to_amount)
             if (probeAdvance <= BigInt(0)) throw new Error(copy.outOfRange)
             const scaled = (probeCollateral * payoutSats + probeAdvance - BigInt(1)) / probeAdvance
-            const collateralSats = (scaled * BigInt(10_000 + COLLATERAL_HEADROOM_BPS) + BigInt(9_999)) / BigInt(10_000)
+            let collateralSats = (scaled * BigInt(10_000 + COLLATERAL_HEADROOM_BPS) + BigInt(9_999)) / BigInt(10_000)
+            // Keep BTC-mode headroom within the desk's maxAdvanceCents so requesting at the cap does not trip "advance cap".
+            const maxDeskAdvanceSats = (BigInt(maxAdvanceCents) * BigInt(100_000_000)) / BigInt(spotCents)
+            const maxCapCollateral = (probeCollateral * maxDeskAdvanceSats) / probeAdvance
+            if (payoutMode === 'btc' && maxCapCollateral >= scaled && collateralSats > maxCapCollateral) {
+              collateralSats = maxCapCollateral
+            }
             if (collateralSats < minCollateral || collateralSats > maxCollateral) {
               return { ok: false, message: copy.outOfRange }
             }
@@ -494,6 +519,7 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
               nowSec,
               swapQuote,
               minTargetUsdc,
+              usdRail: usdRail === 'arkade' ? 'arkade' : 'satora',
             })
             return { ok: true, request, disclosure }
           } catch (err) {
@@ -533,6 +559,7 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
     session,
     usdRail,
     markets,
+    carrierSats,
     aspInfo.url,
     maxAdvanceCents,
     maxAdvanceUsd,
@@ -567,7 +594,9 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
   const canConfirm = canReview && !busy && understood
 
   const handleConfirm = useCallback(async () => {
-    if (!requestParams || !spotCents || !pinnedEmulatorKeyHex || !canConfirm) return
+    if (!requestParams || !disclosure || !spotCents || !pinnedEmulatorKeyHex || !canConfirm || confirmLockRef.current)
+      return
+    confirmLockRef.current = true
     hapticLight()
     setSubmitError('')
     setStage('quoting')
@@ -576,6 +605,8 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
       const leg1Request: CollateralAdvanceRequestParams = useArkadeUsdLeg
         ? { ...requestParams, payoutMode: 'btc' }
         : requestParams
+      const minPayoutSats =
+        leg1Request.payoutMode === 'btc' ? (disclosure.btcAdvanceSats * BigInt(99)) / BigInt(100) : undefined
 
       const outcome = overrides?.executeAdvance
         ? await overrides.executeAdvance({
@@ -587,7 +618,7 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
             onStage: (next) => setStage(next),
           })
         : await (async () => {
-            if (!svcWallet) throw new Error('Wallet is not ready')
+            if (!svcWallet || !network) throw new Error('Wallet is not ready')
             return runLiveCollateralAdvance({
               request: leg1Request,
               wallet: svcWallet,
@@ -600,6 +631,7 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
               session,
               config: cfg,
               minTargetUsdc,
+              minPayoutSats,
               recordSwap,
               recordPosition: recordCollateralPosition,
               onStage: (next) => setStage(next),
@@ -611,20 +643,29 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
         if (useArkadeUsdLeg) {
           setStage('swapping')
           try {
+            if (svcWallet && typeof svcWallet.getVtxos === 'function') {
+              const fillLower = outcome.fillTxid.toLowerCase()
+              for (let attempt = 0; attempt < 16; attempt += 1) {
+                try {
+                  const coins = await svcWallet.getVtxos({ withRecoverable: false, withUnrolled: false })
+                  if (coins.some((c) => c.txid.toLowerCase() === fillLower)) break
+                } catch {
+                  // wait for wallet indexer visibility
+                }
+                await new Promise<void>((resolve) => setTimeout(resolve, 500))
+              }
+            }
             await reloadWallet()
             const arkPlan = quoteArkadeUsdAssetSwap({
               markets,
               usdAssetId: MUTINYNET_USDT_ASSET_ID,
               sats: outcome.verified.payoutSats,
               spotUsd: spotCents / 100,
+              carrierSats,
+              safetyBps: 150,
             })
             if (!arkPlan) throw new Error(copy.swapUnavailable)
-            if (quoteExchange && acceptSwapQuote) {
-              const firm = await quoteExchange(arkPlan.plan)
-              await acceptSwapQuote(firm)
-            } else {
-              await exchange(arkPlan.market, arkPlan.plan)
-            }
+            await exchange(arkPlan.market, arkPlan.plan)
             toast.success(copy.arkadeSwapDone)
           } catch (swapErr) {
             consoleError(swapErr, 'Mutinynet Arkade USD leg failed after collateral advance fill')
@@ -654,19 +695,20 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
         setSubmitError(err instanceof Error ? err.message : String(err))
       }
     } finally {
+      confirmLockRef.current = false
       setStage('idle')
     }
   }, [
     requestParams,
+    disclosure,
     spotCents,
     pinnedEmulatorKeyHex,
     deskInfo?.emulatorKey,
     canConfirm,
     usdRail,
     markets,
+    carrierSats,
     exchange,
-    quoteExchange,
-    acceptSwapQuote,
     overrides,
     svcWallet,
     aspInfo.url,
@@ -691,7 +733,7 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
       try {
         if (overrides?.reconcilePosition) {
           await overrides.reconcilePosition(pos)
-        } else if (cfg.emulatorUrl) {
+        } else if (cfg.emulatorUrl && network) {
           await reconcileLiveCollateralAdvance({
             position: pos,
             arkServerUrl: aspInfo.url,
@@ -737,7 +779,7 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
         const quote = overrides?.requestCloseQuote
           ? await overrides.requestCloseQuote(pos)
           : await (async () => {
-              if (!svcWallet?.identity) throw new Error('Wallet is not ready')
+              if (!svcWallet?.identity || !network) throw new Error('Wallet is not ready')
               return requestCollateralAdvanceCloseQuote({
                 position: pos,
                 identity: svcWallet.identity,
@@ -770,7 +812,8 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
   )
 
   const handleConfirmEarlySettle = useCallback(async () => {
-    if (!closingTarget || closeSubmitting) return
+    if (!closingTarget || closeSubmitting || closeLockRef.current) return
+    closeLockRef.current = true
     hapticLight()
     setCloseSubmitting(true)
     setCloseError('')
@@ -778,7 +821,7 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
       const result = overrides?.executeClose
         ? await overrides.executeClose(closingTarget.position, closingTarget.quote)
         : await (async () => {
-            if (!svcWallet?.identity) throw new Error('Wallet is not ready')
+            if (!svcWallet?.identity || !network) throw new Error('Wallet is not ready')
             return executeCollateralAdvanceClose({
               position: closingTarget.position,
               quote: closingTarget.quote,
@@ -786,6 +829,8 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
               arkServerUrl: aspInfo.url,
               arkServerPubkey: aspInfo.signerPubkey,
               network,
+              checkpointTapscriptHex: aspInfo.checkpointTapscript || undefined,
+              forfeitPubkeyHex: aspInfo.forfeitPubkey || undefined,
               reportedDeskEmulatorKeyHex: deskInfo?.emulatorKey || undefined,
               config: cfg,
               recordPosition: recordCollateralPosition,
@@ -799,6 +844,7 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
     } catch (err) {
       setCloseError(err instanceof Error ? err.message : String(err))
     } finally {
+      closeLockRef.current = false
       setCloseSubmitting(false)
     }
   }, [
@@ -808,6 +854,8 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
     svcWallet,
     aspInfo.url,
     aspInfo.signerPubkey,
+    aspInfo.checkpointTapscript,
+    aspInfo.forfeitPubkey,
     network,
     deskInfo?.emulatorKey,
     cfg,
@@ -992,9 +1040,13 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
       {capExceeded && disclosure?.maxSwapSats ? (
         <ErrorMessage
           error
-          text={t('usdc.advanceCapExceeded', {
-            cap: (Number(disclosure.maxSwapSats) / 1e8).toFixed(2),
-          })}
+          text={
+            usdRail === 'arkade'
+              ? copy.arkadeSwapCapExceeded.replace('{cap}', (Number(disclosure.maxSwapSats) / 1e8).toFixed(4))
+              : t('usdc.advanceCapExceeded', {
+                  cap: (Number(disclosure.maxSwapSats) / 1e8).toFixed(2),
+                })
+          }
         />
       ) : null}
     </>
@@ -1151,7 +1203,6 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
               type='button'
               role='tab'
               aria-selected={reviewTab === tab}
-              aria-checked={reviewTab === tab}
               className='predict-call'
               disabled={busy}
               onClick={() => setReviewTab(tab)}
@@ -1314,8 +1365,11 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
         ) : null}
       </section>
 
-      {closeError ? <ErrorMessage error text={closeError} /> : null}
-      {closeQuoteExpired ? <ErrorMessage error text={copy.earlySettleExpired} /> : null}
+      {closeQuoteExpired ? (
+        <ErrorMessage error text={copy.earlySettleExpired} />
+      ) : closeError ? (
+        <ErrorMessage error text={closeError} />
+      ) : null}
 
       <div className='predict-rows'>
         {fieldRow([copy.locked, btc(closingTarget.quote.lockedSats)], 0)}
@@ -1332,7 +1386,7 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
           <Button
             label={copy.earlySettleRefresh}
             loading={closeQuotingId === closingTarget.position.rfqId}
-            disabled={closeSubmitting}
+            disabled={closeSubmitting || Boolean(closeQuotingId)}
             testId='collateral-early-settle-refresh'
             onClick={() => void handleRequestCloseQuote(closingTarget.position)}
           />
@@ -1364,7 +1418,7 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
     <>
       <Header
         text={title}
-        back={view === 'configure' || busy ? back : () => setView('configure')}
+        back={view === 'configure' || !configured || busy ? back : () => setView('configure')}
         {...(view !== 'positions' && collateralPositions.length > 0
           ? {
               auxIcon: <Glyph name='lines' size={22} strokeWidth={2} />,
@@ -1379,7 +1433,7 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
       <Content className='predict-content'>
         <Padded>
           <div className='predict-wrap advance-wrap'>
-            {!configured ? errors : view === 'positions' ? positionsView : configureView}
+            {view === 'positions' ? positionsView : !configured ? errors : configureView}
           </div>
         </Padded>
       </Content>
@@ -1409,6 +1463,7 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
 
       <SheetModal
         isOpen={closingTarget !== null}
+        dismissible={!closeSubmitting}
         onClose={() => {
           if (!closeSubmitting) {
             setClosingTarget(null)
@@ -1422,6 +1477,7 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
 
       <SheetModal
         isOpen={reviewOpen ? reviewSheet !== null : false}
+        dismissible={!busy}
         onClose={() => {
           if (!busy) setReviewOpen(false)
         }}

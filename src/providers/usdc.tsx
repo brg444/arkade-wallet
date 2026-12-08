@@ -394,6 +394,7 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
   const hasPendingCollateral = collateralPositions.some((pos) => needsCollateralAdvanceReconcile(pos))
   useEffect(() => {
     const sovereignNet = normalizeSovereignNetwork(aspInfo.network)
+    if (!sovereignNet) return
     const emulatorUrl = collateralAdvanceConfig(sovereignNet).emulatorUrl
     if (!hasPendingCollateral || !arkServerUrl || !emulatorUrl || authState === 'locked') return
     let cancelled = false

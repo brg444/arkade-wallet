@@ -159,13 +159,14 @@ const cleanCompressedPubkeyHex = (value: string | undefined): string | undefined
 
 export type SovereignNetwork = 'bitcoin' | 'mutinynet' | 'regtest' | 'testnet' | 'signet'
 
-export const normalizeSovereignNetwork = (network: string | undefined | null): SovereignNetwork => {
+export const normalizeSovereignNetwork = (network: string | undefined | null): SovereignNetwork | undefined => {
   const clean = (network ?? '').trim().toLowerCase()
   if (clean === 'bitcoin' || clean === 'mainnet') return 'bitcoin'
+  if (clean === 'mutinynet') return 'mutinynet'
   if (clean === 'regtest') return 'regtest'
   if (clean === 'testnet') return 'testnet'
   if (clean === 'signet') return 'signet'
-  return 'mutinynet'
+  return undefined
 }
 
 const DEFAULT_SOVEREIGN_EMULATOR_URL: Record<SovereignNetwork, string> = {
@@ -203,6 +204,11 @@ const firstDeskPubkeyFromList = (raw: string | undefined): string | undefined =>
  */
 export const TESTNET_UNUSED_ORACLE_B_PUBKEY = 'ac7af4600606284cdea4b5d4d47edc09dcfe99ef8ddf778548a17abb33cf21a9'
 export const TESTNET_UNUSED_ORACLE_C_PUBKEY = 'c64e76cee6211357e6da117fe514cd785ee5f7403723b281fedbd389aaa5dd29'
+
+export const isTestnetUnusedOracleKey = (pubkeyHex: string | undefined): boolean => {
+  const clean = pubkeyHex?.trim().toLowerCase()
+  return clean === TESTNET_UNUSED_ORACLE_B_PUBKEY || clean === TESTNET_UNUSED_ORACLE_C_PUBKEY
+}
 
 export const collateralAdvanceConfig = (network?: SovereignNetwork): CollateralAdvanceConfig => {
   const envExecutor = fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_EXECUTOR_URL)?.trim()
@@ -256,7 +262,14 @@ export const resolvePinnedEmulatorPubkeyHex = (
  * are configured.
  */
 export const collateralAdvanceAvailable = (cfg?: CollateralAdvanceConfig, network?: SovereignNetwork): boolean => {
+  if (network === undefined && !cfg) return false
   const resolved = cfg ?? collateralAdvanceConfig(network)
+  if (
+    network === 'bitcoin' &&
+    (isTestnetUnusedOracleKey(resolved.oracleBPubkey) || isTestnetUnusedOracleKey(resolved.oracleCPubkey))
+  ) {
+    return false
+  }
   return Boolean(
     resolved.deskApiUrl &&
       resolved.emulatorUrl &&

@@ -10,6 +10,10 @@ import { NavigationContext, Pages } from '../providers/navigation'
 import { OptionsContext } from '../providers/options'
 import { AspContext } from '../providers/asp'
 import { getPredictConfig } from '../lib/predict/constants'
+import { isSovereignEnabled } from '../lib/sovereign/storage'
+import { setEarnProtectTab, useEarnProtectTab, type EarnProtectTab } from '../lib/sovereign/tab'
+import { collateralAdvanceAvailable, normalizeSovereignNetwork } from '../lib/usdc/config'
+import { UsdcContext } from '../providers/usdc'
 import UsersRound from '../icons/UsersRound'
 
 interface DesktopWalletShellProps {
@@ -21,14 +25,23 @@ export default function DesktopWalletShell({ logoVisible, page }: DesktopWalletS
   const { aspInfo } = useContext(AspContext)
   const { navigate } = useContext(NavigationContext)
   const { setOption, option } = useContext(OptionsContext)
+  const { collateralPositions = [] } = useContext(UsdcContext)
 
   const { t } = useTranslation()
 
   const predictEnabled = getPredictConfig(aspInfo.network, aspInfo.url || undefined).enabled
+  const sovereignEnabled = isSovereignEnabled(aspInfo.network)
+  const advanceEnabled =
+    collateralAdvanceAvailable(undefined, normalizeSovereignNetwork(aspInfo.network)) || collateralPositions.length > 0
   const predictActive = page === Pages.Predict
+  const sovereignActive = page === Pages.Sovereign
+  const advanceActive = page === Pages.Advance
+  const earnProtectTab = useEarnProtectTab()
   const activityActive = page === Pages.Activity || page === Pages.Transaction
-  const settingsActive = page === Pages.Settings || page === Pages.Vtxos
-  const homeActive = !predictActive && !activityActive && !settingsActive
+  const contactsPage = page === Pages.Settings && option === SettingsOptions.Contacts
+  const settingsActive = (page === Pages.Settings && !contactsPage) || page === Pages.Vtxos
+  const homeActive =
+    !predictActive && !sovereignActive && !advanceActive && !activityActive && !settingsActive && !contactsPage
 
   const goHome = () => {
     hapticLight()
@@ -38,6 +51,17 @@ export default function DesktopWalletShell({ logoVisible, page }: DesktopWalletS
   const goToPredict = () => {
     hapticLight()
     navigate(Pages.Predict)
+  }
+
+  const goToEarnProtect = (tab: EarnProtectTab) => {
+    hapticLight()
+    setEarnProtectTab(tab)
+    navigate(Pages.Sovereign)
+  }
+
+  const goToAdvance = () => {
+    hapticLight()
+    navigate(Pages.Advance)
   }
 
   const goToActivity = () => {
@@ -51,7 +75,7 @@ export default function DesktopWalletShell({ logoVisible, page }: DesktopWalletS
     navigate(Pages.Settings)
   }
 
-  const contactsActive = page === Pages.Settings && option === SettingsOptions.Contacts
+  const contactsActive = contactsPage
 
   return (
     <aside className='desktop-wallet-shell' aria-label='Wallet navigation'>
@@ -83,6 +107,40 @@ export default function DesktopWalletShell({ logoVisible, page }: DesktopWalletS
           >
             <Glyph name='predict' size={20} strokeWidth={1.8} />
             <span>{t('predict.title')}</span>
+          </button>
+        ) : null}
+        {sovereignEnabled
+          ? (['earn', 'protect'] as const).map((tab) => {
+              const active = sovereignActive && earnProtectTab === tab
+              return (
+                <button
+                  key={tab}
+                  type='button'
+                  className={
+                    active ? 'desktop-wallet-nav__item desktop-wallet-nav__item--active' : 'desktop-wallet-nav__item'
+                  }
+                  aria-current={active ? 'page' : undefined}
+                  data-testid={`desktop-nav-${tab}`}
+                  onClick={() => goToEarnProtect(tab)}
+                >
+                  <Glyph name={tab === 'earn' ? 'layers' : 'shield'} size={20} strokeWidth={1.8} />
+                  <span>{tab === 'earn' ? t('sovereign.navEarn') : t('sovereign.navProtect')}</span>
+                </button>
+              )
+            })
+          : null}
+        {advanceEnabled ? (
+          <button
+            type='button'
+            className={
+              advanceActive ? 'desktop-wallet-nav__item desktop-wallet-nav__item--active' : 'desktop-wallet-nav__item'
+            }
+            aria-current={advanceActive ? 'page' : undefined}
+            data-testid='desktop-nav-advance'
+            onClick={goToAdvance}
+          >
+            <Glyph name='lock' size={20} strokeWidth={1.8} />
+            <span>{t('usdc.advanceTitle')}</span>
           </button>
         ) : null}
         <button

@@ -595,3 +595,89 @@ describe('Predict screen & desktop navigation', () => {
     }
   })
 })
+
+describe('Predict on a desktop window', () => {
+  const openWindow = Math.ceil(Date.now() / 1000 / 300) * 300 + 30
+  const realMatchMedia = window.matchMedia
+
+  beforeEach(() => {
+    mockDemoMode = true
+    localStorage.clear()
+    localStorage.setItem('arkade-predict-intro-v1', '1')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(openWindow * 1000)
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(min-width: 64rem)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia
+  })
+
+  afterEach(() => {
+    window.matchMedia = realMatchMedia
+    vi.useRealTimers()
+    cleanup()
+  })
+
+  it('puts the ticket and your predictions beside the market, with the stake typed in place', async () => {
+    renderPredict()
+    await waitFor(() => expect(screen.getByTestId('predict-spot-price')).toHaveTextContent('$65,000.00'))
+
+    expect(screen.getByTestId('predict-desk')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Positions' })).toBeInTheDocument()
+    expect(screen.queryByTestId('predict-stake-field')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('predict-preset-50000'))
+    expect(screen.getByTestId('predict-stake-input')).toHaveValue('50,000')
+    fireEvent.change(screen.getByTestId('predict-stake-input'), { target: { value: '30000' } })
+    expect(screen.getByTestId('predict-stake-input')).toHaveValue('30,000')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Review prediction' })).toBeEnabled())
+  })
+
+  it('opens a prediction as a panel over the market and closes it with Escape', async () => {
+    const pubkey = toXOnlySignerHex('02'.repeat(33).slice(0, 66))
+    writePredictPositions('bitcoin', pubkey, [
+      {
+        id: 'pos-1',
+        network: 'bitcoin',
+        mode: 'demo',
+        kind: 2,
+        strikeCents: '6500000',
+        stakeSats: '25000',
+        payoutSats: '47500',
+        multiplier: 1.9,
+        expiry: openWindow + 270,
+        deadline: openWindow + 240,
+        exit: 605184,
+        voidAfter: 86400,
+        fallbackDelay: 605184,
+        finalExitDelay: 691200,
+        holderAddress: 'ark1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq',
+        holderPubkey: pubkey,
+        deskName: 'COINFLIP (Demo)',
+        deskPkHex: '0'.repeat(64),
+        backupPkHex: '1'.repeat(64),
+        oraclePkHex: '2'.repeat(64),
+        intentAddress: '',
+        vaultAddress: 'ark1vlt1234',
+        phase: 'filled',
+        refundable: false,
+        createdAt: openWindow - 10,
+      },
+    ])
+    renderPredict()
+    await waitFor(() => expect(screen.getByTestId('predict-spot-price')).toHaveTextContent('$65,000.00'))
+
+    fireEvent.click(await screen.findByTestId('predict-pos-pos-1'))
+    expect(await screen.findByTestId('predict-position-panel')).toBeInTheDocument()
+    expect(screen.getByTestId('predict-desk')).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByTestId('predict-position-panel')).not.toBeInTheDocument())
+  })
+})

@@ -57,6 +57,7 @@ import { useTranslation } from '../../../providers/language'
 import { TokenOnChainLogo } from '../../../components/ChainLogo'
 import Figure from '../../../components/Figure'
 import Glyph, { type GlyphName } from '../../../icons/Glyph'
+import { useIsDesktop } from '../../../hooks/useIsDesktop'
 
 const TOKEN = 'token:'
 
@@ -122,6 +123,8 @@ export default function ReceiveQRCode() {
   // value-keyed selection would be dropped and never come back. Keying on the
   // method id lets the choice survive the invoice being briefly absent.
   const [selectedMethod, setSelectedMethod] = useState('unified')
+  // A desktop panel has the room to list every way to pay at once
+  const desktop = useIsDesktop()
   const [bip21Uri, setBip21Uri] = useState('')
 
   // Fetch addresses on mount (or once svcWallet finishes booting during Syncing)
@@ -661,7 +664,41 @@ export default function ReceiveQRCode() {
                 rail={lnurlRail}
                 showAddress={activeMethod === 'unified' || activeMethod === 'lightning'}
               />
-              {showSelector ? (
+              {desktop && segments.length > 1 ? (
+                <ul className='receive-ways' aria-label={t('receive.otherFormats')} data-testid='receive-ways'>
+                  {segments.map((method) => (
+                    <li key={method.id} className='receive-ways__row'>
+                      <span className='receive-ways__text'>
+                        <span className='receive-ways__name'>{method.label}</span>
+                        <span className='receive-ways__value'>{method.value}</span>
+                      </span>
+                      <button
+                        type='button'
+                        className='receive-ways__button'
+                        aria-label={t('receive.copyMethod', { method: method.label })}
+                        data-testid={`receive-way-copy-${method.id}`}
+                        onClick={() => handleCopy(method.value)}
+                      >
+                        <Glyph name='copy' size={15} strokeWidth={2} />
+                      </button>
+                      <button
+                        type='button'
+                        className='receive-ways__button'
+                        aria-label={t('receive.showMethodQr', { method: method.label })}
+                        aria-pressed={activeMethod === method.id}
+                        data-testid={`receive-way-show-${method.id}`}
+                        onClick={() => {
+                          if (!prefersReducedMotion) hapticSubtle()
+                          handleMethodChange(method.id)
+                        }}
+                      >
+                        <Glyph name='qr' size={15} strokeWidth={2} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {showSelector && (!desktop || segments.length <= 1 || tokenMethods.length > 0) ? (
                 <button
                   type='button'
                   className='receive__formats'
