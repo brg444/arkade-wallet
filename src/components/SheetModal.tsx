@@ -33,8 +33,8 @@ export default function SheetModal({ children, isOpen, onClose, labelledBy, dism
 
   return (
     <Drawer open={isOpen} onOpenChange={handleOpenChange} dismissible={dismissible}>
-      <DrawerContent className='mx-auto max-w-[640px]' aria-labelledby={labelledBy}>
-        <div className='w-full px-4 pt-3 pb-5'>{children}</div>
+      <DrawerContent className='mx-auto max-h-[90dvh] max-w-[640px]' aria-labelledby={labelledBy}>
+        <div className='min-h-0 w-full flex-1 overflow-y-auto overscroll-contain px-4 pt-3 pb-5'>{children}</div>
       </DrawerContent>
     </Drawer>
   )
