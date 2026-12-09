@@ -1019,7 +1019,6 @@ export const translations = {
       takeBack: 'Take back {btc}',
       the: 'the {what}',
       toYouToday: 'to you today',
-      trackRecap: '{title}, until {date}.',
       uncertain:
         'Your Bitcoin may already be on its way to the desk. Don’t try again: the wallet is checking this contract.',
       unavailable: 'Get dollars isn’t available on this wallet right now.',
