@@ -978,7 +978,6 @@ export const translations = {
       closeWhen: 'Now. The contract ends as soon as you confirm.',
       deskRefused: 'The desk can’t fill {amount} right now. Nothing was sent. Try a smaller amount or another date.',
       emulatorMismatch: 'The desk answered with a key this wallet doesn’t trust. Nothing was sent.',
-      estimating: 'Asking the desk for an estimate.',
       falls: 'Less Bitcoin comes back. At {strike} or below, none does.',
       filledBtc: 'Your Bitcoin is locked and the Bitcoin you get is in your wallet.',
       filledUsd: 'Your Bitcoin is locked. Your dollars are on their way.',
