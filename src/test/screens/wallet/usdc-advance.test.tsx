@@ -321,9 +321,7 @@ describe('UsdcAdvance screen', () => {
     expect(screen.getByTestId('collateral-advance-term').textContent).toMatch(
       /108 days · [A-Z][a-z]{2} \d{1,2}, \d{4}$/,
     )
-    expect(screen.getByTestId('collateral-advance-rate-note').textContent).toMatch(
-      /above what you owe comes back to you/,
-    )
+    expect(screen.getByTestId('collateral-advance-rate-note').textContent).toBe('Keep full Bitcoin exposure.')
     expect(screen.getByTestId('collateral-advance-settled').textContent).toMatch(/^\$[\d,]+\.\d{2}$/)
     expect(screen.getByTestId('collateral-advance-cap').textContent).toBe('No cap')
     expect(container.textContent).not.toMatch(FORBIDDEN)

@@ -29,7 +29,7 @@ const copy = {
   days: 'days',
   rateHeading: 'Want a lower rate? Cap your upside.',
   keepAllShort: 'All upside',
-  keepAllSub: 'Whatever your Bitcoin is worth above what you owe comes back to you.',
+  keepAllSub: 'Keep full Bitcoin exposure.',
   capShort: 'Cap +60%',
   capSub: 'You give up gains above',
   capUnavailable: 'The capped option is not available at this LTV.',

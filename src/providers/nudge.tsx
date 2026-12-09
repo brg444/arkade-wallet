@@ -21,13 +21,24 @@ export const NudgeContext = createContext<NudgeContextProps>({
   nudgeCheckComplete: false,
 })
 
+// Once dismissed, the password invitation stays dismissed across launches.
+const NUDGE_DISMISSED_KEY = 'arkade-password-nudge-dismissed'
+
+const dismissedBefore = () => {
+  try {
+    return localStorage.getItem(NUDGE_DISMISSED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 export const NudgeProvider = ({ children }: { children: ReactNode }) => {
   const { t } = useTranslation()
   const { balance, wallet } = useContext(WalletContext)
   const { setOption } = useContext(OptionsContext)
   const { navigate } = useContext(NavigationContext)
 
-  const [dismissed, setDismissed] = useState(false)
+  const [dismissed, setDismissed] = useState(dismissedBefore)
   const [shouldShow, setShouldShow] = useState(false)
   const [checkComplete, setCheckComplete] = useState(false)
 
@@ -39,6 +50,11 @@ export const NudgeProvider = ({ children }: { children: ReactNode }) => {
 
   const dismissNudge = useCallback(() => {
     setDismissed(true)
+    try {
+      localStorage.setItem(NUDGE_DISMISSED_KEY, '1')
+    } catch {
+      // storage unavailable: it stays dismissed for this session only
+    }
   }, [])
 
   useEffect(() => {
