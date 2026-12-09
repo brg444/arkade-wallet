@@ -725,3 +725,42 @@ button.predict-field:active {
   font-size: 0.8125rem;
   line-height: 1.125rem;
 }
+
+/* What comes back at maturity: price on the left, what you get back on the right, never wrapping */
+.advance-outcomes {
+  display: flex;
+  flex-direction: column;
+}
+.advance-outcomes__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 1rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--fg);
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
+}
+.advance-outcomes__row:last-child {
+  border-bottom: 0;
+}
+.advance-outcomes__row > span:last-child {
+  text-align: right;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.advance-outcomes__head {
+  padding: 0.25rem 0;
+  color: var(--ink-3);
+  font-size: 0.8125rem;
+}
+.advance-outcomes__head > span:last-child {
+  font-weight: 400;
+}
+
+/* Selectors keep one look across the feature: inside a drawer the track takes the drawer's well
+   colour so it stays visible, with the selected option on the page colour as on the screen */
+[data-slot='drawer-content'] .predict-calls {
+  background: var(--well);
+}

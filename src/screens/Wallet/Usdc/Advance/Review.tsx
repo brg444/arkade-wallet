@@ -32,7 +32,8 @@ const copy = {
   marginCalls: 'Margin calls',
   none: 'None',
   ifPrice: 'If Bitcoin ends at',
-  nothingBack: 'Nothing comes back',
+  getBack: 'You get back',
+  nothingBack: 'Nothing',
   know: 'You never send dollars back. If your Bitcoin is worth less than what you owe at maturity, nothing comes back and you keep the dollars.',
   howCost: 'How the cost is worked out',
   ack: 'I never send dollars back. If Bitcoin ends at or below {price} on {date}, none of my locked Bitcoin comes back.',
@@ -107,7 +108,7 @@ export default function Review({
       ? [(request.strikeCents / 100) * 0.75, spot, spot * 1.5].map((priceUsd) => {
           const back = backAtEnd(request, priceUsd)
           return [
-            `${copy.ifPrice} ${whole(priceUsd)}`,
+            whole(priceUsd),
             back > 0 ? `${btc(back)} · ${whole((back / 1e8) * priceUsd)}` : copy.nothingBack,
           ] as Field
         })
@@ -218,7 +219,18 @@ export default function Review({
               <div className='predict-rows'>{termFields.map(fieldRow)}</div>
             </div>
             <div className='advance-pane' data-active={tab === 'maturity'}>
-              <div className='predict-rows'>{maturityFields.map(fieldRow)}</div>
+              <div className='advance-outcomes' role='table' aria-label={copy.maturityTab}>
+                <div className='advance-outcomes__row advance-outcomes__head' role='row'>
+                  <span role='columnheader'>{copy.ifPrice}</span>
+                  <span role='columnheader'>{copy.getBack}</span>
+                </div>
+                {maturityFields.map(([price, back]) => (
+                  <div key={price} className='advance-outcomes__row' role='row'>
+                    <span role='cell'>{price}</span>
+                    <span role='cell'>{back}</span>
+                  </div>
+                ))}
+              </div>
               <p className='advance-know'>{copy.know}</p>
               {d ? (
                 <details className='advance-review__details'>

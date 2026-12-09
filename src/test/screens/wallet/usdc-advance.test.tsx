@@ -378,7 +378,9 @@ describe('UsdcAdvance screen', () => {
     expect(terms).toMatch(/Bitcoin locked[\d.]+ BTC · \$[\d,]+\.\d{2}/)
     expect(terms).toMatch(/Owed at maturity\$[\d,]+\.\d{2}/)
     expect(terms).toMatch(/Margin callsNone/)
-    expect(screen.getByTestId('collateral-position-outcomes').textContent).toMatch(/If Bitcoin is at \$[\d,]+Nothing/)
+    expect(screen.getByTestId('collateral-position-outcomes').textContent).toMatch(
+      /If Bitcoin ends atYou get back\$[\d,]+Nothing/,
+    )
     expect(screen.queryByText('What can you lose?')).not.toBeInTheDocument()
   })
 

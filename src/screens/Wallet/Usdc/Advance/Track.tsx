@@ -28,7 +28,8 @@ const copy = {
   marginCalls: 'Margin calls',
   none: 'None',
   outcomes: 'What comes back on {date}',
-  ifAt: 'If Bitcoin is at {price}',
+  ifAt: 'If Bitcoin ends at',
+  getBack: 'You get back',
   nothing: 'Nothing',
   know: 'You never send dollars back. If your Bitcoin is worth less than what you owe, nothing comes back and you keep the dollars.',
 }
@@ -134,10 +135,10 @@ export default function Track({
     a.spotUsd > 0
       ? [(pos.strikeCents / 100) * 0.75, a.spotUsd, a.spotUsd * 1.5].map((price) => {
           const sats = backAtEnd(pos, price)
-          return [
-            copy.ifAt.replace('{price}', usd(price)),
-            sats > 0 ? `${btc(sats)} · ${usd((sats / 1e8) * price)}` : copy.nothing,
-          ] as [string, string]
+          return [usd(price), sats > 0 ? `${btc(sats)} · ${usd((sats / 1e8) * price)}` : copy.nothing] as [
+            string,
+            string,
+          ]
         })
       : []
 
@@ -228,12 +229,18 @@ export default function Track({
                       {copy.outcomes.replace('{date}', day(pos.expiry))}
                     </h3>
                     <div className='advance-summary' data-testid='collateral-position-outcomes'>
-                      {outcomeRows.map(([label, value]) => (
-                        <div key={label} className='advance-summary__row'>
-                          <span className='advance-summary__label'>{label}</span>
-                          <span className='advance-summary__value'>{value}</span>
+                      <div className='advance-outcomes' role='table' aria-labelledby='advance-outcomes-title'>
+                        <div className='advance-outcomes__row advance-outcomes__head' role='row'>
+                          <span role='columnheader'>{copy.ifAt}</span>
+                          <span role='columnheader'>{copy.getBack}</span>
                         </div>
-                      ))}
+                        {outcomeRows.map(([price, back]) => (
+                          <div key={price} className='advance-outcomes__row' role='row'>
+                            <span role='cell'>{price}</span>
+                            <span role='cell'>{back}</span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                     <p className='advance-terms__note'>{copy.know}</p>
                   </section>
