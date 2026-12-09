@@ -61,6 +61,7 @@ export const advanceStatus = (pos: CollateralAdvancePositionRecord, nowSec: numb
   switch (pos.status) {
     case 'filled':
       return nowSec < pos.expiry ? 'open' : 'settling'
+    case 'settled':
     case 'closed':
       return 'settled'
     case 'cancelled':

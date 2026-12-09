@@ -924,6 +924,28 @@ describe('UsdcAdvance screen', () => {
     fireEvent.click(await screen.findByTestId(`contract-row-${posA.rfqId}`))
     expect(screen.queryByText('Indexer offline')).not.toBeInTheDocument()
   })
+
+  it('displays maturity-settled positions with their settled payout instead of settled-early copy', async () => {
+    const settledWithReturn = makePosition({
+      rfqId: '55'.repeat(32),
+      status: 'settled',
+      settleTxid: '66'.repeat(32),
+      settlePayoutSats: '4000000',
+      settledAt: Date.now(),
+    })
+    openContractOnArrival(settledWithReturn.rfqId, 'dollars')
+    renderAdvance({
+      collateralPositions: [settledWithReturn],
+      overrides: {
+        config: sampleConfig,
+        fetchDeskInfo: async () => sampleDeskInfo,
+        fetchPreviewQuote: previewAt48,
+      },
+    })
+    const status = await screen.findByTestId('collateral-advance-status')
+    expect(status.textContent).toMatch(/Settled, 0\.04 BTC came back/)
+    expect(status.textContent).not.toMatch(/Settled early/)
+  })
 })
 
 describe('Get dollars status mapping', () => {
@@ -935,6 +957,7 @@ describe('Get dollars status mapping', () => {
     [{ status: 'cancelling' }, 'waiting'],
     [{ status: 'filled' }, 'open'],
     [{ status: 'filled', expiry: now - 1 }, 'settling'],
+    [{ status: 'settled' }, 'settled'],
     [{ status: 'closed' }, 'settled'],
     [{ status: 'cancelled', cancelTxid: 'ab'.repeat(32) }, 'returned'],
     [{ status: 'cancelled', cancelTxid: 'ab'.repeat(32), swapForgetPending: true }, 'waiting'],

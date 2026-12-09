@@ -42,7 +42,10 @@ export default function Track({
   const canSettleEarly = canEarlySettlePosition(pos, now)
   const back = backAtEnd(pos, a.spotUsd)
   const days = daysUntil(pos.expiry, now)
-  const cameBack = pos.closePayoutSats ? btc(pos.closePayoutSats, true) : ''
+  const early = pos.status === 'closed'
+  const rawBack = early ? pos.closePayoutSats : pos.settlePayoutSats
+  const backSats = rawBack !== undefined ? Number(rawBack) : null
+  const cameBack = backSats !== null && backSats > 0 ? btc(rawBack!, true) : ''
 
   const [word, detail] =
     status === 'waiting'
@@ -66,10 +69,19 @@ export default function Track({
         : status === 'settling'
           ? [t('contract.statusSettling'), t('dollars.settlingDetail', { date: day(pos.expiry) })]
           : status === 'settled'
-            ? [
-                cameBack ? t('dollars.settledWord', { btc: cameBack }) : t('dollars.settledEarly'),
-                t('dollars.settledDetail', { kept }),
-              ]
+            ? early
+              ? [
+                  cameBack ? t('dollars.settledWord', { btc: cameBack }) : t('dollars.settledEarly'),
+                  t('dollars.settledDetail', { kept }),
+                ]
+              : [
+                  cameBack
+                    ? t('dollars.settledMaturityWord', { btc: cameBack })
+                    : backSats === 0
+                      ? t('dollars.settledMaturityNone')
+                      : t('contract.statusSettled'),
+                  t('dollars.settledMaturityDetail', { date: day(pos.expiry), kept }),
+                ]
             : status === 'returned'
               ? pos.cancelTxid
                 ? [t('dollars.returnedWord', { btc: locked }), t('dollars.returnedDetail')]
