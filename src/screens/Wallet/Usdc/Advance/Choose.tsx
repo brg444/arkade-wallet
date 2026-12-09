@@ -23,7 +23,6 @@ const copy = {
   amountLabel: 'How much do you need?',
   amountHint: 'Up to ${max} per position for now',
   amountHintBalance: 'Up to {usd} with your Bitcoin · max {max} per position',
-  perYear: '/yr',
   ltv: 'LTV',
   aboutLock: 'about {btc} · {usd}',
   term: 'Term',
@@ -255,7 +254,7 @@ export default function Choose({ a, foot }: { a: Advance; foot: ReactNode }) {
                       {call.label}
                       {call.option?.ok ? (
                         <span className='predict-call__mult'>
-                          {`${rate(call.option.disclosure.impliedAnnualizedRatePct)}${copy.perYear}`}
+                          {rate(call.option.disclosure.impliedAnnualizedRatePct)}
                         </span>
                       ) : null}
                     </button>

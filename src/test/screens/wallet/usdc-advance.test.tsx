@@ -317,7 +317,7 @@ describe('UsdcAdvance screen', () => {
     )
     expect(screen.getByTestId('collateral-advance-ltv').textContent).toMatch(/LTV.*50%/)
     expect(screen.getByTestId('collateral-advance-rate-uncapped').getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByTestId('collateral-advance-rate-uncapped').textContent).toMatch(/All upside[\d.]+%\/yr/)
+    expect(screen.getByTestId('collateral-advance-rate-uncapped').textContent).toMatch(/All upside[\d.]+%$/)
     expect(screen.getByTestId('collateral-advance-term').textContent).toMatch(
       /108 days · [A-Z][a-z]{2} \d{1,2}, \d{4}$/,
     )
