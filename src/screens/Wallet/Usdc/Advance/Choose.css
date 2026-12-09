@@ -705,3 +705,23 @@ button.predict-field:active {
   min-height: 0;
   margin-top: 1rem;
 }
+
+/* An open position's terms and outcomes, in the summary panel style */
+.advance-terms {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+.advance-terms__title {
+  color: var(--ink-2);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.advance-terms .advance-summary {
+  margin-top: 0;
+}
+.advance-terms__note {
+  color: var(--ink-3);
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+}

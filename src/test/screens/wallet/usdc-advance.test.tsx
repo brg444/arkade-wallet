@@ -374,6 +374,12 @@ describe('UsdcAdvance screen', () => {
     expect(reloadWallet).toHaveBeenCalled()
     expect(refresh).toHaveBeenCalled()
     expect((await screen.findByTestId('collateral-advance-status')).textContent).toMatch(/Open, 108 days left/)
+    const terms = screen.getByTestId('collateral-position-terms').textContent
+    expect(terms).toMatch(/Bitcoin locked[\d.]+ BTC · \$[\d,]+\.\d{2}/)
+    expect(terms).toMatch(/Owed at maturity\$[\d,]+\.\d{2}/)
+    expect(terms).toMatch(/Margin callsNone/)
+    expect(screen.getByTestId('collateral-position-outcomes').textContent).toMatch(/If Bitcoin is at \$[\d,]+Nothing/)
+    expect(screen.queryByText('What can you lose?')).not.toBeInTheDocument()
   })
 
   it('says plainly when the desk refuses the firm price, with nothing sent', async () => {

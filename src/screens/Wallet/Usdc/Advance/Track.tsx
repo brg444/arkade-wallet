@@ -6,7 +6,6 @@ import {
   FirmPriceSheet,
   isEnded,
   KeyValue,
-  LoseLine,
   Notice,
   Status,
   Summary,
@@ -16,10 +15,28 @@ import Padded from '../../../../components/Padded'
 import type { CollateralAdvancePositionRecord } from '../../../../lib/usdc/collateralAdvance'
 import { canEarlySettlePosition } from '../../../../lib/usdc/collateralAdvanceClose'
 import { needsCollateralAdvanceReconcile } from '../../../../lib/usdc/collateralAdvanceStorage'
-import { advanceStatus, advanceTitle, backAtEnd, btc, day, daysUntil, disclose, t, time, usd } from './rows'
+import { advanceStatus, advanceTitle, backAtEnd, btc, day, daysUntil, t, time, usd } from './rows'
 import type { useAdvance } from './useAdvance'
 
-/** One position: what it is, its status, what can still be lost or what happened, and the one action. */
+// English-only copy for the open position's terms, in the same words as Get dollars and Review terms.
+const copy = {
+  terms: 'Your terms',
+  locked: 'Bitcoin locked',
+  owed: 'Owed at maturity',
+  capAt: 'Upside capped at',
+  noCap: 'No cap',
+  marginCalls: 'Margin calls',
+  none: 'None',
+  outcomes: 'What comes back on {date}',
+  ifAt: 'If Bitcoin is at {price}',
+  nothing: 'Nothing',
+  know: 'You never send dollars back. If your Bitcoin is worth less than what you owe, nothing comes back and you keep the dollars.',
+}
+
+const cents = (value: number) =>
+  `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+/** One position: what it is, its status, its terms and what comes back, or what happened, and the one action. */
 export default function Track({
   pos,
   advance: a,
@@ -105,6 +122,25 @@ export default function Track({
           ]
         : []
 
+  // An open position's terms, in dollars, and what would come back at three prices on the end date.
+  const lockedBtc = Number(pos.collateralSats) / 1e8
+  const termRows: [string, string][] = [
+    [copy.locked, a.spotUsd > 0 ? `${locked} · ${cents(lockedBtc * a.spotUsd)}` : locked],
+    [copy.owed, cents((lockedBtc * pos.strikeCents) / 100)],
+    [copy.capAt, pos.limitCents > 0 ? cents((lockedBtc * pos.limitCents) / 100) : copy.noCap],
+    [copy.marginCalls, copy.none],
+  ]
+  const outcomeRows: [string, string][] =
+    a.spotUsd > 0
+      ? [(pos.strikeCents / 100) * 0.75, a.spotUsd, a.spotUsd * 1.5].map((price) => {
+          const sats = backAtEnd(pos, price)
+          return [
+            copy.ifAt.replace('{price}', usd(price)),
+            sats > 0 ? `${btc(sats)} · ${usd((sats / 1e8) * price)}` : copy.nothing,
+          ] as [string, string]
+        })
+      : []
+
   const trackError = a.errorFor(pos.rfqId)
   const expiryWarning = pos.vhtlcCoinExpiryWarning
 
@@ -172,16 +208,37 @@ export default function Track({
                 <KeyValue rows={results} />
               ) : null
             ) : (
-              <LoseLine
-                recap={t('dollars.trackRecap', { title, date: day(pos.expiry) })}
-                disclosure={disclose({
-                  locked,
-                  kept,
-                  expirySec: pos.expiry,
-                  strikeCents: pos.strikeCents,
-                  limitCents: pos.limitCents,
-                })}
-              />
+              <>
+                <section className='advance-terms' aria-labelledby='advance-terms-title'>
+                  <h3 id='advance-terms-title' className='advance-terms__title'>
+                    {copy.terms}
+                  </h3>
+                  <div className='advance-summary' data-testid='collateral-position-terms'>
+                    {termRows.map(([label, value]) => (
+                      <div key={label} className='advance-summary__row'>
+                        <span className='advance-summary__label'>{label}</span>
+                        <span className='advance-summary__value'>{value}</span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+                {outcomeRows.length ? (
+                  <section className='advance-terms' aria-labelledby='advance-outcomes-title'>
+                    <h3 id='advance-outcomes-title' className='advance-terms__title'>
+                      {copy.outcomes.replace('{date}', day(pos.expiry))}
+                    </h3>
+                    <div className='advance-summary' data-testid='collateral-position-outcomes'>
+                      {outcomeRows.map(([label, value]) => (
+                        <div key={label} className='advance-summary__row'>
+                          <span className='advance-summary__label'>{label}</span>
+                          <span className='advance-summary__value'>{value}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <p className='advance-terms__note'>{copy.know}</p>
+                  </section>
+                ) : null}
+              </>
             )}
           </ContractBody>
         </Padded>
