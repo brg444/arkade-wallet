@@ -173,7 +173,7 @@ export default function Usdc() {
                   className='home-section-action asset-detail-swap'
                   data-testid='usdc-action-advance'
                 >
-                  {t('usdc.advanceAction')}
+                  {t('usdc.advanceTitle')}
                 </button>
               ) : null}
             </div>

@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { PriceSample } from '../../../lib/predict/marketFeed'
 import type { PredictKind } from '../../../lib/predict/constants'
 import { usdFromCents } from '../../../lib/predict/pricing'
-import { useTranslation } from '../../../providers/language'
-import { formatClockTime } from './format'
+import { formatClockTime, t } from './rows'
 
 interface PredictChartProps {
   samples: PriceSample[]
@@ -24,7 +23,6 @@ const TAG_W = 96
  * tinted, the time still to run is shaded, and the close is a dashed rule at the right edge.
  */
 export default function PredictChart({ samples, lineCents, expiry, kind, nowSec, lead = 60 }: PredictChartProps) {
-  const { t } = useTranslation()
   const box = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
 

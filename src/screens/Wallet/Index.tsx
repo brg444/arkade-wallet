@@ -25,15 +25,14 @@ import HomeQuickActions from './HomeQuickActions'
 import AssetsSection, { useHomeAccountRows } from './AssetsSection'
 import AccountPickerSheet, { type AccountAction, useAccountAction } from './AccountPickerSheet'
 import { hasSpendable } from './accountSend'
-import PredictSection from './PredictSection'
-import SovereignSection from './SovereignSection'
-import AdvanceSection from './AdvanceSection'
-import RecentActivitySection from './RecentActivitySection'
 import BalanceChart from './BalanceChart'
 import { useIsDesktop } from '../../hooks/useIsDesktop'
+import { usePortfolioBalanceDisplay } from '../../hooks/usePortfolioBalanceDisplay'
+import { usePortfolioFiat } from '../../hooks/usePortfolioFiat'
+import { ContractDesk, ContractList, paneButton, useContractPane } from '../../components/Contract'
+import { FeatureTiles, HomeContractsRow, useHomeContracts } from './HomeContracts'
 import ContactsSection from './ContactsSection'
 import { readContacts } from '../../lib/contacts'
-import { usePortfolioBalanceDisplay } from '../../hooks/usePortfolioBalanceDisplay'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import { BackupContext } from '@/providers/backup'
 import { useTranslation } from '../../providers/language'
@@ -52,6 +51,15 @@ export default function Wallet() {
   const sovereignEnabled = isSovereignEnabled(aspInfo.network)
   const advanceEnabled =
     collateralAdvanceAvailable(undefined, normalizeSovereignNetwork(aspInfo.network)) || collateralPositions.length > 0
+  const enabled = useMemo(
+    () => ({ predict: predictEnabled, earn: sovereignEnabled, protect: sovereignEnabled, dollars: advanceEnabled }),
+    [predictEnabled, sovereignEnabled, advanceEnabled],
+  )
+  const contracts = useHomeContracts(enabled)
+  const pane = useContractPane()
+  const { totalSats, totalFiat } = usePortfolioFiat()
+  const funded = totalSats > 0 || totalFiat > 0
+  const contacts = useMemo(readContacts, [])
 
   const [error, setError] = useState(false)
   const [homeScrolled, setHomeScrolled] = useState(false)
@@ -127,8 +135,6 @@ export default function Wallet() {
     }
   }, [prefersReducedMotion])
 
-  const contacts = useMemo(readContacts, [])
-
   // Receive and Send ask which account first, once there is a choice to make:
   // any account can receive, only one holding something can send
   const { accountRows, portfolioRows } = useHomeAccountRows()
@@ -195,22 +201,52 @@ export default function Wallet() {
     />
   )
 
-  // A desktop window gets two columns: what you hold on the left, what you do and what
-  // happened on the right. The sections are the phone's own, so behaviour stays the same.
+  const deposit = funded ? null : (
+    <p className='cx-note' data-testid='home-deposit-note'>
+      {t('wallet.depositToStart')}
+    </p>
+  )
+
+  // A desktop window: what you hold in the main column; once a contract exists, every open
+  // contract in a pane on the right, which hides completely. The nav carries the features.
   if (desktop) {
+    const showPane = pane.open && contracts.rows.length > 0
+    const paneAux = contracts.rows.length > 0 && !pane.open ? paneButton(contracts.rows, pane.toggle) : null
     return (
       <Content className='wallet-home-content wallet-home-content--desktop'>
         <Padded>
           {announcement}
           <HomeHeader
+            aux={
+              paneAux ? (
+                <button
+                  type='button'
+                  className='icon-button'
+                  aria-label={paneAux.auxAriaLabel}
+                  aria-expanded={paneAux.auxExpanded}
+                  onClick={paneAux.auxFunc}
+                  data-testid='contract-pane-toggle'
+                >
+                  {paneAux.auxIcon}
+                </button>
+              ) : null
+            }
             balance={portfolioBalance}
             balanceUnit={portfolioBalanceUnit}
             maskedBalance={maskedPortfolioBalance}
           />
-          <WalletStaggerContainer animate={shouldStagger} className='home-desk' hold={bootAnimActive}>
-            <div className='home-desk__main'>
+          <ContractDesk
+            paneOpen={showPane}
+            onHidePane={pane.toggle}
+            pane={<ContractList rows={contracts.rows} onSelect={contracts.open} />}
+          >
+            <WalletStaggerContainer animate={shouldStagger} className='home-desk' hold={bootAnimActive}>
               <WalletStaggerChild animate={shouldStagger} className='home-stack__hero'>
                 <PortfolioHero ref={balanceRef} />
+                {deposit}
+              </WalletStaggerChild>
+              <WalletStaggerChild animate={shouldStagger} className='home-stack__actions'>
+                <HomeQuickActions onReceive={handleReceive} onSend={handleSend} />
               </WalletStaggerChild>
               {notices}
               <WalletStaggerChild animate={shouldStagger} className='home-desk__chart'>
@@ -219,36 +255,8 @@ export default function Wallet() {
               <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
                 <AssetsSection />
               </WalletStaggerChild>
-            </div>
-            <div className='home-desk__side'>
-              <WalletStaggerChild animate={shouldStagger} className='home-stack__actions'>
-                <HomeQuickActions onReceive={handleReceive} onSend={handleSend} />
-              </WalletStaggerChild>
-              {contacts.length ? (
-                <WalletStaggerChild animate={shouldStagger} className='home-stack__section home-desk__contacts'>
-                  <ContactsSection contacts={contacts} />
-                </WalletStaggerChild>
-              ) : null}
-              {predictEnabled ? (
-                <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
-                  <PredictSection />
-                </WalletStaggerChild>
-              ) : null}
-              {sovereignEnabled ? (
-                <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
-                  <SovereignSection />
-                </WalletStaggerChild>
-              ) : null}
-              {advanceEnabled ? (
-                <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
-                  <AdvanceSection />
-                </WalletStaggerChild>
-              ) : null}
-              <WalletStaggerChild animate={shouldStagger} className='home-stack__section home-desk__activity'>
-                <RecentActivitySection limit={6} />
-              </WalletStaggerChild>
-            </div>
-          </WalletStaggerContainer>
+            </WalletStaggerContainer>
+          </ContractDesk>
         </Padded>
         {picker}
       </Content>
@@ -268,6 +276,7 @@ export default function Wallet() {
         <WalletStaggerContainer animate={shouldStagger} className='home-stack' hold={bootAnimActive}>
           <WalletStaggerChild animate={shouldStagger} className='home-stack__hero'>
             <PortfolioHero ref={balanceRef} collapseProgress={balanceCollapseProgress} />
+            {deposit}
           </WalletStaggerChild>
           <WalletStaggerChild animate={shouldStagger} className='home-stack__actions'>
             <HomeQuickActions onReceive={handleReceive} onSend={handleSend} />
@@ -281,23 +290,11 @@ export default function Wallet() {
           <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
             <AssetsSection />
           </WalletStaggerChild>
-          {predictEnabled ? (
-            <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
-              <PredictSection />
-            </WalletStaggerChild>
-          ) : null}
-          {sovereignEnabled ? (
-            <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
-              <SovereignSection />
-            </WalletStaggerChild>
-          ) : null}
-          {advanceEnabled ? (
-            <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
-              <AdvanceSection />
-            </WalletStaggerChild>
-          ) : null}
           <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
-            <RecentActivitySection />
+            <HomeContractsRow contracts={contracts} />
+          </WalletStaggerChild>
+          <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
+            <FeatureTiles enabled={enabled} compact={funded || contracts.rows.length > 0} />
           </WalletStaggerChild>
         </WalletStaggerContainer>
       </Padded>

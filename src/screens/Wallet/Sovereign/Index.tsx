@@ -1,79 +1,108 @@
-import { useCallback, useContext, useEffect, useRef, useState } from 'react'
-import DesktopSidePanel from '../../../components/DesktopSidePanel'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ContractDesk,
+  ContractList,
+  paneButton,
+  takeRequestedContract,
+  useContractPane,
+} from '../../../components/Contract'
+import Content from '../../../components/Content'
 import Header from '../../../components/Header'
+import Padded from '../../../components/Padded'
 import Glyph from '../../../icons/Glyph'
 import { useIsDesktop } from '../../../hooks/useIsDesktop'
 import { useSovereign } from '../../../hooks/useSovereign'
 import { hapticLight } from '../../../lib/haptics'
 import type { FlowPicks, OptionFlow } from '../../../lib/sovereign/adapter'
-import { setEarnProtectTab, useEarnProtectTab } from '../../../lib/sovereign/tab'
+import { setEarnProtectTab, useEarnProtectTab, type EarnProtectTab } from '../../../lib/sovereign/tab'
 import { NavigationContext, holdBackLayer } from '../../../providers/navigation'
-import Checkout from './Checkout'
-import Composer from './Composer'
-import { useOptionsTranslation } from './english'
-import HowSheet from './HowSheet'
-import PositionDetail from './PositionDetail'
-import PositionsList from './PositionsList'
-import { defaultPicks, type DealSnapshot } from './model'
+import Choose from './Choose'
+import { t } from './format'
+import { defaultPicks } from './model'
+import { isEarnPosition, sovereignRow } from './rows'
+import Track from './Track'
 
-type View =
-  | { name: 'hub' }
-  | { name: 'deal'; snapshot: DealSnapshot }
-  | { name: 'positions' }
-  | { name: 'position'; rfqId: string }
+type View = { name: 'choose' } | { name: 'list' } | { name: 'track'; rfqId: string }
 
 /**
- * Earn (Sell your upside, Sell downside protection) and Protect, each one sentence
- * whose terms you change in place, with what it pays or costs under it; then the
- * deal, a firm price from the desk, and the positions they open.
+ * Earn (Sell your upside, Sell cover for a fall) and Protect: Choose, then the firm
+ * price in a drawer over it, then Track for each contract it opens. A phone reaches the
+ * contracts as a screen of their own; a desktop window keeps them in a pane beside.
  */
 export default function Sovereign() {
   const { goBack } = useContext(NavigationContext)
-  const { t } = useOptionsTranslation()
   const sov = useSovereign()
-  const { config, spotCents, surface, positions, activeCount, refreshPositions } = sov
+  const { config, positions, refreshPositions } = sov
   const desktop = useIsDesktop()
+  const pane = useContractPane()
 
   const tab = useEarnProtectTab()
   const [earnFlow, setEarnFlow] = useState<'cap' | 'carry'>('cap')
-  const [view, setView] = useState<View>({ name: 'hub' })
+  const [view, setView] = useState<View>({ name: 'choose' })
   const [picks, setPicks] = useState<Record<OptionFlow, FlowPicks>>(() => ({
     cap: defaultPicks('cap', config.profile.collateralMin),
     carry: defaultPicks('carry', config.profile.collateralMin),
     protect: defaultPicks('protect', config.profile.collateralMin),
   }))
-  const [howOpen, setHowOpen] = useState(false)
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000))
   const flow: OptionFlow = tab === 'protect' ? 'protect' : earnFlow
 
-  // switching between Earn and Protect, here or from the sidebar, starts from its sentence
-  const shownTab = useRef(tab)
+  // switching between Earn and Protect from the nav starts from Choose
+  const shownTab = useRef<EarnProtectTab>(tab)
   useEffect(() => {
     if (shownTab.current === tab) return
     shownTab.current = tab
-    setView({ name: 'hub' })
+    setView({ name: 'choose' })
   }, [tab])
 
+  // Home opens a contract here by id; it shows once positions load, then drops if not found.
+  const requested = useRef<string | null>(null)
+  const positionsChecked = useRef(false)
   useEffect(() => {
-    const id = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1_000)
+    if (requested.current === null) requested.current = takeRequestedContract('sovereign')
+  }, [])
+  useEffect(() => {
+    if (!requested.current) return
+    const pos = positions.find((p) => p.rfqId === requested.current)
+    if (pos) {
+      requested.current = null
+      const target: EarnProtectTab = isEarnPosition(pos) ? 'earn' : 'protect'
+      shownTab.current = target
+      setEarnProtectTab(target)
+      setView({ name: 'track', rfqId: pos.rfqId })
+      return
+    }
+    if (positions.length > 0 || positionsChecked.current) requested.current = null
+    else positionsChecked.current = true
+  }, [positions])
+
+  useEffect(() => {
+    const id = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 30_000)
     return () => clearInterval(id)
   }, [])
 
   useEffect(() => {
-    if (view.name === 'positions' || view.name === 'position') void refreshPositions()
+    if (view.name !== 'choose') void refreshPositions()
   }, [refreshPositions, view.name])
 
-  const back = useCallback((): boolean => {
-    // a desktop window opened the position over the hub, so closing it lands back there
-    if (view.name === 'position') return (setView(desktop ? { name: 'hub' } : { name: 'positions' }), true)
-    if (view.name === 'positions' || view.name === 'deal') return (setView({ name: 'hub' }), true)
-    return false
-  }, [view, desktop])
+  const rows = useMemo(
+    () => positions.filter((p) => isEarnPosition(p) === (tab === 'earn')).map((p) => sovereignRow(p, nowSec)),
+    [nowSec, positions, tab],
+  )
+  const actionCount = rows.filter((row) => row.status === 'action').length
+  const tracked = view.name === 'track' ? positions.find((p) => p.rfqId === view.rfqId) : undefined
+  const shown = tracked ? 'track' : view.name === 'list' && !desktop ? 'list' : 'choose'
 
-  // The hardware and browser Back step through the screens before leaving Options.
+  // a phone steps back from a contract to the list; a desktop window has the list beside it
+  const back = (): boolean => {
+    if (shown === 'track') return (setView(desktop ? { name: 'choose' } : { name: 'list' }), true)
+    if (shown === 'list') return (setView({ name: 'choose' }), true)
+    return false
+  }
+  // the hardware and browser Back step through the screens before leaving
   const backRef = useRef(back)
   backRef.current = back
-  const inside = view.name !== 'hub'
+  const inside = shown !== 'choose'
   useEffect(() => {
     if (!inside) return
     return holdBackLayer(() => {
@@ -81,130 +110,76 @@ export default function Sovereign() {
     })
   }, [inside])
 
-  const openPosition = view.name === 'position' ? positions.find((p) => p.rfqId === view.rfqId) : undefined
-  const positionDetail = openPosition ? (
-    <PositionDetail
-      position={openPosition}
-      spotCents={spotCents}
-      nowSec={nowSec}
-      onBack={() => setView(desktop ? { name: 'hub' } : { name: 'positions' })}
-      onCancel={sov.cancelPosition}
-      onSettle={sov.settlePosition}
-      onRefundVoid={sov.refundVoidPosition}
-      onReboard={sov.reboardPosition}
-      onForget={sov.forgetPosition}
-    />
-  ) : null
+  const select = (rfqId: string) => setView({ name: 'track', rfqId })
+  const list = <ContractList rows={rows} onSelect={select} testId='sovereign-contracts' />
 
-  const checkout =
-    view.name === 'deal' ? (
-      <Checkout
-        snapshot={view.snapshot}
-        rfqReady={config.rfqReady}
-        addressError={sov.addressError}
+  const header = (
+    <Header
+      text={
+        shown === 'list'
+          ? t('contract.yourContracts')
+          : tab === 'earn'
+            ? t('sovereign.tabEarn')
+            : t('sovereign.tabProtect')
+      }
+      back={() => {
+        if (!back()) goBack()
+      }}
+      {...(desktop
+        ? pane.open
+          ? {}
+          : paneButton(rows, pane.toggle)
+        : shown === 'choose'
+          ? {
+              auxIcon: (
+                <span className='cx-pane-toggle'>
+                  <Glyph name='lines' size={22} strokeWidth={2} />
+                  {actionCount ? <i className='cx-dot' aria-hidden='true' /> : null}
+                </span>
+              ),
+              auxAriaLabel: t('contract.yourContracts'),
+              auxFunc: () => {
+                hapticLight()
+                setView({ name: 'list' })
+              },
+            }
+          : {})}
+    />
+  )
+
+  const main =
+    shown === 'track' && tracked ? (
+      <Track
+        key={tracked.rfqId}
+        position={tracked}
+        sov={sov}
         nowSec={nowSec}
-        onChange={() => setView({ name: 'hub' })}
-        onRequestQuotes={sov.requestQuotes}
-        onFundQuote={sov.fundQuote}
-        onFunded={(pos) => setView({ name: 'position', rfqId: pos.rfqId })}
+        onRemoved={() =>
+          setView((cur) =>
+            cur.name === 'track' && cur.rfqId === tracked.rfqId ? { name: desktop ? 'choose' : 'list' } : cur,
+          )
+        }
       />
-    ) : null
-
-  if (!desktop) {
-    if (view.name === 'positions') {
-      return (
-        <PositionsList
-          positions={positions}
-          spotCents={spotCents}
-          nowSec={nowSec}
-          onBack={() => setView({ name: 'hub' })}
-          onSelect={(pos) => setView({ name: 'position', rfqId: pos.rfqId })}
-        />
-      )
-    }
-    if (positionDetail) return positionDetail
-    if (checkout) return checkout
-  }
-
-  const positionsButton = (
-    <span className='predict-positions-icon'>
-      <Glyph name='lines' size={22} strokeWidth={2} />
-      {activeCount > 0 ? <span className='predict-positions-icon__count'>{activeCount}</span> : null}
-    </span>
-  )
-
-  const composer = (
-    <Composer
-      tab={tab}
-      flow={flow}
-      picks={picks[flow]}
-      config={config}
-      spotCents={spotCents}
-      surface={surface}
-      surfaceUnavailable={sov.surfaceUnavailable}
-      nowSec={nowSec}
-      desktop={desktop}
-      onTab={setEarnProtectTab}
-      onFlow={setEarnFlow}
-      onPicks={(next) => setPicks((prev) => ({ ...prev, [flow]: next }))}
-      onReview={(snapshot) => setView({ name: 'deal', snapshot })}
-      onHow={() => setHowOpen(true)}
-    />
-  )
+    ) : shown === 'list' ? (
+      <Content>
+        <Padded>{list}</Padded>
+      </Content>
+    ) : (
+      <Choose
+        sov={sov}
+        flow={flow}
+        picks={picks[flow]}
+        nowSec={nowSec}
+        onFlow={setEarnFlow}
+        onPicks={(next) => setPicks((prev) => ({ ...prev, [flow]: next }))}
+        onFunded={(pos) => select(pos.rfqId)}
+      />
+    )
 
   return (
-    <>
-      <Header
-        text={tab === 'earn' ? t('sovereign.tabEarn') : t('sovereign.tabProtect')}
-        back={() => {
-          if (!back()) goBack()
-        }}
-        auxIcon={desktop ? undefined : positionsButton}
-        auxAriaLabel={desktop ? undefined : t('sovereign.positionsAria', { count: activeCount })}
-        auxFunc={() => {
-          hapticLight()
-          setView({ name: 'positions' })
-        }}
-      />
-      {desktop ? (
-        <div className='sovereign-desk'>
-          <div className='sovereign-desk__main'>{composer}</div>
-          <aside className='sovereign-desk__side'>
-            <PositionsList
-              embedded
-              positions={positions}
-              spotCents={spotCents}
-              nowSec={nowSec}
-              onBack={() => setView({ name: 'hub' })}
-              onSelect={(pos) => setView({ name: 'position', rfqId: pos.rfqId })}
-            />
-          </aside>
-        </div>
-      ) : (
-        composer
-      )}
-
-      {/* a desktop window opens the deal and a position as a panel over the composer */}
-      {desktop && checkout ? (
-        <DesktopSidePanel
-          label={t('sovereign.yourDeal')}
-          onClose={() => setView({ name: 'hub' })}
-          testId='sovereign-deal-panel'
-        >
-          {checkout}
-        </DesktopSidePanel>
-      ) : null}
-      {desktop && positionDetail ? (
-        <DesktopSidePanel
-          label={t('sovereign.positionsTitle')}
-          onClose={() => setView({ name: 'hub' })}
-          testId='sovereign-position-panel'
-        >
-          {positionDetail}
-        </DesktopSidePanel>
-      ) : null}
-
-      <HowSheet isOpen={howOpen} onClose={() => setHowOpen(false)} />
-    </>
+    <ContractDesk active={desktop} pane={list} paneOpen={pane.open} onHidePane={pane.toggle}>
+      {header}
+      {main}
+    </ContractDesk>
   )
 }

@@ -2,9 +2,10 @@ import { DefaultVtxo } from '@arkade-os/sdk'
 import type { DiscoveredMarket } from '@arkade-os/solver-discovery'
 import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { MUTINYNET_USDT_ASSET_ID } from '../../../lib/accountAssets'
+import { openContractOnArrival } from '../../../components/Contract'
 import {
   COLLATERAL_ADVANCE_MIN_VOID_AFTER_S,
   CollateralAdvanceFundingUncertain,
@@ -13,7 +14,7 @@ import {
   type CollateralAdvancePositionRecord,
   type SovereignCollateralQuote,
 } from '../../../lib/usdc/collateralAdvance'
-import type { SovereignDeskInfo } from '../../../lib/usdc/collateralAdvanceLive'
+import { CollateralAdvanceDeskRefusal, type SovereignDeskInfo } from '../../../lib/usdc/collateralAdvanceLive'
 import { AspContext } from '../../../providers/asp'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
@@ -23,6 +24,7 @@ import { SwapsContext } from '../../../providers/swaps'
 import { UsdcContext } from '../../../providers/usdc'
 import { WalletContext } from '../../../providers/wallet'
 import UsdcAdvance, { type UsdcAdvanceOverrides } from '../../../screens/Wallet/Usdc/Advance'
+import { advanceRow, advanceStatus, btc } from '../../../screens/Wallet/Usdc/Advance/rows'
 import {
   mockAspContextValue,
   mockConfigContextValue,
@@ -225,45 +227,90 @@ const renderAdvance = ({
   return { ...view, reloadWallet, refresh, recordCollateralPosition, quoteExchange, acceptSwapQuote, exchange }
 }
 
-const openReview = async () => {
-  if (screen.queryByTestId('collateral-advance-confirm')) return
-  const reviewBtn = await screen.findByTestId('collateral-advance-review')
-  await waitFor(() => expect(reviewBtn).not.toBeDisabled())
-  fireEvent.click(reviewBtn)
-  const confirmBtn = await screen.findByTestId('collateral-advance-confirm')
-  expect(confirmBtn).toBeDisabled()
-  fireEvent.click(screen.getByTestId('collateral-advance-ack'))
+const swapQuote =
+  (maxSats = BigInt(20_000_000), feeSats = 60_008) =>
+  async (sats: bigint) => ({
+    sourceAmount: sats,
+    targetAmount: sats * BigInt(475), // $47,500 per Bitcoin after swap costs
+    minSats: BigInt(335),
+    maxSats,
+    feeSats,
+  })
+
+const previewAt48: NonNullable<UsdcAdvanceOverrides['fetchPreviewQuote']> = async ({ request }) =>
+  sampleQuote(request.collateralSats, (request.collateralSats * BigInt(48)) / BigInt(100))
+
+const makePosition = (over: Partial<CollateralAdvancePositionRecord> = {}): CollateralAdvancePositionRecord => ({
+  rfqId: 'dd'.repeat(32),
+  status: 'filled',
+  payoutMode: 'usdc',
+  kind: 7,
+  strikeCents: 2_400_000,
+  limitCents: 7_680_000,
+  userPubkey: bytesToHex(userPk),
+  userPkScriptHex,
+  writerPkScriptHex: `5120${sampleConfig.deskPubkey}`,
+  exitSec: 2_048,
+  intentAddress: 'tark1intent',
+  intentPkScriptHex: `5120${xOnlyHex(81)}`,
+  vaultAddress: 'tark1vault',
+  vaultPkScriptHex: `5120${xOnlyHex(82)}`,
+  payoutPkScriptHex: `5120${xOnlyHex(83)}`,
+  collateralSats: '25000000',
+  premiumSats: '13000000',
+  payoutSats: '12000000',
+  deadline: Math.floor(Date.now() / 1000) + 180,
+  expiry: Math.floor(Date.now() / 1000) + 108 * 86_400,
+  voidAfter: Number(COLLATERAL_ADVANCE_MIN_VOID_AFTER_S),
+  fillTxid: 'ee'.repeat(32),
+  createdAt: Date.now(),
+  updatedAt: Date.now(),
+  ...over,
+})
+
+const FORBIDDEN = /\b(loan|borrow|borrowing|interest|repay|repayment)\b/i
+
+/** Choose → Get a firm price → the held price, acknowledged. */
+const openFirmPrice = async () => {
+  const firmBtn = await screen.findByTestId('collateral-advance-review')
+  await waitFor(() => expect(firmBtn).not.toBeDisabled())
+  fireEvent.click(firmBtn)
+  const ack = await screen.findByTestId('contract-firm-ack')
+  expect(screen.getByTestId('contract-firm-confirm')).toBeDisabled()
+  fireEvent.click(ack)
+  await waitFor(() => expect(screen.getByTestId('contract-firm-confirm')).not.toBeDisabled())
 }
 
 describe('UsdcAdvance screen', () => {
-  it('renders live all-in cost disclosure with non-loan copy and executes happy path', async () => {
-    const position: CollateralAdvancePositionRecord = {
-      rfqId: 'dd'.repeat(32),
-      status: 'filled',
-      payoutMode: 'usdc',
-      kind: 7,
-      strikeCents: 2_400_000,
-      limitCents: 7_680_000,
-      userPubkey: bytesToHex(userPk),
-      userPkScriptHex,
-      writerPkScriptHex: `5120${sampleConfig.deskPubkey}`,
-      exitSec: 2_048,
-      intentAddress: 'tark1intent',
-      intentPkScriptHex: `5120${xOnlyHex(81)}`,
-      vaultAddress: 'tark1vault',
-      vaultPkScriptHex: `5120${xOnlyHex(82)}`,
-      payoutPkScriptHex: `5120${xOnlyHex(83)}`,
-      collateralSats: '25000000',
-      premiumSats: '13000000',
-      payoutSats: '12000000',
-      deadline: Math.floor(Date.now() / 1000) + 180,
-      expiry: Math.floor(Date.now() / 1000) + 108 * 86_400,
-      voidAfter: Number(COLLATERAL_ADVANCE_MIN_VOID_AFTER_S),
-      fillTxid: 'ee'.repeat(32),
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    }
+  it('shows Choose from the live estimate: the dollars, the terms, how it ends and what can be lost', async () => {
+    const { container } = renderAdvance({
+      overrides: {
+        config: sampleConfig,
+        fetchDeskInfo: async () => sampleDeskInfo,
+        fetchPreviewQuote: previewAt48,
+        fetchSwapQuote: swapQuote(),
+      },
+    })
 
+    expect((screen.getByTestId('collateral-advance-amount') as HTMLInputElement).value).toBe('$1,000')
+    await waitFor(() =>
+      expect(document.body.textContent).toMatch(
+        /Lock [\d.]+ BTC, worth \$[\d,]+\. About \$[\d,]+ of it pays for the \d+ days\./,
+      ),
+    )
+    expect(screen.getByTestId('collateral-advance-ltv').textContent).toMatch(/50%.*of the Bitcoin’s value/)
+    expect(screen.getByTestId('collateral-advance-gains').textContent).toMatch(/Keep all/)
+    const ends = screen.getByTestId('collateral-advance-ends').textContent
+    expect(ends).toMatch(/Ends at \$24,000 or below.*Nothing comes back/)
+    expect(ends).toMatch(/Ends at today’s \$48,000.*[\d.]+ BTC back/)
+    expect(screen.getByTestId('collateral-advance-lose').textContent).toMatch(
+      /What can you lose\?.*BTC you lock\. You keep the \$1,000 and never send dollars back\./,
+    )
+    expect(container.textContent).not.toMatch(FORBIDDEN)
+  })
+
+  it('takes the firm price through quote, verify and fund, then tracks the position', async () => {
+    const position = makePosition()
     const executeAdvance = vi.fn(async () => ({
       status: 'filled' as const,
       fillTxid: 'ee'.repeat(32),
@@ -271,103 +318,150 @@ describe('UsdcAdvance screen', () => {
       position,
     }))
 
-    const { container, reloadWallet, refresh, recordCollateralPosition } = renderAdvance({
+    const { reloadWallet, refresh, recordCollateralPosition } = renderAdvance({
+      collateralPositions: [position],
       overrides: {
         config: sampleConfig,
         fetchDeskInfo: async () => sampleDeskInfo,
-        fetchPreviewQuote: async ({ request }) =>
-          sampleQuote(request.collateralSats, (request.collateralSats * BigInt(48)) / BigInt(100)),
-        fetchSwapQuote: async (sats) => ({
-          sourceAmount: sats,
-          targetAmount: sats * BigInt(475), // $47,500 per Bitcoin after swap costs
-          minSats: BigInt(335),
-          maxSats: BigInt(20_000_000),
-          feeSats: 60_008,
-        }),
+        fetchPreviewQuote: previewAt48,
+        fetchSwapQuote: swapQuote(),
         executeAdvance,
       },
     })
 
-    await openReview()
-    const disclosure = await screen.findByTestId('collateral-advance-disclosure')
-    expect(disclosure.textContent).toMatch(/Estimated USD payout includes option cost plus Satora fees/)
-    expect(container.textContent).not.toMatch(/\bloan\b|\bborrow/i)
+    await openFirmPrice()
+    const sheet = screen.getByTestId('contract-firm-sheet')
+    expect(screen.getByTestId('contract-firm-disclosure').textContent).toMatch(
+      /The [\d.]+ BTC you lock\. You keep the \$1,000\.00 and never send dollars back\./,
+    )
+    expect(sheet.textContent).toMatch(
+      /I understand I can lose all [\d.]+ BTC I lock, and that none comes back if Bitcoin is at or below \$24,000 on/,
+    )
+    expect(screen.getByTestId('contract-firm-confirm').textContent).toMatch(/^Lock [\d.]+ BTC$/)
+    expect(sheet.textContent).not.toMatch(FORBIDDEN)
 
-    await openReview()
-    const confirmBtn = screen.getByTestId('collateral-advance-confirm')
-    await waitFor(() => expect(confirmBtn).not.toBeDisabled())
-    fireEvent.click(confirmBtn)
-
+    fireEvent.click(screen.getByTestId('contract-firm-confirm'))
     await waitFor(() => expect(executeAdvance).toHaveBeenCalledTimes(1))
+    expect(executeAdvance).toHaveBeenCalledWith(
+      expect.objectContaining({
+        spotCents: 4_800_000,
+        pinnedEmulatorKeyHex: sampleConfig.emulatorPubkey,
+        minTargetUsdc: BigInt(1_000_000_000),
+        request: expect.objectContaining({
+          strikeCents: 2_400_000,
+          payoutMode: 'usdc',
+        }),
+      }),
+    )
     expect(recordCollateralPosition).toHaveBeenCalledWith(position)
     expect(reloadWallet).toHaveBeenCalled()
     expect(refresh).toHaveBeenCalled()
+    expect((await screen.findByTestId('collateral-advance-status')).textContent).toMatch(/Open, 108 days left/)
   })
 
-  it('blocks confirmation when advance exceeds Satora per-swap cap', async () => {
+  it('says plainly when the desk refuses the firm price, with nothing sent', async () => {
     renderAdvance({
       overrides: {
         config: sampleConfig,
         fetchDeskInfo: async () => sampleDeskInfo,
-        fetchPreviewQuote: async ({ request }) =>
-          sampleQuote(request.collateralSats, (request.collateralSats * BigInt(48)) / BigInt(100)),
-        fetchSwapQuote: async (sats) => ({
-          sourceAmount: sats,
-          targetAmount: sats * BigInt(475),
-          minSats: BigInt(335),
-          maxSats: BigInt(1_000_000), // per-swap cap below the payout this amount needs
-          feeSats: 105_008,
-        }),
+        fetchPreviewQuote: previewAt48,
+        fetchSwapQuote: swapQuote(),
+        executeAdvance: async () => {
+          throw new CollateralAdvanceDeskRefusal('float short', 409)
+        },
       },
     })
 
-    await screen.findByText(/exceeds Satora’s per-swap cap/i)
+    await openFirmPrice()
+    fireEvent.click(screen.getByTestId('contract-firm-confirm'))
+    expect((await screen.findByTestId('contract-firm-refused')).textContent).toMatch(
+      /The desk can’t fill \$1,000 right now\. Nothing was sent\./,
+    )
+    expect(document.body.textContent).not.toMatch(/float short/)
+    expect(screen.getByTestId('contract-firm-refused-cta').textContent).toBe('Change the amount')
+  })
+
+  it('lets a held price expire and asks the desk again', async () => {
+    const fetchPreviewQuote = vi.fn<NonNullable<UsdcAdvanceOverrides['fetchPreviewQuote']>>(async ({ request }) => ({
+      ...sampleQuote(request.collateralSats, (request.collateralSats * BigInt(48)) / BigInt(100)),
+      valid_until: Math.floor(Date.now() / 1000) - 1,
+    }))
+    renderAdvance({
+      overrides: {
+        config: sampleConfig,
+        fetchDeskInfo: async () => sampleDeskInfo,
+        fetchPreviewQuote,
+        fetchSwapQuote: swapQuote(),
+      },
+    })
+
+    const firmBtn = await screen.findByTestId('collateral-advance-review')
+    await waitFor(() => expect(firmBtn).not.toBeDisabled())
+    const calls = fetchPreviewQuote.mock.calls.length
+    fireEvent.click(firmBtn)
+    expect(await screen.findByTestId('contract-firm-expired')).toBeInTheDocument()
+    expect(fetchPreviewQuote.mock.calls.length).toBeGreaterThan(calls)
+    fireEvent.click(screen.getByTestId('contract-firm-retry'))
+    await waitFor(() => expect(fetchPreviewQuote.mock.calls.length).toBeGreaterThan(calls + 2))
+  })
+
+  it('starts from the configured minimum when VITE_ADVANCE_MIN_USD sets one', () => {
+    renderAdvance({
+      overrides: {
+        config: { ...sampleConfig, minAdvanceUsd: 100 },
+        fetchDeskInfo: async () => sampleDeskInfo,
+        fetchPreviewQuote: previewAt48,
+        fetchSwapQuote: swapQuote(),
+      },
+    })
+    expect((screen.getByTestId('collateral-advance-amount') as HTMLInputElement).value).toBe('$100')
+  })
+
+  it('offers to add Bitcoin when the wallet holds less than the amount needs', async () => {
+    renderAdvance({
+      btcBalance: 1_000,
+      overrides: {
+        config: sampleConfig,
+        fetchDeskInfo: async () => sampleDeskInfo,
+        fetchPreviewQuote: previewAt48,
+        fetchSwapQuote: swapQuote(),
+      },
+    })
+
+    expect(await screen.findByTestId('contract-add-bitcoin')).toBeInTheDocument()
+    expect(screen.getByTestId('collateral-advance-error')).toHaveTextContent(/more than you have to spend/)
+    expect(screen.queryByTestId('collateral-advance-review')).not.toBeInTheDocument()
+  })
+
+  it('blocks the firm price when the amount exceeds the per-swap cap', async () => {
+    renderAdvance({
+      overrides: {
+        config: sampleConfig,
+        fetchDeskInfo: async () => sampleDeskInfo,
+        fetchPreviewQuote: previewAt48,
+        fetchSwapQuote: swapQuote(BigInt(1_000_000), 105_008), // per-swap cap below the payout this amount needs
+      },
+    })
+
+    await screen.findByText(/more than one switch to dollars can take/i)
     expect(screen.getByTestId('collateral-advance-review')).toBeDisabled()
   })
 
-  it('locks out retry on CollateralAdvanceFundingUncertain and renders Reconcile for pending positions', async () => {
-    const uncertainPos: CollateralAdvancePositionRecord = {
+  it('locks out a retry when funding is uncertain and offers Check again on the position', async () => {
+    const uncertainPos = makePosition({
       rfqId: 'ff'.repeat(32),
       status: 'funding_attempted',
-      payoutMode: 'usdc',
-      kind: 7,
-      strikeCents: 2_400_000,
-      limitCents: 7_680_000,
-      userPubkey: bytesToHex(userPk),
-      userPkScriptHex,
-      writerPkScriptHex: `5120${sampleConfig.deskPubkey}`,
-      exitSec: 2_048,
-      intentAddress: 'tark1intent',
-      intentPkScriptHex: `5120${xOnlyHex(81)}`,
-      vaultAddress: 'tark1vault',
-      vaultPkScriptHex: `5120${xOnlyHex(82)}`,
-      payoutPkScriptHex: `5120${xOnlyHex(83)}`,
-      collateralSats: '25000000',
-      premiumSats: '13000000',
-      payoutSats: '12000000',
-      deadline: Math.floor(Date.now() / 1000) + 180,
-      expiry: Math.floor(Date.now() / 1000) + 108 * 86_400,
-      voidAfter: Number(COLLATERAL_ADVANCE_MIN_VOID_AFTER_S),
       swapId: 'swap-uncertain',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    }
-
+      fillTxid: undefined,
+    })
     const reconcilePosition = vi.fn(async () => {})
     renderAdvance({
       collateralPositions: [uncertainPos],
       overrides: {
         config: sampleConfig,
         fetchDeskInfo: async () => sampleDeskInfo,
-        fetchPreviewQuote: async ({ request }) =>
-          sampleQuote(request.collateralSats, (request.collateralSats * BigInt(48)) / BigInt(100)),
-        fetchSwapQuote: async (sats) => ({
-          sourceAmount: sats,
-          targetAmount: sats * BigInt(475),
-          minSats: BigInt(335),
-          maxSats: BigInt(20_000_000),
-          feeSats: 60_008,
-        }),
+        fetchPreviewQuote: previewAt48,
+        fetchSwapQuote: swapQuote(),
         executeAdvance: async () => {
           throw new CollateralAdvanceFundingUncertain(uncertainPos, new Error('timeout'))
         },
@@ -375,22 +469,25 @@ describe('UsdcAdvance screen', () => {
       },
     })
 
-    await openReview()
-    const confirmBtn = screen.getByTestId('collateral-advance-confirm')
-    await waitFor(() => expect(confirmBtn).not.toBeDisabled())
-    fireEvent.click(confirmBtn)
+    await openFirmPrice()
+    fireEvent.click(screen.getByTestId('contract-firm-confirm'))
 
-    await screen.findByText(/Do not retry/i)
-    expect(confirmBtn).toBeDisabled()
-    const reconcileBtn = screen.getByRole('button', { name: /check status/i })
-    fireEvent.click(reconcileBtn)
+    await screen.findByText(/Don’t try again/i)
+    expect(screen.getByTestId('collateral-advance-status').textContent).toMatch(/Waiting for the desk/)
+
+    // Back on Choose, no second attempt is possible until the position is checked.
+    fireEvent.click(screen.getByTestId('header-back-btn'))
+    fireEvent.click(await screen.findByTestId('header-back-btn'))
+    expect(await screen.findByTestId('collateral-advance-review')).toBeDisabled()
+
+    fireEvent.click(screen.getByTestId('header-aux-btn'))
+    fireEvent.click(await screen.findByTestId(`contract-row-${uncertainPos.rfqId}`))
+    fireEvent.click(await screen.findByRole('button', { name: /check again/i }))
     await waitFor(() => expect(reconcilePosition).toHaveBeenCalledWith(uncertainPos))
   })
 
-  it('blocks confirmation when desk returns a foreign emulator key or diverges >1% from wallet spot', async () => {
-    const fetchPreviewQuote = vi.fn(async ({ request }) =>
-      sampleQuote(request.collateralSats, (request.collateralSats * BigInt(48)) / BigInt(100)),
-    )
+  it('blocks the firm price when the desk returns a foreign emulator key or diverges >1% from wallet spot', async () => {
+    const fetchPreviewQuote = vi.fn(previewAt48)
     const { unmount } = renderAdvance({
       overrides: {
         config: sampleConfig,
@@ -399,7 +496,7 @@ describe('UsdcAdvance screen', () => {
       },
     })
 
-    await screen.findByText(/foreign emulator key/i)
+    await screen.findByText(/key this wallet doesn’t trust/i)
     expect(screen.getByTestId('collateral-advance-review')).toBeDisabled()
     expect(fetchPreviewQuote).not.toHaveBeenCalled()
     unmount()
@@ -413,7 +510,7 @@ describe('UsdcAdvance screen', () => {
       },
     })
 
-    await screen.findByText(/differs from wallet market price/i)
+    await screen.findByText(/12\.50% away from the wallet’s/i)
     expect(screen.getByTestId('collateral-advance-review')).toBeDisabled()
     expect(fetchPreviewQuote).not.toHaveBeenCalled()
     unmountSpot()
@@ -427,7 +524,7 @@ describe('UsdcAdvance screen', () => {
       },
     })
 
-    await screen.findByText(/independent wallet BTC\/USD market price/i)
+    await screen.findByText(/wallet’s own Bitcoin price/i)
     expect(screen.getByTestId('collateral-advance-review')).toBeDisabled()
     expect(fetchPreviewQuote).not.toHaveBeenCalled()
   })
@@ -437,222 +534,125 @@ describe('UsdcAdvance screen', () => {
       status: 'filled' as const,
       fillTxid: 'ee'.repeat(32),
       verified: {} as never,
-      position: {
-        rfqId: 'cc'.repeat(32),
-        status: 'filled' as const,
-        payoutMode: 'usdc' as const,
-        kind: 7 as const,
-        strikeCents: 2_400_000,
-        limitCents: 7_680_000,
-        userPubkey: bytesToHex(userPk),
-        userPkScriptHex,
-        writerPkScriptHex: `5120${sampleConfig.deskPubkey}`,
-        exitSec: 2_048,
-        intentAddress: 'tark1intent',
-        intentPkScriptHex: `5120${xOnlyHex(81)}`,
-        vaultAddress: 'tark1vault',
-        vaultPkScriptHex: `5120${xOnlyHex(82)}`,
-        payoutPkScriptHex: `5120${xOnlyHex(83)}`,
-        collateralSats: '25000000',
-        premiumSats: '13000000',
-        payoutSats: '12000000',
-        deadline: Math.floor(Date.now() / 1000) + 180,
-        expiry: Math.floor(Date.now() / 1000) + 108 * 86_400,
-        voidAfter: Number(COLLATERAL_ADVANCE_MIN_VOID_AFTER_S),
-        fillTxid: 'ee'.repeat(32),
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      },
+      position: makePosition({ rfqId: 'cc'.repeat(32) }),
     }))
 
     renderAdvance({
       overrides: {
         config: sampleConfig,
         fetchDeskInfo: async () => ({ ...sampleDeskInfo, emulatorKey: '' }),
-        fetchPreviewQuote: async ({ request }) =>
-          sampleQuote(request.collateralSats, (request.collateralSats * BigInt(48)) / BigInt(100)),
-        fetchSwapQuote: async (sats) => ({
-          sourceAmount: sats,
-          targetAmount: sats * BigInt(475),
-          minSats: BigInt(335),
-          maxSats: BigInt(20_000_000),
-          feeSats: 60_008,
-        }),
+        fetchPreviewQuote: previewAt48,
+        fetchSwapQuote: swapQuote(),
         executeAdvance,
       },
     })
 
-    await openReview()
-    const confirmBtn = screen.getByTestId('collateral-advance-confirm')
-    await waitFor(() => expect(confirmBtn).not.toBeDisabled())
-    fireEvent.click(confirmBtn)
+    await openFirmPrice()
+    fireEvent.click(screen.getByTestId('contract-firm-confirm'))
 
     await waitFor(() => expect(executeAdvance).toHaveBeenCalledTimes(1))
     const callArg = executeAdvance.mock.calls[0]?.[0]
     expect(callArg?.pinnedEmulatorKeyHex).toBe(sampleConfig.emulatorPubkey)
     expect(callArg?.reportedDeskEmulatorKeyHex).toBeUndefined()
   })
-  it('solves collateral from the dollar target, shows both rates and promises at least the amount asked for', async () => {
+
+  it('solves Bitcoin to lock for both gains options and promises at least the dollars asked for', async () => {
     const fetchPreviewQuote = vi.fn<NonNullable<UsdcAdvanceOverrides['fetchPreviewQuote']>>(async ({ request }) =>
       sampleQuote(
         request.collateralSats,
         (request.collateralSats * BigInt(request.kind === 7 ? 50 : 48)) / BigInt(100),
       ),
     )
-    const fetchSwapQuote = vi.fn(async (sats: bigint) => ({
-      sourceAmount: sats,
-      targetAmount: sats * BigInt(475),
-      minSats: BigInt(335),
-      maxSats: BigInt(20_000_000),
-      feeSats: 60_008,
-    }))
+    const fetchSwapQuote = vi.fn(swapQuote())
     renderAdvance({
       overrides: { config: sampleConfig, fetchDeskInfo: async () => sampleDeskInfo, fetchPreviewQuote, fetchSwapQuote },
     })
 
-    const uncapped = await screen.findByTestId('collateral-advance-rate-uncapped')
-    const capped = screen.getByTestId('collateral-advance-rate-capped')
-    await waitFor(() => expect(uncapped.textContent).toMatch(/\d+\.\d%/))
-    expect(capped.textContent).toMatch(/\d+\.\d%/)
-    fireEvent.click(capped)
-    await waitFor(() =>
-      expect(screen.getByTestId('collateral-advance-rate-note').textContent).toMatch(/give up gains above .* less\./),
-    )
-    fireEvent.click(uncapped)
+    await waitFor(() => expect(screen.getByTestId('collateral-advance-review')).not.toBeDisabled())
+    fireEvent.click(screen.getByTestId('collateral-advance-gains'))
+    const keepAll = await screen.findByTestId('collateral-advance-gains-all')
+    const stop = screen.getByTestId('collateral-advance-gains-stop')
+    expect(keepAll.textContent).toMatch(/lock [\d.]+ BTC/)
+    expect(stop.textContent).toMatch(/Stop at \$76,800.*lock [\d.]+ BTC/)
+    fireEvent.click(stop)
+    await waitFor(() => expect(screen.getByTestId('collateral-advance-gains').textContent).toMatch(/Stop at \$76,800/))
+    expect(screen.getByTestId('collateral-advance-lose').textContent).toMatch(/and any rise above \$76,800/)
     expect(fetchPreviewQuote.mock.calls.map(([input]) => input.request.kind).sort()).toEqual([0, 7])
 
     // The swap is quoted a second time at the grossed-up payout, which must clear the target plus buffer.
     const finalSwapSats = fetchSwapQuote.mock.calls[fetchSwapQuote.mock.calls.length - 1]?.[0] ?? BigInt(0)
     expect(Number(finalSwapSats * BigInt(475)) / 1e6).toBeGreaterThanOrEqual(1_010)
 
-    await openReview()
-    expect(screen.getByTestId('collateral-advance-hero-label').textContent).toBe('You receive at least')
-    expect(screen.getByTestId('collateral-advance-hero').textContent).toBe('$1,000.00')
-    expect(document.body.textContent).toMatch(/at least \$1,000\.00, or your Bitcoin advance returns/i)
-    expect(document.body.textContent).not.toMatch(/\b(loan|borrow|borrowing|interest|repay|repayment)\b/i)
+    await openFirmPrice()
+    expect(screen.getByTestId('contract-firm-figure').textContent).toBe('$1,000.00')
+    expect(screen.getByTestId('contract-firm-sheet').textContent).toMatch(/or more, to you today/)
+    expect(document.body.textContent).not.toMatch(FORBIDDEN)
   })
 
   it('refuses amounts above the per-position cap before any quote is requested', async () => {
-    const fetchPreviewQuote = vi.fn<NonNullable<UsdcAdvanceOverrides['fetchPreviewQuote']>>(async ({ request }) =>
-      sampleQuote(request.collateralSats, (request.collateralSats * BigInt(48)) / BigInt(100)),
-    )
+    const fetchPreviewQuote = vi.fn(previewAt48)
     renderAdvance({
       overrides: {
         config: sampleConfig,
         fetchDeskInfo: async () => sampleDeskInfo,
         fetchPreviewQuote,
-        fetchSwapQuote: async (sats) => ({
-          sourceAmount: sats,
-          targetAmount: sats * BigInt(475),
-          minSats: BigInt(335),
-          maxSats: BigInt(20_000_000),
-          feeSats: 60_008,
-        }),
+        fetchSwapQuote: swapQuote(),
       },
     })
 
-    const reviewBtn = await screen.findByTestId('collateral-advance-review')
-    await waitFor(() => expect(reviewBtn).not.toBeDisabled())
+    const firmBtn = await screen.findByTestId('collateral-advance-review')
+    await waitFor(() => expect(firmBtn).not.toBeDisabled())
     fetchPreviewQuote.mockClear()
-    fireEvent.change(screen.getByTestId('collateral-advance-amount'), { target: { value: '6,000' } })
+    fireEvent.change(screen.getByTestId('collateral-advance-amount'), { target: { value: '$6,000' } })
 
-    await screen.findByText(/most you can request is \$5,000/i)
-    await waitFor(() => expect(reviewBtn).toBeDisabled())
+    await screen.findByText(/most you can get is \$5,000/i)
+    await waitFor(() => expect(firmBtn).toBeDisabled())
     await new Promise((resolve) => setTimeout(resolve, 400))
     expect(fetchPreviewQuote).not.toHaveBeenCalled()
   })
-  it('changes LTV from a picker sheet and re-quotes at the new strike', async () => {
-    const fetchPreviewQuote = vi.fn<NonNullable<UsdcAdvanceOverrides['fetchPreviewQuote']>>(async ({ request }) =>
-      sampleQuote(request.collateralSats, (request.collateralSats * BigInt(48)) / BigInt(100)),
-    )
+
+  it('changes the share of value from a picker and re-quotes at the new price', async () => {
+    const fetchPreviewQuote = vi.fn(previewAt48)
     renderAdvance({
       overrides: {
         config: sampleConfig,
         fetchDeskInfo: async () => sampleDeskInfo,
         fetchPreviewQuote,
-        fetchSwapQuote: async (sats) => ({
-          sourceAmount: sats,
-          targetAmount: sats * BigInt(475),
-          minSats: BigInt(335),
-          maxSats: BigInt(20_000_000),
-          feeSats: 60_008,
-        }),
+        fetchSwapQuote: swapQuote(),
       },
     })
 
     const ltvField = await screen.findByTestId('collateral-advance-ltv')
     expect(ltvField.textContent).toMatch(/50%/)
     fireEvent.click(ltvField)
-    fireEvent.click(await screen.findByRole('radio', { name: /60%/ }))
+    const sixty = await screen.findByRole('radio', { name: /60%/ })
+    expect(sixty.textContent).toMatch(/None back at \$28,800 or below/)
+    fireEvent.click(sixty)
 
     await waitFor(() => expect(screen.getByTestId('collateral-advance-ltv').textContent).toMatch(/60%/))
     await waitFor(() =>
       expect(fetchPreviewQuote.mock.calls.some(([input]) => input.request.strikeCents === 2_880_000)).toBe(true),
     )
   })
-  it('explains the upside cap in a drawer with both options side by side', async () => {
-    renderAdvance({
-      overrides: {
-        config: sampleConfig,
-        fetchDeskInfo: async () => sampleDeskInfo,
-        fetchPreviewQuote: async ({ request }) =>
-          sampleQuote(
-            request.collateralSats,
-            (request.collateralSats * BigInt(request.kind === 7 ? 50 : 48)) / BigInt(100),
-          ),
-        fetchSwapQuote: async (sats) => ({
-          sourceAmount: sats,
-          targetAmount: sats * BigInt(475),
-          minSats: BigInt(335),
-          maxSats: BigInt(20_000_000),
-          feeSats: 60_008,
-        }),
-      },
-    })
-
-    await waitFor(() => expect(screen.getByTestId('collateral-advance-rate-capped').textContent).toMatch(/\d+\.\d%/))
-    fireEvent.click(screen.getByRole('button', { name: /what does capping your upside mean/i }))
-    const sheet = await screen.findByTestId('collateral-advance-cap-help-sheet')
-    expect(sheet.textContent).toMatch(/gains above the cap go to the desk/i)
-    const rows = sheet.querySelectorAll('[role="row"]')
-    expect(rows.length).toBe(5)
-    expect(rows[4]?.textContent).toMatch(/Annual cost.*\d+\.\d%.*\d+\.\d%/)
-  })
 
   it('wires Mutinynet USD payout through the live Arkade USDT asset swap rail without an Arbitrum session', async () => {
-    const fetchPreviewQuote = vi.fn<NonNullable<UsdcAdvanceOverrides['fetchPreviewQuote']>>(async ({ request }) =>
-      sampleQuote(request.collateralSats, (request.collateralSats * BigInt(48)) / BigInt(100)),
-    )
+    const fetchPreviewQuote = vi.fn(previewAt48)
     const executeAdvance = vi.fn<NonNullable<UsdcAdvanceOverrides['executeAdvance']>>(async ({ request }) => ({
       status: 'filled' as const,
       fillTxid: 'ee'.repeat(32),
       verified: { payoutSats: BigInt(106_000) } as never,
-      position: {
+      position: makePosition({
         rfqId: 'ef'.repeat(32),
-        status: 'filled' as const,
         payoutMode: request.payoutMode,
         kind: request.kind,
         strikeCents: request.strikeCents,
         limitCents: request.limitCents,
-        userPubkey: bytesToHex(userPk),
-        userPkScriptHex,
-        writerPkScriptHex: `5120${sampleConfig.deskPubkey}`,
-        exitSec: 2_048,
-        intentAddress: 'tark1intent',
-        intentPkScriptHex: `5120${xOnlyHex(81)}`,
-        vaultAddress: 'tark1vault',
-        vaultPkScriptHex: `5120${xOnlyHex(82)}`,
         payoutPkScriptHex: userPkScriptHex,
         collateralSats: request.collateralSats.toString(),
         premiumSats: (request.collateralSats - BigInt(106_000)).toString(),
         payoutSats: '106000',
-        deadline: Math.floor(Date.now() / 1000) + 180,
         expiry: request.expirySec,
-        voidAfter: Number(COLLATERAL_ADVANCE_MIN_VOID_AFTER_S),
-        fillTxid: 'ee'.repeat(32),
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      },
+      }),
     }))
     const exchange = vi.fn(async () => ({ id: 'swap-ark-usd-1' }))
 
@@ -668,21 +668,19 @@ describe('UsdcAdvance screen', () => {
       },
     })
 
-    // Defaults to $50 on Mutinynet without Satora session, passes indicative: true, and says "You receive about"
-    expect((screen.getByTestId('collateral-advance-amount') as HTMLInputElement).value).toBe('50')
-    await openReview()
+    // Defaults to $50 on Mutinynet without a Satora session, asks for indicative quotes, and promises about $50
+    expect((screen.getByTestId('collateral-advance-amount') as HTMLInputElement).value).toBe('$50')
+    await openFirmPrice()
     expect(fetchPreviewQuote.mock.calls.every(([arg]) => arg.indicative === true)).toBe(true)
-    // Pass 3: compressed 66-hex wallet.pubkey must be normalized to 64-hex x-only in RFQ requests
+    // Compressed 66-hex wallet.pubkey must be normalized to 64-hex x-only in RFQ requests
     expect(fetchPreviewQuote.mock.calls.every(([arg]) => arg.request.userPubkey === bytesToHex(userPk))).toBe(true)
-    expect(screen.getByTestId('collateral-advance-hero-label').textContent).toBe('You receive about')
-    expect(screen.getByTestId('collateral-advance-hero').textContent).toMatch(/^\$50\./)
+    expect(screen.getByTestId('contract-firm-figure').textContent).toMatch(/^\$50\./)
+    expect(screen.getByTestId('contract-firm-sheet').textContent).toMatch(/expected today/)
     expect(document.body.textContent).not.toMatch(
       /\b(loan|borrow|borrowing|interest|repay|repayment|Satora|Arbitrum)\b/i,
     )
 
-    const confirmBtn = screen.getByTestId('collateral-advance-confirm')
-    await waitFor(() => expect(confirmBtn).not.toBeDisabled())
-    fireEvent.click(confirmBtn)
+    fireEvent.click(screen.getByTestId('contract-firm-confirm'))
 
     await waitFor(() => expect(executeAdvance).toHaveBeenCalledTimes(1))
     // Leg 1 settles BTC payout to wallet; Leg 2 converts payoutSats -> MUTINYNET_USDT_ASSET_ID via SwapsContext.exchange
@@ -690,34 +688,20 @@ describe('UsdcAdvance screen', () => {
     await waitFor(() => expect(exchange).toHaveBeenCalledTimes(1))
   })
 
-  it('passes explicit minTargetUsdc on mainnet Satora confirmation and supports early settle from Positions', async () => {
+  it('passes explicit minTargetUsdc on Satora confirmation and settles early from Track', async () => {
     const nowSec = Math.floor(Date.now() / 1000)
-    const filledPos: CollateralAdvancePositionRecord = {
+    const filledPos = makePosition({
       rfqId: '91'.repeat(32),
-      status: 'filled',
-      payoutMode: 'usdc',
-      kind: 7,
-      strikeCents: 2_400_000,
-      limitCents: 7_680_000,
-      userPubkey: bytesToHex(userPk),
-      userPkScriptHex,
-      writerPkScriptHex: `5120${sampleConfig.deskPubkey}`,
-      exitSec: 2_048,
-      intentAddress: 'tark1intent',
-      intentPkScriptHex: `5120${xOnlyHex(81)}`,
-      vaultAddress: 'tark1vault',
-      vaultPkScriptHex: `5120${xOnlyHex(82)}`,
       payoutPkScriptHex: userPkScriptHex,
       collateralSats: '4000000',
       premiumSats: '2080000',
       payoutSats: '1920000',
       deadline: nowSec - 120,
       expiry: nowSec + 90 * 86_400,
-      voidAfter: Number(COLLATERAL_ADVANCE_MIN_VOID_AFTER_S),
       fillTxid: '92'.repeat(32),
       createdAt: (nowSec - 600) * 1000,
       updatedAt: (nowSec - 120) * 1000,
-    }
+    })
 
     const executeAdvance = vi.fn<NonNullable<UsdcAdvanceOverrides['executeAdvance']>>(async () => ({
       status: 'filled' as const,
@@ -762,40 +746,211 @@ describe('UsdcAdvance screen', () => {
       overrides: {
         config: sampleConfig,
         fetchDeskInfo: async () => ({ ...sampleDeskInfo, maxAdvanceCents: 500_000 }),
-        fetchPreviewQuote: async ({ request }) =>
-          sampleQuote(request.collateralSats, (request.collateralSats * BigInt(48)) / BigInt(100)),
-        fetchSwapQuote: async (sats) => ({
-          sourceAmount: sats,
-          targetAmount: sats * BigInt(475),
-          minSats: BigInt(335),
-          maxSats: BigInt(20_000_000),
-          feeSats: 60_008,
-        }),
+        fetchPreviewQuote: previewAt48,
+        fetchSwapQuote: swapQuote(),
         executeAdvance,
         requestCloseQuote,
         executeClose,
       },
     })
 
-    // 1. Verify mainnet Satora confirm passes minTargetUsdc = $1,000.00 (1_000_000_000)
-    await openReview()
-    fireEvent.click(screen.getByTestId('collateral-advance-confirm'))
+    // 1. Satora confirmation passes minTargetUsdc = $1,000.00 (1_000_000_000)
+    await openFirmPrice()
+    fireEvent.click(screen.getByTestId('contract-firm-confirm'))
     await waitFor(() => expect(executeAdvance).toHaveBeenCalledTimes(1))
     expect(executeAdvance.mock.calls[0]?.[0].minTargetUsdc).toBe(BigInt(1_000_000_000))
 
-    // 2. Positions view opened automatically after fill -> trigger Early Settle flow
-    const settleBtn = await screen.findByTestId(`collateral-early-settle-${filledPos.rfqId}`)
-    fireEvent.click(settleBtn)
+    // 2. Track opens on the filled position; settle early takes its own firm price
+    fireEvent.click(await screen.findByTestId(`collateral-early-settle-${filledPos.rfqId}`))
     await waitFor(() => expect(requestCloseQuote).toHaveBeenCalledWith(filledPos))
-
-    const sheet = await screen.findByTestId('collateral-early-settle-sheet')
-    expect(sheet.textContent).not.toMatch(/\b(loan|borrow|borrowing|interest|repay|repayment)\b/i)
-    expect(screen.getByTestId('collateral-early-settle-payout').textContent).toMatch(/0\.0185/)
-
-    fireEvent.click(screen.getByTestId('collateral-early-settle-confirm'))
+    expect((await screen.findByTestId('contract-firm-figure')).textContent).toBe('0.0185 BTC')
+    expect(Number(screen.getByRole('progressbar').getAttribute('aria-valuemax'))).toBeLessThanOrEqual(31)
+    expect(screen.getByTestId('contract-firm-sheet').textContent).not.toMatch(FORBIDDEN)
+    fireEvent.click(screen.getByTestId('contract-firm-ack'))
+    expect(screen.getByTestId('contract-firm-confirm').textContent).toBe('Take back 0.0185 BTC')
+    fireEvent.click(screen.getByTestId('contract-firm-confirm'))
     await waitFor(() => expect(executeClose).toHaveBeenCalledTimes(1))
     expect(recordCollateralPosition).toHaveBeenCalledWith(
       expect.objectContaining({ rfqId: filledPos.rfqId, status: 'closed', closeTxid: '94'.repeat(32) }),
     )
+  })
+
+  it('opens the position Home asked for on arrival and lists every contract', async () => {
+    const ended = makePosition({ rfqId: 'a1'.repeat(32), status: 'closed', closePayoutSats: '1850000' })
+    const open = makePosition({ rfqId: 'a2'.repeat(32) })
+    openContractOnArrival(ended.rfqId)
+    renderAdvance({
+      collateralPositions: [open, ended],
+      overrides: { config: sampleConfig, fetchDeskInfo: async () => sampleDeskInfo, fetchPreviewQuote: previewAt48 },
+    })
+
+    expect((await screen.findByTestId('collateral-advance-status')).textContent).toMatch(
+      /Settled early, 0\.0185 BTC came back/,
+    )
+    fireEvent.click(screen.getByTestId('header-back-btn'))
+    expect(await screen.findByTestId(`contract-row-${open.rfqId}`)).toBeInTheDocument()
+    expect(screen.queryByTestId(`contract-row-${ended.rfqId}`)).toBeNull()
+  })
+
+  it('keeps the firm drawer locked during quoting and verifying stages without unchecking the acknowledgement', async () => {
+    const position = makePosition()
+    let finishAdvance!: (out: {
+      status: 'filled'
+      fillTxid: string
+      verified: never
+      position: CollateralAdvancePositionRecord
+    }) => void
+    const executeAdvance = vi.fn<NonNullable<UsdcAdvanceOverrides['executeAdvance']>>(
+      ({ onStage }) =>
+        new Promise((resolve) => {
+          onStage('quoting')
+          onStage('verifying')
+          finishAdvance = resolve
+        }),
+    )
+
+    renderAdvance({
+      collateralPositions: [position],
+      overrides: {
+        config: sampleConfig,
+        fetchDeskInfo: async () => sampleDeskInfo,
+        fetchPreviewQuote: previewAt48,
+        fetchSwapQuote: swapQuote(),
+        executeAdvance,
+      },
+    })
+
+    await openFirmPrice()
+    fireEvent.click(screen.getByTestId('contract-firm-confirm'))
+    await waitFor(() => expect(executeAdvance).toHaveBeenCalledTimes(1))
+    // Must stay on the held figure (busy) instead of flipping back to the fetching skeleton or unchecking ack
+    expect(screen.getByTestId('contract-firm-figure')).toBeInTheDocument()
+    expect(screen.getByTestId('contract-firm-ack')).toBeChecked()
+    expect(screen.getByTestId('contract-firm-ack')).toBeDisabled()
+    expect(screen.getByTestId('contract-firm-confirm')).toHaveAttribute('aria-busy', 'true')
+
+    await act(async () =>
+      finishAdvance({ status: 'filled', fillTxid: 'ee'.repeat(32), verified: {} as never, position }),
+    )
+    expect(await screen.findByTestId('collateral-advance-status')).toBeInTheDocument()
+  })
+
+  it('refreshes an estimate that expired while sitting on Choose instead of flashing expired', async () => {
+    let fakeNow = Date.now()
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => fakeNow)
+    try {
+      const fetchPreviewQuote = vi.fn<NonNullable<UsdcAdvanceOverrides['fetchPreviewQuote']>>(async ({ request }) => ({
+        ...sampleQuote(request.collateralSats, (request.collateralSats * BigInt(48)) / BigInt(100)),
+        valid_until: Math.floor(fakeNow / 1000) + 60,
+      }))
+      renderAdvance({
+        overrides: {
+          config: sampleConfig,
+          fetchDeskInfo: async () => sampleDeskInfo,
+          fetchPreviewQuote,
+          fetchSwapQuote: swapQuote(),
+        },
+      })
+
+      const firmBtn = await screen.findByTestId('collateral-advance-review')
+      await waitFor(() => expect(firmBtn).not.toBeDisabled())
+      const callsBefore = fetchPreviewQuote.mock.calls.length
+
+      // Advance wall clock 90s past the 60s valid_until without ticking Choose
+      fakeNow += 90_000
+      fireEvent.click(firmBtn)
+      await waitFor(() => expect(fetchPreviewQuote.mock.calls.length).toBeGreaterThan(callsBefore))
+      expect(await screen.findByTestId('contract-firm-figure')).toBeInTheDocument()
+      expect(screen.queryByTestId('contract-firm-expired')).not.toBeInTheDocument()
+    } finally {
+      nowSpy.mockRestore()
+    }
+  })
+
+  it('surfaces a close-quote retry failure on an expired sheet and scopes Track errors per position', async () => {
+    const nowSec = Math.floor(Date.now() / 1000)
+    const posA = makePosition({ rfqId: 'b1'.repeat(32), status: 'filled' })
+    const posB = makePosition({ rfqId: 'b2'.repeat(32), status: 'recovery_needed' })
+    let attempt = 0
+    const requestCloseQuote = vi.fn<NonNullable<UsdcAdvanceOverrides['requestCloseQuote']>>(async () => {
+      attempt += 1
+      if (attempt === 1) {
+        return {
+          closeId: 'c1'.repeat(32),
+          rfqId: posA.rfqId,
+          validUntil: nowSec - 1,
+          closeDeadline: nowSec - 1,
+          vaultTxid: 'ee'.repeat(32),
+          vaultVout: 0,
+          lockedSats: BigInt(25_000_000),
+          holderAmountSats: BigInt(12_000_000),
+          writerAmountSats: BigInt(13_000_000),
+          userPayoutSats: BigInt(12_000_000),
+          fairHolderAmountSats: BigInt(12_000_000),
+          spotCents: 4_800_000,
+          vol: 0.72,
+          solverPubkey: sampleConfig.deskPubkey!,
+        }
+      }
+      throw new Error('Desk temporarily unavailable')
+    })
+    const reconcilePosition = vi.fn(async () => {
+      throw new Error('Indexer offline')
+    })
+
+    openContractOnArrival(posA.rfqId, 'dollars')
+    renderAdvance({
+      collateralPositions: [posA, posB],
+      overrides: {
+        config: sampleConfig,
+        fetchDeskInfo: async () => sampleDeskInfo,
+        fetchPreviewQuote: previewAt48,
+        requestCloseQuote,
+        reconcilePosition,
+      },
+    })
+
+    fireEvent.click(await screen.findByTestId(`collateral-early-settle-${posA.rfqId}`))
+    expect(await screen.findByTestId('contract-firm-expired')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('contract-firm-retry'))
+    expect(await screen.findByText('Desk temporarily unavailable')).toBeInTheDocument()
+
+    // Back to list, open posB, trigger reconcile error, then back to posA — posB's error must not leak to posA
+    fireEvent.click(screen.getByTestId('header-back-btn'))
+    fireEvent.click(await screen.findByTestId(`contract-row-${posB.rfqId}`))
+    fireEvent.click(await screen.findByRole('button', { name: /check again/i }))
+    expect(await screen.findByText('Indexer offline')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('header-back-btn'))
+    fireEvent.click(await screen.findByTestId(`contract-row-${posA.rfqId}`))
+    expect(screen.queryByText('Indexer offline')).not.toBeInTheDocument()
+  })
+})
+
+describe('Get dollars status mapping', () => {
+  const now = Math.floor(Date.now() / 1000)
+  it.each([
+    [{ status: 'funding_attempted' }, 'waiting'],
+    [{ status: 'funding_attempted', error: 'timeout' }, 'action'],
+    [{ status: 'funding_attempted', deadline: now - 1 }, 'action'],
+    [{ status: 'cancelling' }, 'waiting'],
+    [{ status: 'filled' }, 'open'],
+    [{ status: 'filled', expiry: now - 1 }, 'settling'],
+    [{ status: 'closed' }, 'settled'],
+    [{ status: 'cancelled', cancelTxid: 'ab'.repeat(32) }, 'returned'],
+    [{ status: 'cancelled', cancelTxid: 'ab'.repeat(32), swapForgetPending: true }, 'waiting'],
+    [{ status: 'cancelled', deadline: now + 180 }, 'waiting'],
+    [{ status: 'cancelled', deadline: now - 90_000 }, 'returned'],
+    [{ status: 'recovery_needed' }, 'action'],
+  ] as const)('%o is %s', (over, status) => {
+    expect(advanceStatus(makePosition(over as Partial<CollateralAdvancePositionRecord>), now)).toBe(status)
+  })
+
+  it('builds a contract row from the stored record alone and formats sub-100-sat BTC without scientific notation', () => {
+    const row = advanceRow(makePosition({ payoutMode: 'btc' }), now)
+    expect(row).toMatchObject({ id: 'dd'.repeat(32), icon: 'dollar', title: '0.12 BTC for 0.25 BTC', status: 'open' })
+    expect(row.sub).toMatch(/^Until [A-Z][a-z]{2} \d{1,2}, \d{4}$/)
+    expect(row.endsAt).toBe(makePosition().expiry)
+    expect(btc(50)).toBe('0.0000005 BTC')
+    expect(btc(99)).toBe('0.00000099 BTC')
   })
 })

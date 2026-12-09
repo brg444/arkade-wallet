@@ -1,22 +1,22 @@
+import type { Disclosure } from '../../../components/Contract'
 import {
-  AMOUNTS,
   CAPS,
   LIMITS,
   STRIKES,
   TENORS,
   UW_STRIKES,
-  chanceBeyond,
-  clientBitcoinAt,
+  AMOUNTS,
+  clientAt,
   flowTerms,
   indicativePremium,
   premiumRate,
   valueAt,
-  yieldRange,
   type FlowPicks,
   type OptionFlow,
   type OptionTerms,
   type SurfacePoint,
 } from '../../../lib/sovereign/adapter'
+import { formatExpiryShort, formatUsdCents, formatUsdCompact, t } from './format'
 
 /** A term of the contract the person sets: how much, until when, then the one or two prices it turns on. */
 export type StepKind = 'amount' | 'date' | 'near' | 'far'
@@ -48,111 +48,26 @@ export interface Market {
 export interface Estimate {
   terms: OptionTerms
   premium: bigint | null
-  vol: number | null
-  /** What an Earn contract pays up front, as a share of the Bitcoin locked, and the days it runs. */
+  /** What an Earn contract pays up front, as a share of the Bitcoin locked. */
   share: number | null
-  days: number | null
-  chance: number | null
 }
 
 /**
- * What a set of picks would be worth at today's market: the contract terms, the
- * desk's indicative premium, what it pays for the term and how likely the price that
- * matters is to be crossed. Terms fall back to a nominal $100,000 until the
- * first price arrives so the flow can still be walked.
+ * What a set of picks would be worth at today's market: the contract terms and the
+ * desk's indicative premium. Terms fall back to a nominal $100,000 until the first
+ * price arrives so the flow can still be walked.
  */
-export function estimate(flow: OptionFlow, picks: FlowPicks, market: Market, level: 'near' | 'far' = 'near'): Estimate {
+export function estimate(flow: OptionFlow, picks: FlowPicks, market: Market): Estimate {
   const spot = market.spotCents ?? 10_000_000
   const terms = flowTerms(flow, picks, spot, market.now)
   const live = market.spotCents && market.surface && market.surface.length > 0 ? market.surface : null
   const ind = live ? indicativePremium(terms, spot, live, market.now) : null
   const premium = ind?.premium ?? null
   const rate = premium !== null && isEarnFlow(flow) ? premiumRate(terms, premium, market.now) : null
-  const chance =
-    live && market.spotCents
-      ? chanceBeyond({
-          levelCents: level === 'far' ? terms.floor : terms.strike,
-          above: flow === 'cap',
-          spotCents: market.spotCents,
-          points: live,
-          expiry: terms.expiry,
-          now: market.now,
-        })
-      : null
-  return { terms, premium, vol: ind?.vol ?? null, share: rate?.term ?? null, days: rate?.days ?? null, chance }
+  return { terms, premium, share: rate?.term ?? null }
 }
 
-export interface ShareRange {
-  lo: number
-  hi: number
-  loSats: bigint
-  hiSats: bigint
-}
-
-/**
- * The least and most an Earn flow pays up front across the price choices still
- * open, as a share of the Bitcoin locked. Every choice in the sweep runs for the
- * same days on the same amount, so the client's ordering by yearly rate is also
- * the ordering by payout.
- */
-export function earnShareRange(
-  flow: 'cap' | 'carry',
-  picks: FlowPicks,
-  ctx: { spot: number | null; points: SurfacePoint[] | null; now: number },
-  fixedNear?: number,
-): ShareRange | null {
-  const range = yieldRange(flow, picks, ctx, fixedNear)
-  if (!range || picks.amount <= 0n) return null
-  const locked = Number(picks.amount)
-  return {
-    lo: (Number(range.loSats) / locked) * 100,
-    hi: (Number(range.hiSats) / locked) * 100,
-    loSats: range.loSats,
-    hiSats: range.hiSats,
-  }
-}
-
-export interface Scenario {
-  priceCents: number
-  /** Change from today's price, in percent. */
-  move: number
-  btc: bigint
-  usd: number
-  holdUsd: number
-}
-
-/**
- * Four prices that show how the contract pays: one on each side of every price it
- * turns on, so each part of the payout is shown once.
- */
-export function scenarios(terms: OptionTerms, premium: bigint, spotCents: number | null): Scenario[] {
-  const anchor = spotCents && spotCents > 0 ? spotCents : terms.strike
-  const round = (cents: number) => Math.max(100_000, Math.round(cents / 100_000) * 100_000)
-  let prices: number[]
-  if (terms.side === 0 && terms.kind === 0) {
-    prices = [anchor * 0.8, Math.min(anchor, terms.strike * 0.97), terms.strike, terms.strike * 1.15]
-  } else {
-    const floor = terms.floor > 0 ? terms.floor : terms.strike * 0.5
-    prices = [Math.max(anchor, terms.strike * 1.05), terms.strike, (terms.strike + floor) / 2, floor * 0.85]
-  }
-  const seen = new Set<number>()
-  return prices
-    .map(round)
-    .filter((p) => (seen.has(p) ? false : (seen.add(p), true)))
-    .sort((a, b) => b - a)
-    .map((priceCents) => {
-      const value = valueAt(terms, premium, priceCents, spotCents ?? undefined)
-      return {
-        priceCents,
-        move: ((priceCents - anchor) / anchor) * 100,
-        btc: clientBitcoinAt(terms, premium, priceCents),
-        usd: value.with,
-        holdUsd: value.without,
-      }
-    })
-}
-
-export interface BalanceBreakdown {
+interface BalanceBreakdown {
   pendingSettlement?: number
   reserved?: number
   contractLocked?: number
@@ -189,32 +104,97 @@ export function shortfall(
   return t('sovereign.notEnough', { available: fmt(available) })
 }
 
-/**
- * The pieces of a sentence template, with `{name}` placeholders kept as their own
- * parts. Each piece carries its offset in the template as a key, since the same
- * words can come twice (`até … até`).
- */
-export function templateParts(template: string): { key: string; text?: string; slot?: string }[] {
-  const out: { key: string; text?: string; slot?: string }[] = []
-  let last = 0
-  for (const match of template.matchAll(/\{(\w+)\}/g)) {
-    if (match.index! > last) out.push({ key: `t${last}`, text: template.slice(last, match.index) })
-    out.push({ key: `s${match.index}`, slot: match[1] })
-    last = match.index! + match[0].length
-  }
-  if (last < template.length) out.push({ key: `t${last}`, text: template.slice(last) })
-  return out
-}
-
-/** The deal as it stood when the person asked to see it: the firm price is compared against this estimate. */
+/** The contract as it stood when the firm price was asked for: the firm price is compared against its estimate. */
 export interface DealSnapshot {
   flow: OptionFlow
-  picks: FlowPicks
   terms: OptionTerms
-  indicative: { premium: bigint; vol: number } | null
+  indicative: bigint | null
   spotCents: number | null
   surfaceUnavailable: boolean
-  createdAt: number
+}
+
+interface ContractCopy {
+  recap: string
+  disclosure: Disclosure
+  ack: string
+  /** How it ends at the two prices that matter, Bitcoin first. */
+  ends: [string, string][]
+}
+
+/**
+ * The contract in the holder's own numbers: the recap, the three answers, the
+ * acknowledgement and the two end rows. `paid` is the premium as it should read,
+ * an estimate on Choose and the firm figure once there is one.
+ */
+export function contractCopy(
+  flow: OptionFlow,
+  terms: OptionTerms,
+  premium: bigint,
+  paid: string,
+  spotCents: number | null,
+  btc: (sats: bigint) => string,
+): ContractCopy {
+  const date = formatExpiryShort(terms.expiry)
+  const strike = formatUsdCents(terms.strike)
+  const floor = formatUsdCents(terms.floor)
+  const back = (sats: bigint) =>
+    sats > 0n ? t('sovereign.amountBack', { amount: btc(sats) }) : t('sovereign.nothingBack')
+  if (flow === 'protect') {
+    const amount = btc(terms.notional)
+    return {
+      recap: t('sovereign.recapProtect', { amount, date, strike, floor }),
+      disclosure: {
+        lose: t('sovereign.loseProtect', { paid }),
+        when: t('sovereign.whenProtect', { strike }),
+        falls: t('sovereign.fallsProtect', { date, strike, amount, floor }),
+      },
+      ack: t('sovereign.ackProtect', { paid, strike, date }),
+      ends: [
+        [t('sovereign.endsAbove', { price: strike }), t('sovereign.nothingPaid')],
+        [
+          t('sovereign.endsAtOrUnder', { price: floor }),
+          t('sovereign.toYou', { amount: btc(clientAt(terms, terms.floor)) }),
+        ],
+      ],
+    }
+  }
+  const amount = btc(terms.collateral)
+  const when = t('sovereign.whenEarn', { date })
+  if (flow === 'cap') {
+    const most = formatUsdCompact(valueAt(terms, premium, terms.strike, spotCents ?? terms.strike).with)
+    return {
+      recap: t('sovereign.recapCap', { amount, date, strike }),
+      disclosure: {
+        lose: t('sovereign.loseCap', { strike, most }),
+        when,
+        falls: t('sovereign.fallsCap', { amount, paid }),
+      },
+      ack: t('sovereign.ackCap', { amount, date, strike }),
+      ends: [
+        [
+          t('sovereign.endsAtOrBelow', { price: strike }),
+          t('sovereign.allBack', { amount: btc(clientAt(terms, terms.strike)) }),
+        ],
+        [t('sovereign.endsAbove', { price: strike }), t('sovereign.worthAtMost', { amount: most })],
+      ],
+    }
+  }
+  return {
+    recap: t('sovereign.recapCarry', { amount, date, strike }),
+    disclosure: {
+      lose: t('sovereign.loseCarry', { amount, strike }),
+      when,
+      falls: t('sovereign.fallsCarry', { strike, date, paid }),
+    },
+    ack: t('sovereign.ackCarry', { amount, date, strike }),
+    ends: [
+      [
+        t('sovereign.endsAtOrAbove', { price: strike }),
+        t('sovereign.allBack', { amount: btc(clientAt(terms, terms.strike)) }),
+      ],
+      [t('sovereign.endsAtOrUnder', { price: floor }), back(clientAt(terms, terms.floor))],
+    ],
+  }
 }
 
 /**

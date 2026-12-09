@@ -87,7 +87,6 @@ const PortfolioHero = forwardRef<HTMLDivElement, PortfolioHeroProps>(function Po
         <button
           type='button'
           className='home-hero__figure'
-          aria-label={canSwitch ? t('components.toggleCurrency') : undefined}
           data-testid='main-balance-button'
           onClick={handleClick}
           onPointerDown={startPress}
@@ -103,6 +102,8 @@ const PortfolioHero = forwardRef<HTMLDivElement, PortfolioHeroProps>(function Po
             </PrivacyAmount>
             {unit ? <span className='text-xl text-ink-3'>{unit}</span> : null}
           </span>
+          {/* the name keeps the visible amount, so voice control can target what is on screen */}
+          {canSwitch ? <span className='sr-only'>{t('components.toggleCurrency')}</span> : null}
         </button>
         <button type='button' className='home-hero__hide sr-only focus-visible:not-sr-only' onClick={toggleHidden}>
           {config.showBalance ? t('components.hideBalances') : t('components.showBalances')}

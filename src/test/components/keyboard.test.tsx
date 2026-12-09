@@ -114,9 +114,9 @@ describe('Keyboard, right-to-left entry', () => {
     renderKeyboard(Unit.SATS, vi.fn(), Currencies.USD)
     press('1', '2', '0', '0', '0')
     expect(screen.getByTestId('keyboard-amount')).toHaveTextContent('$120.00')
-    fireEvent.click(screen.getByLabelText('Toggle currency'))
+    fireEvent.click(screen.getByRole('button', { name: /Toggle currency/ }))
     expect(screen.getByText('120 sats')).toBeInTheDocument()
-    fireEvent.click(screen.getByLabelText('Toggle currency'))
+    fireEvent.click(screen.getByRole('button', { name: /Toggle currency/ }))
     expect(screen.getByTestId('keyboard-amount')).toHaveTextContent('$120.00')
   })
 

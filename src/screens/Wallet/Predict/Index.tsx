@@ -1,43 +1,55 @@
-import { useContext, useEffect, useMemo, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import Button from '../../../components/Button'
 import ButtonsOnBottom from '../../../components/ButtonsOnBottom'
 import Content from '../../../components/Content'
-import Figure from '../../../components/Figure'
+import {
+  Choice,
+  ContractBody,
+  ContractDesk,
+  ContractList,
+  Hero,
+  HeroInput,
+  LoseLine,
+  AddBitcoinFoot,
+  Notice,
+  OptionsSheet,
+  Terms,
+  paneButton,
+  takeRequestedContract,
+  useContractPane,
+} from '../../../components/Contract'
 import Header from '../../../components/Header'
 import Keyboard, { type KeyboardInputMode } from '../../../components/Keyboard'
 import Padded from '../../../components/Padded'
-import SheetModal from '../../../components/SheetModal'
-import DesktopSidePanel from '../../../components/DesktopSidePanel'
 import Glyph from '../../../icons/Glyph'
 import { useIsDesktop } from '../../../hooks/useIsDesktop'
 import { usePredict } from '../../../hooks/usePredict'
 import { prettyNumber, toSatoshis } from '../../../lib/format'
 import { hapticLight, hapticSubtle } from '../../../lib/haptics'
 import { type PredictKind } from '../../../lib/predict/constants'
-import { formatCountdown, predictPayout, usdFromCents } from '../../../lib/predict/pricing'
+import { formatCountdown, predictMultiplier, predictPayout, usdFromCents } from '../../../lib/predict/pricing'
 import { FiatContext } from '../../../providers/fiat'
-import { useTranslation } from '../../../providers/language'
 import { WalletContext } from '../../../providers/wallet'
-import IntroSheet, { introSeen } from './IntroSheet'
-import PositionDetail from './PositionDetail'
-import PositionsList from './PositionsList'
+import FirmPrice from './FirmPrice'
 import PredictChart from './PredictChart'
-import ReviewSheet from './ReviewSheet'
-import { formatClockTime, formatMultiplier, formatSats } from './format'
+import Track from './Track'
+import { formatClockTime, formatSats, predictRow, predictTerms, t } from './rows'
 
 const MAINNET_PRESETS = [25_000, 50_000, 75_000, 100_000]
 const TESTNET_PRESETS = [25_000, 50_000, 100_000, 250_000]
 
-type View = { name: 'market' } | { name: 'positions' } | { name: 'position'; id: string }
+type View = { name: 'choose' } | { name: 'list' } | { name: 'track'; id: string }
 
 export default function Predict() {
   const { fromFiat } = useContext(FiatContext)
   const { availableBalance, balance, balanceBreakdown } = useContext(WalletContext)
-  const { t } = useTranslation()
   const desktop = useIsDesktop()
+  const pane = useContractPane()
 
   const {
     config,
+    holderAddress,
+    holderPubkey,
     market,
     windows,
     selectedExpiry,
@@ -46,7 +58,6 @@ export default function Predict() {
     higherMultiplier,
     lowerMultiplier,
     positions,
-    activeCount,
     refreshPositions,
     requestQuote,
     fundQuote,
@@ -56,13 +67,12 @@ export default function Predict() {
   } = usePredict()
 
   const presets = config.profile.isMainnet ? MAINNET_PRESETS : TESTNET_PRESETS
-  const [view, setView] = useState<View>({ name: 'market' })
+  const [view, setView] = useState<View>({ name: 'choose' })
   const [kind, setKind] = useState<PredictKind>(2)
   const [stakeSats, setStakeSats] = useState<bigint>(BigInt(presets[0]!))
   const [stakeOpen, setStakeOpen] = useState(false)
   const [closeOpen, setCloseOpen] = useState(false)
-  const [reviewOpen, setReviewOpen] = useState(false)
-  const [introOpen, setIntroOpen] = useState(() => !introSeen())
+  const [firmOpen, setFirmOpen] = useState(false)
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000))
 
   useEffect(() => {
@@ -70,16 +80,32 @@ export default function Predict() {
     return () => clearInterval(id)
   }, [])
 
+  // Home asks for a contract by id; wait until positions load, then drop if not found.
+  const requested = useRef<string | null>(null)
+  const hadKey = useRef(false)
   useEffect(() => {
-    if (view.name === 'positions' || view.name === 'position') {
-      void refreshPositions()
+    if (requested.current === null) requested.current = takeRequestedContract('predict')
+  }, [])
+  useEffect(() => {
+    if (!requested.current) return
+    const pos = positions.find((p) => p.id === requested.current)
+    if (pos) {
+      requested.current = null
+      setView({ name: 'track', id: pos.id })
+      return
     }
+    if (holderPubkey || holderAddress) {
+      if (hadKey.current) requested.current = null
+      else hadKey.current = true
+    }
+  }, [holderAddress, holderPubkey, positions])
+
+  useEffect(() => {
+    if (view.name !== 'choose') void refreshPositions()
   }, [view.name, refreshPositions])
 
   const stakeMin = config.profile.stakeMin
   const stakeMax = config.profile.stakeMax
-  const belowMin = stakeSats < stakeMin
-  const aboveMax = stakeSats > stakeMax
   const overBalance = !config.demoMode && stakeSats > BigInt(availableBalance)
   const overBalanceMessage = (() => {
     if (!overBalance) return ''
@@ -95,61 +121,52 @@ export default function Predict() {
     if (recoverable > 0) return t('predict.insufficientRecoverable', { available, amount: prettyNumber(recoverable) })
     return t('predict.insufficientAvailable', { available })
   })()
-  const stakeError = belowMin
-    ? t('predict.stakeBelowMin', { min: prettyNumber(Number(stakeMin)) })
-    : aboveMax
-      ? t('predict.stakeAboveMax', { max: prettyNumber(Number(stakeMax)) })
-      : overBalanceMessage
+  const stakeError =
+    stakeSats < stakeMin
+      ? t('predict.stakeBelowMin', { min: prettyNumber(Number(stakeMin)) })
+      : stakeSats > stakeMax
+        ? t('predict.stakeAboveMax', { max: prettyNumber(Number(stakeMax)) })
+        : overBalanceMessage
+  // nothing pending would cover it either: the only way on is to add Bitcoin
+  const needsBitcoin = overBalance && stakeError === overBalanceMessage && stakeSats > BigInt(balance)
 
+  const ifRight = (stake: bigint, multiplier: number | null) =>
+    multiplier == null ? undefined : t('predict.ifRight', { amount: formatSats(predictPayout(stake, multiplier)) })
   const multiplier = kind === 2 ? higherMultiplier : lowerMultiplier
-  const estimate = useMemo(() => {
-    if (multiplier == null || stakeSats <= 0n) return null
-    const gross = predictPayout(stakeSats, multiplier)
-    return gross > stakeSats ? gross : null
-  }, [multiplier, stakeSats])
+  const estimate = multiplier != null && stakeSats > 0n ? predictPayout(stakeSats, multiplier) : null
+  const canReview = Boolean(lineCents && selectedExpiry && estimate != null && estimate > stakeSats && !stakeError)
+  // The close picker estimates each window as the hook does the selected one.
+  const multiplierAt = (expiry: number) =>
+    market && lineCents
+      ? predictMultiplier({
+          kind,
+          spotCents: market.priceCents,
+          lineCents,
+          years: Math.max(60, expiry - nowSec) / (365.25 * 86_400),
+          vol: market.vol,
+        })
+      : null
 
-  const canReview = Boolean(lineCents && selectedExpiry && estimate != null && !stakeError)
+  const rows = positions.map((pos) => predictRow(pos, nowSec))
+  const tracked = view.name === 'track' ? positions.find((pos) => pos.id === view.id) : undefined
+  const list = <ContractList rows={rows} onSelect={(id) => setView({ name: 'track', id })} testId='predict-contracts' />
 
-  const status = !market
-    ? t('predict.loadingMarket')
-    : t('predict.liveSpotStatus', { time: formatClockTime(selectedExpiry) })
+  if (!desktop && view.name === 'list') {
+    return (
+      <>
+        <Header text={t('contract.yourContracts')} back={() => setView({ name: 'choose' })} />
+        <Content>
+          <Padded>{list}</Padded>
+        </Content>
+      </>
+    )
+  }
 
   const saveStake = (value: string, mode: KeyboardInputMode) => {
     const n = Number(value.replaceAll(',', ''))
     const sats = mode === 'fiat' ? fromFiat(n) : mode === 'btc' ? toSatoshis(n) : Math.floor(n)
     setStakeSats(BigInt(Math.max(0, Math.round(sats))))
     setStakeOpen(false)
-  }
-
-  if (view.name === 'positions') {
-    return (
-      <PositionsList
-        positions={positions}
-        priceCents={market?.priceCents ?? null}
-        nowSec={nowSec}
-        onBack={() => setView({ name: 'market' })}
-        onSelect={(pos) => setView({ name: 'position', id: pos.id })}
-      />
-    )
-  }
-
-  const openPosition = view.name === 'position' ? positions.find((p) => p.id === view.id) : undefined
-
-  if (view.name === 'position' && !desktop) {
-    const position = openPosition
-    if (position) {
-      return (
-        <PositionDetail
-          position={position}
-          market={market}
-          nowSec={nowSec}
-          onBack={() => setView({ name: 'positions' })}
-          onCancel={cancelPosition}
-          onSettle={settlePosition}
-          onRefundVoid={refundVoidPosition}
-        />
-      )
-    }
   }
 
   if (stakeOpen && !desktop) {
@@ -178,10 +195,7 @@ export default function Predict() {
                 </button>
               ))}
               <p className='predict-presets__hint'>
-                {t('predict.stakeRange', {
-                  min: prettyNumber(Number(stakeMin)),
-                  max: prettyNumber(Number(stakeMax)),
-                })}
+                {t('predict.stakeRange', { min: prettyNumber(Number(stakeMin)), max: prettyNumber(Number(stakeMax)) })}
               </p>
             </div>
           }
@@ -190,288 +204,181 @@ export default function Predict() {
     )
   }
 
-  const positionsButton = (
-    <span className='predict-positions-icon'>
-      <Glyph name='lines' size={22} strokeWidth={2} />
-      {activeCount > 0 ? <span className='predict-positions-icon__count'>{activeCount}</span> : null}
-    </span>
+  const aux = desktop
+    ? pane.open
+      ? {}
+      : paneButton(rows, pane.toggle)
+    : tracked
+      ? {}
+      : {
+          auxIcon: <Glyph name='lines' size={22} strokeWidth={2} />,
+          auxAriaLabel: t('contract.yourContracts'),
+          auxFunc: () => setView({ name: 'list' }),
+        }
+  const header = (
+    <Header
+      text={t('predict.title')}
+      back={tracked ? () => setView(desktop ? { name: 'choose' } : { name: 'list' }) : true}
+      {...aux}
+    />
   )
 
-  const marketBody = (
-    <>
-      <div className='flex items-end justify-between gap-4'>
-        <p className='predict-price' data-testid='predict-spot-price'>
-          {market ? <Figure value={usdFromCents(market.priceCents)} /> : '—'}
-        </p>
-        <p className='predict-countdown'>
-          <span data-testid='predict-countdown'>
-            {selectedExpiry ? formatCountdown(selectedExpiry - nowSec) : '–:––'}
-          </span>
-          <span className='predict-countdown__label'>{t('predict.untilClose')}</span>
-        </p>
-      </div>
-      <p className='predict-status' aria-live='polite'>
-        <span className='predict-tag predict-tag--won' data-testid='predict-window-state'>
-          {t('predict.windowOpen')}
-        </span>
-        {status}
-      </p>
-      <PredictChart
-        samples={market?.samples ?? []}
-        lineCents={lineCents}
-        expiry={selectedExpiry}
-        kind={kind}
-        nowSec={nowSec}
-      />
-    </>
-  )
-
-  const stakeField = desktop ? (
-    // a desktop window types the stake in place, with the usual amounts a click away
-    <div className='predict-field predict-field--stake'>
-      <label className='predict-field__label' htmlFor='predict-stake-input'>
-        {t('predict.stake')}
-      </label>
-      <span className='predict-stake-input'>
-        <input
-          id='predict-stake-input'
-          inputMode='numeric'
-          autoComplete='off'
-          value={stakeSats > 0n ? prettyNumber(Number(stakeSats)) : ''}
-          onChange={(event) => {
-            const digits = event.target.value.replace(/[^0-9]/g, '')
-            setStakeSats(BigInt(digits || '0'))
-          }}
-          data-testid='predict-stake-input'
-        />
-        <span>sats</span>
-      </span>
-    </div>
+  const terms = lineCents ? predictTerms(kind, lineCents, selectedExpiry, stakeSats) : null
+  const main = tracked ? (
+    <Track
+      key={tracked.id}
+      position={tracked}
+      priceCents={market?.priceCents ?? null}
+      nowSec={nowSec}
+      onCancel={cancelPosition}
+      onSettle={settlePosition}
+      onRefundVoid={refundVoidPosition}
+    />
   ) : (
-    <button
-      type='button'
-      className='predict-field'
-      onClick={() => {
-        hapticLight()
-        setStakeOpen(true)
-      }}
-      data-testid='predict-stake-field'
-    >
-      <span className='predict-field__label'>{t('predict.stake')}</span>
-      <span className='predict-field__value'>
-        <span data-testid='predict-stake-value'>{formatSats(stakeSats)}</span>
-        <Glyph name='chevronRight' size={18} strokeWidth={2} />
-      </span>
-    </button>
-  )
-
-  const ticketBody = (
     <>
-      <h2 id='predict-ticket-title' className='home-section-label predict-ticket__title'>
-        {t('predict.makePrediction')}
-      </h2>
-      <div className='predict-calls' role='radiogroup' aria-labelledby='predict-ticket-title'>
-        {([2, 3] as const).map((side) => {
-          const on = kind === side
-          return (
-            <button
-              key={side}
-              type='button'
-              role='radio'
-              aria-checked={on}
-              className='predict-call'
-              data-testid={side === 2 ? 'predict-call-higher' : 'predict-call-lower'}
+      <Content>
+        <Padded>
+          <ContractBody testId='predict-choose'>
+            <Hero
+              number={market ? usdFromCents(market.priceCents) : '—'}
+              what={t('predict.bitcoinNow')}
+              testId='predict-spot-price'
+            />
+            <div className='cx-optional'>
+              <PredictChart
+                samples={market?.samples ?? []}
+                lineCents={lineCents}
+                expiry={selectedExpiry}
+                kind={kind}
+                nowSec={nowSec}
+              />
+            </div>
+            {market ? (
+              <Choice
+                cards
+                label={t('predict.sideLabel')}
+                value={kind === 2 ? 'higher' : 'lower'}
+                onChange={(side) => setKind(side === 'higher' ? 2 : 3)}
+                testIdPrefix='predict-call'
+                options={[
+                  {
+                    id: 'higher',
+                    label: t('predict.higher'),
+                    icon: 'trendUp',
+                    sub: ifRight(stakeSats, higherMultiplier),
+                  },
+                  {
+                    id: 'lower',
+                    label: t('predict.lower'),
+                    icon: 'trendDown',
+                    sub: ifRight(stakeSats, lowerMultiplier),
+                  },
+                ]}
+              />
+            ) : (
+              <>
+                <div className='cx-skeleton' aria-hidden='true' />
+                <p className='cx-note' role='status'>
+                  {t('predict.readingPayout')}
+                </p>
+              </>
+            )}
+            <Terms
+              rows={[
+                {
+                  label: t('predict.closesAt'),
+                  value: selectedExpiry ? formatClockTime(selectedExpiry) : '—',
+                  sub: t('predict.closesIn', { time: formatCountdown(selectedExpiry - nowSec) }),
+                  onClick: () => setCloseOpen(true),
+                  testId: 'predict-close-field',
+                },
+                {
+                  label: t('predict.youStake'),
+                  value: formatSats(stakeSats),
+                  onClick: () => setStakeOpen(true),
+                  testId: 'predict-stake-field',
+                },
+              ]}
+            />
+            {terms ? <LoseLine recap={terms.recap} disclosure={terms.disclosure} testId='predict-lose-line' /> : null}
+          </ContractBody>
+        </Padded>
+      </Content>
+      <ButtonsOnBottom>
+        {needsBitcoin ? (
+          <AddBitcoinFoot reason={stakeError} testId='predict-stake-error' />
+        ) : (
+          <>
+            {stakeError ? <Notice tone='stop'>{stakeError}</Notice> : null}
+            <Button
+              label={t('contract.getFirmPrice')}
+              disabled={!canReview}
               onClick={() => {
                 hapticLight()
-                setKind(side)
+                setFirmOpen(true)
               }}
-            >
-              <Glyph name={side === 2 ? 'trendUp' : 'trendDown'} size={18} strokeWidth={2} />
-              {side === 2 ? t('predict.higher') : t('predict.lower')}
-              {(side === 2 ? higherMultiplier : lowerMultiplier) != null ? (
-                <span className='predict-call__mult'>
-                  {formatMultiplier(side === 2 ? higherMultiplier : lowerMultiplier)}
-                </span>
-              ) : null}
-            </button>
-          )
-        })}
-      </div>
-
-      <div className='predict-fields'>
-        <div className='predict-field'>
-          <span className='predict-field__label'>{t('predict.priceToBeat')}</span>
-          <span className='predict-field__value' data-testid='predict-line-price'>
-            {lineCents ? usdFromCents(lineCents) : '—'}
-          </span>
-        </div>
-        <button
-          type='button'
-          className='predict-field'
-          onClick={() => {
-            hapticLight()
-            setCloseOpen(true)
-          }}
-          data-testid='predict-close-field'
-        >
-          <span className='predict-field__label'>{t('predict.closes')}</span>
-          <span className='predict-field__value'>
-            {selectedExpiry ? formatClockTime(selectedExpiry) : '—'}
-            <Glyph name='chevronRight' size={18} strokeWidth={2} />
-          </span>
-        </button>
-        {stakeField}
-      </div>
-      {desktop ? (
-        <div className='predict-presets predict-presets--inline' role='group' aria-label={t('predict.quickPicks')}>
-          {presets.map((amount) => (
-            <button
-              key={amount}
-              type='button'
-              className='predict-preset'
-              aria-pressed={stakeSats === BigInt(amount)}
-              data-testid={`predict-preset-${amount}`}
-              onClick={() => setStakeSats(BigInt(amount))}
-            >
-              {prettyNumber(amount)}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </>
-  )
-
-  const actionBody = (
-    <>
-      {stakeError ? (
-        <p className='predict-estimate predict-estimate--error' role='alert'>
-          {stakeError}
-        </p>
-      ) : estimate != null ? (
-        <p className='predict-estimate' data-testid='predict-est-payout'>
-          {t('predict.estimate', { amount: formatSats(estimate), multiplier: formatMultiplier(multiplier) })}
-        </p>
-      ) : null}
-      <Button
-        onClick={() => {
-          hapticLight()
-          setReviewOpen(true)
-        }}
-        label={t('predict.reviewPrediction')}
-        disabled={!canReview}
-        testId='predict-review-btn'
-      />
+              testId='predict-firm-btn'
+            />
+          </>
+        )}
+      </ButtonsOnBottom>
     </>
   )
 
   return (
     <>
-      {desktop ? (
-        <>
-          <Header text={t('predict.title')} back />
-          {/* a desktop window: the market fills the main column, the ticket and your predictions sit beside it */}
-          <div className='predict-desk' data-testid='predict-desk'>
-            <section className='predict-market predict-desk__market' aria-label={t('predict.marketLabel')}>
-              {marketBody}
-            </section>
-            <aside className='predict-desk__side'>
-              <section className='predict-ticket predict-desk__ticket' aria-labelledby='predict-ticket-title'>
-                {ticketBody}
-                <div className='predict-desk__action'>{actionBody}</div>
-              </section>
-              <PositionsList
-                embedded
-                positions={positions}
-                priceCents={market?.priceCents ?? null}
-                nowSec={nowSec}
-                onBack={() => setView({ name: 'market' })}
-                onSelect={(pos) => setView({ name: 'position', id: pos.id })}
-              />
-            </aside>
-          </div>
-          {openPosition ? (
-            <DesktopSidePanel
-              label={t('predict.positions')}
-              onClose={() => setView({ name: 'market' })}
-              testId='predict-position-panel'
-            >
-              <PositionDetail
-                position={openPosition}
-                market={market}
-                nowSec={nowSec}
-                onBack={() => setView({ name: 'market' })}
-                onCancel={cancelPosition}
-                onSettle={settlePosition}
-                onRefundVoid={refundVoidPosition}
-              />
-            </DesktopSidePanel>
-          ) : null}
-        </>
-      ) : (
-        <>
-          <Header
-            text={t('predict.title')}
-            back
-            auxIcon={positionsButton}
-            auxAriaLabel={t('predict.positionsAria', { count: activeCount })}
-            auxFunc={() => {
-              hapticLight()
-              setView({ name: 'positions' })
-            }}
-          />
-          <Content className='predict-content'>
-            <Padded>
-              <div className='predict-wrap'>
-                <div className='predict-layout'>
-                  <section className='predict-market' aria-label={t('predict.marketLabel')}>
-                    {marketBody}
-                  </section>
+      <ContractDesk active={desktop} pane={list} paneOpen={pane.open} onHidePane={pane.toggle}>
+        {header}
+        {main}
+      </ContractDesk>
 
-                  <section className='predict-ticket' aria-labelledby='predict-ticket-title'>
-                    {ticketBody}
-                  </section>
-                </div>
-              </div>
-            </Padded>
-          </Content>
+      <OptionsSheet
+        isOpen={closeOpen}
+        onClose={() => setCloseOpen(false)}
+        title={t('predict.closesAt')}
+        value={selectedExpiry}
+        onChange={setSelectedExpiry}
+        testIdPrefix='predict-close'
+        options={windows.map((expiry) => ({
+          id: expiry,
+          title: formatClockTime(expiry),
+          sub: t('predict.closesIn', { time: formatCountdown(expiry - nowSec) }),
+          right: ifRight(stakeSats, multiplierAt(expiry)),
+        }))}
+      />
 
-          <ButtonsOnBottom>{actionBody}</ButtonsOnBottom>
-        </>
-      )}
+      {/* a desktop window types the stake in place, with the usual amounts a click away */}
+      <OptionsSheet
+        isOpen={stakeOpen}
+        onClose={() => setStakeOpen(false)}
+        title={t('predict.youStake')}
+        value={Number(stakeSats)}
+        onChange={(amount) => setStakeSats(BigInt(amount))}
+        testIdPrefix='predict-preset'
+        options={presets.map((amount) => ({
+          id: amount,
+          title: formatSats(amount),
+          right: ifRight(BigInt(amount), multiplier),
+        }))}
+      >
+        <HeroInput
+          label={t('predict.youStake')}
+          value={stakeSats > 0n ? prettyNumber(Number(stakeSats)) : ''}
+          onChange={(value) => setStakeSats(BigInt(value.replace(/[^0-9]/g, '') || '0'))}
+          what={t('common.sats')}
+          note={
+            stakeError ||
+            t('predict.stakeRange', { min: prettyNumber(Number(stakeMin)), max: prettyNumber(Number(stakeMax)) })
+          }
+          testId='predict-stake-input'
+        />
+      </OptionsSheet>
 
-      <SheetModal isOpen={closeOpen} onClose={() => setCloseOpen(false)} labelledBy='predict-close-title'>
-        <h2 id='predict-close-title' className='predict-sheet-title'>
-          {t('predict.closeTitle')}
-        </h2>
-        <div role='radiogroup' aria-labelledby='predict-close-title' className='mt-2'>
-          {windows.map((expiry) => (
-            <button
-              key={expiry}
-              type='button'
-              role='radio'
-              aria-checked={expiry === selectedExpiry}
-              className='predict-field'
-              onClick={() => {
-                hapticSubtle()
-                setSelectedExpiry(expiry)
-                setCloseOpen(false)
-              }}
-            >
-              <span className='predict-field__value'>{formatClockTime(expiry)}</span>
-              <span className='predict-field__label'>
-                {t('predict.closesInShort', { time: formatCountdown(expiry - nowSec) })}
-                {expiry === selectedExpiry ? <Glyph name='check' size={18} strokeWidth={2.25} /> : null}
-              </span>
-            </button>
-          ))}
-        </div>
-      </SheetModal>
-
-      <ReviewSheet
-        isOpen={reviewOpen}
-        onClose={() => setReviewOpen(false)}
+      <FirmPrice
+        isOpen={firmOpen}
+        onClose={() => setFirmOpen(false)}
         kind={kind}
-        lineCents={lineCents}
+        lineCents={lineCents ?? 0}
         expiry={selectedExpiry}
         stakeSats={stakeSats}
         demoMode={config.demoMode}
@@ -479,12 +386,10 @@ export default function Predict() {
         requestQuote={requestQuote}
         fundQuote={fundQuote}
         onPlaced={(pos) => {
-          setReviewOpen(false)
-          setView({ name: 'position', id: pos.id })
+          setFirmOpen(false)
+          setView({ name: 'track', id: pos.id })
         }}
       />
-
-      <IntroSheet isOpen={introOpen} onClose={() => setIntroOpen(false)} />
     </>
   )
 }

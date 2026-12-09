@@ -1,27 +1,47 @@
-import { fromSatoshis, prettyNumber } from '../../../lib/format'
-import type {
-  OptionKind,
-  OptionSide,
-  SovereignErrorCode,
-  SovereignRefusalCode,
-  Status,
-} from '../../../lib/sovereign/adapter'
-import { Unit } from '../../../lib/types'
-import type { GlyphName } from '../../../icons/Glyph'
+import { useContext } from 'react'
+import { fromSatoshis, prettyFiatAmount, prettyNumber } from '../../../lib/format'
+import { translate } from '../../../lib/i18n'
+import type { SovereignErrorCode, SovereignRefusalCode } from '../../../lib/sovereign/adapter'
+import { Currencies, Language, Unit } from '../../../lib/types'
+import { ConfigContext } from '../../../providers/config'
+import { FiatContext } from '../../../providers/fiat'
 
 /**
- * Format cents as explicit USD (`$100,000` or `$100,000.50`).
+ * Earn and Protect ship in English only, whatever language the wallet is set to: their
+ * strings live in the English dictionary alone, and dates read in English too.
+ */
+export const t = (key: string, params?: Record<string, string | number>) => translate(Language.English, key, params)
+
+/** Bitcoin in the wallet's unit, and money in its display currency (Bitcoin when it shows no fiat). */
+export function useMoney() {
+  const { config } = useContext(ConfigContext)
+  const { toFiat } = useContext(FiatContext)
+  const fiat = config.currency !== Currencies.BTC && toFiat(100_000_000) > 0
+  const btc = (sats: bigint | number) => formatOptionBtc(sats, config.unit)
+  // an estimate shows whole units, a firm price its cents
+  const money = (sats: bigint | number, exact = false) =>
+    fiat
+      ? prettyFiatAmount(toFiat(Number(sats)), config.currency, {
+          minimumFractionDigits: exact ? 2 : 0,
+          maximumFractionDigits: exact ? 2 : 0,
+        })
+      : btc(sats)
+  return { btc, money, unit: config.unit }
+}
+
+/**
+ * Format cents as explicit USD (`$100,000`).
  * Sovereign option strikes and fixings are defined in BTC/USD by contract construction,
  * so strikes always render in explicit USD regardless of wallet display currency.
  */
-export function formatUsdCents(cents: number | bigint, showCents = false): string {
+export function formatUsdCents(cents: number | bigint): string {
   const num = Number(cents) / 100
   if (!Number.isFinite(num)) return '$—'
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency: 'USD',
-    minimumFractionDigits: showCents ? 2 : 0,
-    maximumFractionDigits: showCents ? 2 : 0,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
   }).format(num)
 }
 
@@ -56,37 +76,10 @@ export function formatShare(value: number): string {
   return `${Math.round(value)}%`
 }
 
-/** "1.2 to 2.8%" through the given template, or one figure when both ends round the same. */
-export function formatShareRange(lo: number, hi: number, range: (lo: string, hi: string) => string): string {
-  const a = formatShare(lo)
-  const b = formatShare(hi)
-  return a === b ? b : range(a.replace(/%$/, ''), b)
-}
-
-export function formatPercent(value: number): string {
-  if (!Number.isFinite(value)) return '—'
-  if (value < 1 && value > 0) return '<1%'
-  if (value > 99 && value < 100) return '>99%'
-  return `${Math.round(value)}%`
-}
-
-export function formatExpiryDate(unixSec: number, locale = 'en'): string {
+export function formatExpiryShort(unixSec: number): string {
   if (!unixSec) return '—'
   try {
-    return new Intl.DateTimeFormat(locale, {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    }).format(new Date(unixSec * 1000))
-  } catch {
-    return new Date(unixSec * 1000).toISOString().slice(0, 10)
-  }
-}
-
-export function formatExpiryShort(unixSec: number, locale = 'en'): string {
-  if (!unixSec) return '—'
-  try {
-    return new Intl.DateTimeFormat(locale, {
+    return new Intl.DateTimeFormat('en', {
       month: 'short',
       day: 'numeric',
     }).format(new Date(unixSec * 1000))
@@ -95,85 +88,7 @@ export function formatExpiryShort(unixSec: number, locale = 'en'): string {
   }
 }
 
-export function formatCountdownMmSs(seconds: number): string {
-  const s = Math.max(0, Math.floor(seconds))
-  const m = Math.floor(s / 60)
-  const r = s % 60
-  return `${m}:${String(r).padStart(2, '0')}`
-}
-
-export function formatShortTxid(txid: string): string {
-  if (!txid) return '—'
-  if (txid.length <= 16) return txid
-  return `${txid.slice(0, 8)}…${txid.slice(-8)}`
-}
-
 type Translator = (key: string, params?: Record<string, string | number>) => string
-
-/** Localized strategy label covering all 5 Sovereign option kinds (including recovered kind 2/3 vaults). */
-export function strategyLabel(t: Translator, side: OptionSide, kind: OptionKind): string {
-  if (side === 0) {
-    if (kind === 0) return t('sovereign.strategyCap')
-    if (kind === 1 || kind === 4) return t('sovereign.strategyCarry')
-    if (kind === 2) return t('sovereign.strategyPutSpreadWrite')
-    return t('sovereign.strategyUpsideWrite')
-  }
-  if (kind === 3) return t('sovereign.strategyUpside')
-  if (kind === 0) return t('sovereign.strategyCallBuy')
-  return t('sovereign.strategyProtect')
-}
-
-/** What a contract covers in a few words, as the repo titles a position: "0.1 BTC up to $109,500". */
-export function termsLine(
-  t: Translator,
-  side: OptionSide,
-  kind: OptionKind,
-  amount: string,
-  strike: string,
-  floor: string,
-): string {
-  if (side === 0 && kind === 0) return t('sovereign.termsUpTo', { amount, strike })
-  if (kind === 3) return t('sovereign.termsFromTo', { amount, strike, floor })
-  return t('sovereign.termsBelow', { amount, strike })
-}
-
-/** The icon a strategy wears in lists and headers. */
-export function strategyGlyph(side: OptionSide, kind: OptionKind): GlyphName {
-  if (side === 1) return kind === 3 || kind === 0 ? 'trendUp' : 'shield'
-  return kind === 0 || kind === 3 ? 'trendUp' : 'trendDown'
-}
-
-/** A price's distance from today, signed: `+15%`, `−10%`, or `today` at zero. */
-export function formatMove(pct: number): string {
-  const r = Math.round(pct)
-  if (r === 0) return '±0%'
-  return r > 0 ? `+${r}%` : `−${Math.abs(r)}%`
-}
-
-export function statusLabel(t: Translator, status: Status): string {
-  switch (status) {
-    case 'checking':
-      return t('sovereign.statusChecking')
-    case 'sending':
-      return t('sovereign.statusSending')
-    case 'deposited':
-      return t('sovereign.statusDeposited')
-    case 'missed':
-      return t('sovereign.statusMissed')
-    case 'lapsed':
-      return t('sovereign.statusLapsed')
-    case 'returned':
-      return t('sovereign.statusReturned')
-    case 'active':
-      return t('sovereign.statusActive')
-    case 'fixing':
-      return t('sovereign.statusFixing')
-    case 'settled':
-      return t('sovereign.statusSettled')
-    case 'refunded':
-      return t('sovereign.statusRefunded')
-  }
-}
 
 export function refusalMessage(t: Translator, code: SovereignRefusalCode): string {
   switch (code) {

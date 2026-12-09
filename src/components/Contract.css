@@ -1,0 +1,508 @@
+/* The shared blocks of the contract features (src/components/Contract.tsx).
+   Every value is a token from src/tokens.css or app.css @theme. */
+
+.cx-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--screen-gap);
+  padding-block: var(--space-1) var(--space-4);
+}
+.cx-body--flush {
+  padding-block: 0;
+}
+.cx-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Two text sizes carry every contract screen */
+.cx-lead,
+.cx-section,
+.cx-term,
+.cx-figure__what,
+.cx-status__detail,
+.cx-choice__head {
+  font-size: var(--text-base-size);
+  line-height: var(--text-base-line);
+}
+.cx-note,
+.cx-choice button,
+.cx-disclosure,
+.cx-hold,
+.cx-ack,
+.cx-notice,
+.cx-sub,
+.cx-line,
+.cx-kv,
+.cx-option__right {
+  font-size: var(--text-sm-size);
+  line-height: var(--text-sm-line);
+}
+.cx-lead,
+.cx-figure__what,
+.cx-status__detail,
+.cx-disclosure dd,
+.cx-line__a,
+.cx-hold,
+.cx-option__right,
+.cx-notice {
+  color: var(--ink-2);
+}
+.cx-note,
+.cx-sub,
+.cx-term__label,
+.cx-term svg,
+.cx-term__value small,
+.cx-line svg,
+.cx-kv dt {
+  color: var(--ink-3);
+}
+.cx-section,
+.cx-line__q,
+.cx-disclosure dt,
+.cx-choice__head {
+  font-weight: var(--weight-semibold);
+}
+.cx-title {
+  display: block;
+  font-weight: var(--weight-medium);
+}
+.cx-sub {
+  display: block;
+}
+
+/* Choice: the contract's direction */
+.cx-choice {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  padding: var(--space-1);
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+}
+.cx-choice button {
+  min-height: var(--size-touch-min);
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  font-weight: var(--weight-medium);
+  color: var(--ink-2);
+  text-align: center;
+}
+.cx-choice button[aria-checked='true'] {
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: var(--elevation-sm);
+}
+/* Cards: a choice that carries its own outcome (Predict's two sides) */
+.cx-choice--cards {
+  padding: 0;
+  background: none;
+  gap: var(--space-3);
+}
+.cx-choice--cards button {
+  min-height: var(--card-height);
+  padding: var(--space-3);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  text-align: left;
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+}
+.cx-choice--cards button[aria-checked='true'] {
+  background: var(--brand-tint);
+  color: var(--brand-text);
+  box-shadow: inset 0 0 0 calc(var(--line-hair) * 2) var(--brand-text);
+}
+.cx-choice__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.cx-choice--cards button[aria-checked='true'] .cx-sub {
+  color: var(--brand-text);
+}
+
+/* Term rows: every choice the holder can change */
+.cx-terms,
+.cx-kv,
+.cx-list,
+.cx-options {
+  display: flex;
+  flex-direction: column;
+}
+.cx-term {
+  min-height: var(--row-height);
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) var(--icon-size);
+  align-items: center;
+  gap: var(--space-3);
+  border-bottom: var(--line-hair) solid var(--hairline);
+  text-align: left;
+}
+.cx-term__value {
+  text-align: right;
+  font-weight: var(--weight-medium);
+}
+.cx-term__value small {
+  font-size: var(--text-sm-size);
+  font-weight: var(--weight-regular);
+}
+
+/* Figure: one number and what it is, on one line */
+.cx-figure,
+.cx-price,
+.cx-hold,
+.cx-status {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.cx-price {
+  gap: var(--space-2);
+}
+.cx-figure__line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: var(--space-2);
+}
+.cx-figure__number {
+  font-family: var(--font-family-heading);
+  font-size: var(--heading-xl-size);
+  line-height: var(--heading-2xl-line);
+  letter-spacing: var(--heading-xl-tracking);
+  font-weight: var(--weight-semibold);
+}
+.cx-figure__input {
+  min-width: 0;
+  max-width: 100%;
+  border: 0;
+  border-bottom: var(--line-hair) solid var(--hairline);
+  background: none;
+  padding: 0;
+  color: var(--fg);
+}
+
+/* Disclosure: three questions, always in this order */
+.cx-disclosure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+}
+/* One line: the first answer, in the disclosure's place */
+.cx-line {
+  min-height: var(--row-height);
+  width: 100%;
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--icon-size);
+  column-gap: var(--space-2);
+  align-items: center;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  text-align: left;
+}
+.cx-line__a {
+  grid-column: 1;
+}
+.cx-line svg {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+/* Firm price */
+.cx-meter {
+  height: var(--space-1);
+  border-radius: var(--radius-full);
+  background: var(--surface-strong);
+  overflow: hidden;
+}
+.cx-meter i {
+  display: block;
+  height: 100%;
+  background: var(--brand-text);
+  border-radius: var(--radius-full);
+  transition: width 1s linear;
+}
+.cx-skeleton {
+  height: var(--heading-2xl-line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.cx-ack {
+  display: grid;
+  grid-template-columns: var(--check-size) minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+}
+.cx-ack input {
+  width: var(--check-size);
+  height: var(--check-size);
+  margin: 0;
+  accent-color: var(--brand);
+}
+
+/* Notice: every message about funds, the desk or recovery */
+.cx-notice {
+  display: grid;
+  grid-template-columns: var(--icon-size) minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: start;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.cx-notice--stop {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+.cx-notice--act {
+  background: var(--warning-tint);
+  color: var(--warning-strong);
+}
+
+/* Status: one vocabulary for every contract */
+.cx-status__word {
+  font-family: var(--font-family-heading);
+  font-size: var(--heading-md-size);
+  line-height: var(--heading-md-line);
+  letter-spacing: var(--heading-md-tracking);
+  font-weight: var(--weight-semibold);
+}
+.cx-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs-size);
+  line-height: var(--text-sm-line);
+  font-weight: var(--weight-medium);
+  background: var(--surface);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.cx-tag--open {
+  background: var(--brand-tint);
+  color: var(--brand-text);
+}
+.cx-tag--act {
+  background: var(--warning-tint);
+  color: var(--warning-strong);
+}
+
+/* Summary, rows and the empty list */
+.cx-summary {
+  display: grid;
+  grid-template-columns: var(--well-size) minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: center;
+}
+.cx-well {
+  width: var(--well-size);
+  height: var(--well-size);
+  border-radius: var(--radius-full);
+  display: grid;
+  place-items: center;
+  background: var(--brand-tint);
+  color: var(--brand-text);
+}
+.cx-row,
+.cx-option {
+  min-height: var(--card-height);
+  width: 100%;
+  display: grid;
+  gap: var(--space-3);
+  align-items: center;
+  padding-block: var(--space-2);
+  border-bottom: var(--line-hair) solid var(--hairline);
+  text-align: left;
+}
+.cx-row {
+  grid-template-columns: var(--well-size) minmax(0, 1fr) auto;
+}
+.cx-row__text {
+  min-width: 0;
+}
+.cx-row .cx-title,
+.cx-row .cx-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cx-option {
+  grid-template-columns: minmax(0, 1fr) auto var(--icon-size);
+}
+.cx-option[aria-checked='true'] .cx-title,
+.cx-option__mark {
+  color: var(--brand-text);
+}
+.cx-kv div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-block: var(--space-2);
+  border-bottom: var(--line-hair) solid var(--hairline);
+}
+.cx-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding-block: var(--space-5);
+  text-align: center;
+}
+
+/* Drawer content, inside the wallet's SheetModal */
+.cx-sheet,
+.cx-sheet__body,
+.cx-sheet__foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--screen-gap);
+}
+.cx-sheet__foot {
+  gap: var(--space-2);
+}
+.cx-sheet__title {
+  text-align: center;
+  font-size: var(--text-base-size);
+  line-height: var(--text-base-line);
+  font-weight: var(--weight-semibold);
+}
+
+/* The desktop pane's button; an amber dot when a hidden contract needs the holder */
+.cx-pane-toggle {
+  position: relative;
+}
+.cx-dot {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--warning);
+}
+
+/* Home (phone): the contracts row and the four features */
+.cx-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.cx-group__title {
+  font-size: var(--text-sm-size);
+  line-height: var(--text-sm-line);
+  color: var(--ink-2);
+}
+.cx-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.cx-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  text-align: left;
+}
+.cx-tile .cx-title {
+  font-weight: var(--weight-semibold);
+}
+.cx-tile .cx-well {
+  background: var(--bg);
+}
+.cx-tiles--compact {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.cx-tiles--compact .cx-tile {
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-1);
+  text-align: center;
+}
+.cx-tiles--compact .cx-title {
+  font-size: var(--text-xs-size);
+  line-height: var(--text-sm-line);
+}
+
+/* Desktop: the page and the contracts pane beside it, which hides completely.
+   A contract page takes the room beside the 15rem nav. */
+@media (min-width: 64rem) {
+  .desktop-wallet-main--panel:has(.cx-desk) {
+    --contract-desk-width: min(76rem, calc(100vw - 19rem));
+    width: var(--contract-desk-width);
+    margin-right: auto;
+    margin-left: calc(15rem + (100vw - 15rem - var(--contract-desk-width)) / 2);
+  }
+}
+.cx-desk {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) clamp(18rem, 32%, 24rem);
+  gap: 0 var(--space-5);
+}
+.cx-desk--solo {
+  grid-template-columns: minmax(0, 1fr);
+}
+.cx-desk__main,
+.cx-desk__pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.cx-desk__pane {
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4) var(--space-4);
+  border-left: var(--line-hair) solid var(--hairline);
+  overflow-y: auto;
+}
+.cx-desk__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.cx-desk__bar .icon-button {
+  margin-right: calc(var(--space-2) * -1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-meter i {
+    transition: none;
+  }
+}
+
+@media (max-height: 700px) {
+  .cx-body,
+  .cx-sheet,
+  .cx-terms,
+  .cx-line {
+    --screen-gap: var(--space-3);
+    --row-height: var(--size-touch-min);
+  }
+  .cx-disclosure {
+    padding: var(--space-2) var(--space-3);
+    gap: var(--space-1);
+  }
+  .cx-optional,
+  .cx-term__value small {
+    display: none;
+  }
+}

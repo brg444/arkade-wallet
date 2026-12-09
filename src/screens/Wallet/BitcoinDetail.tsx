@@ -314,7 +314,7 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
                   className='home-section-action asset-detail-swap'
                   data-testid='asset-detail-advance'
                 >
-                  {t('usdc.advanceAction')}
+                  {t('usdc.advanceTitle')}
                 </button>
               ) : null}
             </motion.div>

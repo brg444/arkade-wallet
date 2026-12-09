@@ -7,6 +7,7 @@ import { useTranslation } from '../providers/language'
 
 interface HeaderProps {
   auxAriaLabel?: string
+  auxExpanded?: boolean
   auxFunc?: () => void
   auxText?: string
   auxIcon?: JSX.Element
@@ -16,7 +17,16 @@ interface HeaderProps {
   text: string
 }
 
-export default function Header({ auxAriaLabel, auxFunc, auxText, back, close, text, auxIcon }: HeaderProps) {
+export default function Header({
+  auxAriaLabel,
+  auxExpanded,
+  auxFunc,
+  auxText,
+  back,
+  close,
+  text,
+  auxIcon,
+}: HeaderProps) {
   const { t } = useTranslation()
   const { goBack } = useContext(NavigationContext)
 
@@ -55,6 +65,7 @@ export default function Header({ auxAriaLabel, auxFunc, auxText, back, close, te
             className={auxText ? 'header__aux' : 'icon-button'}
             onClick={auxFunc}
             aria-label={auxAriaLabel ?? auxText}
+            aria-expanded={auxExpanded}
             data-testid='header-aux-btn'
           >
             {auxText ?? auxIcon}

@@ -43,6 +43,9 @@ export const glyphs = {
   trendDown: 'M4 7l5.5 5.5 3.5-3.5L20 17M14.5 17H20v-5.5',
   predict: 'M4 17l5-5 3.5 3L20 7M15 7h5v5',
   options: 'M4 17h5.5l5-10H20M4 20h16',
+  dollar: 'M12 3v18M16.5 7.5C16.5 5.8 14.5 5 12 5S7.5 6 7.5 8s2 3 4.5 3.5 4.5 1.5 4.5 3.5-2 3-4.5 3-4.5-1-4.5-2.5',
+  panel: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM15 4v16',
+  alert: 'M12 3 22 20H2L12 3ZM12 10v4M12 17h.01',
 } as const
 
 export type GlyphName = keyof typeof glyphs

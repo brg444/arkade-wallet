@@ -1,14 +1,15 @@
+import { toXOnlySignerHex } from '@arkade-os/sdk'
 import { getEarnProtectTab } from '../../../lib/sovereign/tab'
-import { render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { takeRequestedContract } from '../../../components/Contract'
 import Wallet from '../../../screens/Wallet/Index'
 import { NavigationContext, Pages } from '../../../providers/navigation'
 import {
   mockAspContextValue,
   mockConfigContextValue,
   mockNavigationContextValue,
-  mockTxInfo,
   mockWalletContextValue,
 } from '../mocks'
 import { ConfigContext } from '../../../providers/config'
@@ -17,6 +18,7 @@ import { SwapsContext } from '../../../providers/swaps'
 import { AssetsContext } from '../../../providers/assets'
 import { AspContext } from '../../../providers/asp'
 import { MUTINYNET_USDT_ASSET_ID } from '../../../lib/accountAssets'
+import { writePredictPositions, type PredictPosition } from '../../../lib/predict/storage'
 
 describe('Wallet screen', () => {
   it('renders the wallet screen with the correct elements', async () => {
@@ -38,11 +40,12 @@ describe('Wallet screen', () => {
     expect(navigate).toHaveBeenCalledWith(Pages.WalletSwap)
     expect(screen.getByText('Accounts')).toBeInTheDocument()
     expect(screen.getByText('Bitcoin')).toBeInTheDocument()
-    expect(screen.getByText('Recent activity')).toBeInTheDocument()
+    expect(screen.getByTestId('home-deposit-note')).toHaveTextContent('Deposit to get started')
+    expect(screen.queryByText('Recent activity')).not.toBeInTheDocument()
     expect(screen.queryByText('Buy or sell Bitcoin')).not.toBeInTheDocument()
     expect(screen.queryByText('Borrow against your bitcoin')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('top-right-activity')).not.toBeInTheDocument()
-    await user.click(screen.getByTestId('activity-view-all'))
+    // Activity is an icon at the top right, beside scan and Settings
+    await user.click(screen.getByRole('button', { name: 'Activity' }))
     expect(navigate).toHaveBeenCalledWith(Pages.Activity)
     expect(screen.getByTestId('home-action-scan')).toBeInTheDocument()
 
@@ -69,24 +72,6 @@ describe('Wallet screen', () => {
     expect(navigate).toHaveBeenCalledWith(Pages.ReceiveQRCode)
     await user.click(send)
     expect(navigate).toHaveBeenCalledWith(Pages.SendForm)
-  })
-
-  it('opens Activity from the section when there is history to show', async () => {
-    const user = userEvent.setup()
-    const navigate = vi.fn()
-
-    render(
-      <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate }}>
-        <WalletContext.Provider value={{ ...mockWalletContextValue, txs: [mockTxInfo] as any }}>
-          <SwapsContext.Provider value={{ swapAvailable: true, swaps: [] } as any}>
-            <Wallet />
-          </SwapsContext.Provider>
-        </WalletContext.Provider>
-      </NavigationContext.Provider>,
-    )
-
-    await user.click(screen.getByTestId('activity-view-all'))
-    expect(navigate).toHaveBeenCalledWith(Pages.Activity)
   })
 
   it('does not use swap history to enter an unavailable swap composer', async () => {
@@ -176,64 +161,10 @@ describe('Wallet screen', () => {
     expect(navigate).not.toHaveBeenCalledWith(Pages.AppAssetDetail)
   })
 
-  it('shows swaps and predict activity as such in Home recent activity', () => {
-    const swapTx = {
-      ...mockTxInfo,
-      historyKey: 'usdc-swap:home-1',
-      type: 'swap',
-      assetSwap: {
-        fromAssetId: 'btc',
-        fromTicker: 'sats',
-        fromDecimals: 0,
-        fromAmount: 50_000n,
-        toTicker: 'USD',
-        toDecimals: 6,
-        toAmount: 45_000_000n,
-        fiatAmount: 45,
-        fiatCurrency: 'USD',
-        status: 'completed' as const,
-      },
-    }
-    const predictTx = {
-      ...mockTxInfo,
-      historyKey: 'tx:predict-1',
-      type: 'sent',
-      amount: 25_000,
-      predict: {
-        positionId: 'pos-home-1',
-        role: 'stake' as const,
-        kind: 2 as const,
-        strikeCents: '9500000',
-        expiry: 1_700_000_300,
-        phase: 'filled' as const,
-      },
-    }
-
-    render(
-      <NavigationContext.Provider value={mockNavigationContextValue}>
-        <WalletContext.Provider value={{ ...mockWalletContextValue, txs: [swapTx, predictTx] } as any}>
-          <SwapsContext.Provider value={{ swapAvailable: true, swaps: [] } as any}>
-            <Wallet />
-          </SwapsContext.Provider>
-        </WalletContext.Provider>
-      </NavigationContext.Provider>,
-    )
-
-    const recentHeading = screen.getByText('Recent activity')
-    const recentSection = recentHeading.closest('section')!
-    expect(within(recentSection).getByText('Swap')).toBeInTheDocument()
-    expect(within(recentSection).getByText(/BTC to USD/)).toBeInTheDocument()
-    expect(within(recentSection).getByText('Prediction')).toBeInTheDocument()
-    expect(within(recentSection).getByText(/Higher than \$95,000\.00/)).toBeInTheDocument()
-    expect(within(recentSection).queryByText('Sent')).not.toBeInTheDocument()
-    expect(within(recentSection).queryByText('Received')).not.toBeInTheDocument()
-  })
-
-  it('hides the Sovereign Options card by default when unpinned and renders it below Predict when enabled', async () => {
+  it('shows Earn and Protect tiles only when enabled, after Predict, each opening its own screen', async () => {
     const user = userEvent.setup()
     const navigate = vi.fn()
-
-    const { unmount } = render(
+    const home = () => (
       <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate }}>
         <AspContext.Provider
           value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
@@ -242,38 +173,164 @@ describe('Wallet screen', () => {
             <Wallet />
           </SwapsContext.Provider>
         </AspContext.Provider>
-      </NavigationContext.Provider>,
+      </NavigationContext.Provider>
     )
-    expect(screen.queryByTestId('home-action-earn')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('home-action-protect')).not.toBeInTheDocument()
+
+    const { unmount } = render(home())
+    expect(screen.queryByTestId('home-tile-earn')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('home-tile-protect')).not.toBeInTheDocument()
     unmount()
 
     vi.stubEnv('VITE_SOVEREIGN_ENABLED', 'true')
     try {
-      render(
-        <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate }}>
-          <AspContext.Provider
-            value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
-          >
-            <SwapsContext.Provider value={{ swapAvailable: true, swaps: [] } as any}>
-              <Wallet />
-            </SwapsContext.Provider>
-          </AspContext.Provider>
-        </NavigationContext.Provider>,
-      )
+      render(home())
+      expect(screen.getByText('Do more with Bitcoin')).toBeInTheDocument()
+      const predictTile = screen.getByTestId('home-tile-predict')
+      const earnTile = screen.getByTestId('home-tile-earn')
+      const protectTile = screen.getByTestId('home-tile-protect')
+      expect(predictTile.compareDocumentPosition(earnTile) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(earnTile.compareDocumentPosition(protectTile) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      // an empty wallet shows each tile with what it does
+      expect(within(earnTile).getByText('Get paid today to lock Bitcoin')).toBeInTheDocument()
 
-      const predictCard = screen.getByTestId('home-action-predict')
-      const earnCard = screen.getByTestId('home-action-earn')
-      const protectCard = screen.getByTestId('home-action-protect')
-      expect(predictCard.compareDocumentPosition(earnCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-      expect(earnCard.compareDocumentPosition(protectCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-      expect(screen.queryByText(/Options/)).not.toBeInTheDocument()
-
-      await user.click(protectCard)
+      await user.click(protectTile)
       expect(navigate).toHaveBeenCalledWith(Pages.Sovereign)
       expect(getEarnProtectTab()).toBe('protect')
     } finally {
       vi.unstubAllEnvs()
     }
+  })
+
+  describe('Home contracts integration', () => {
+    const pubkey = '02'.repeat(33).slice(0, 66)
+    const signer = toXOnlySignerHex(pubkey).toLowerCase()
+    const now = Math.floor(Date.now() / 1000)
+
+    const samplePredict = (overrides: Partial<PredictPosition> = {}): PredictPosition => ({
+      id: 'home-pred-1',
+      network: 'bitcoin',
+      mode: 'demo',
+      kind: 2,
+      strikeCents: '6500000',
+      stakeSats: '25000',
+      payoutSats: '47500',
+      multiplier: 1.9,
+      expiry: now + 270,
+      deadline: now + 240,
+      exit: 605_184,
+      voidAfter: 86_400,
+      fallbackDelay: 605_184,
+      finalExitDelay: 691_200,
+      holderAddress: 'ark1holder',
+      holderPubkey: signer,
+      deskName: 'COINFLIP',
+      deskPkHex: '0'.repeat(64),
+      backupPkHex: '1'.repeat(64),
+      oraclePkHex: '2'.repeat(64),
+      intentAddress: `ark1intent-${overrides.id ?? 'home-pred-1'}`,
+      vaultAddress: `ark1vault-${overrides.id ?? 'home-pred-1'}`,
+      phase: 'filled',
+      refundable: false,
+      createdAt: now - 10,
+      ...overrides,
+    })
+
+    beforeEach(() => {
+      localStorage.clear()
+    })
+
+    afterEach(() => {
+      localStorage.clear()
+      takeRequestedContract()
+    })
+
+    it('shows the phone contracts row, reacts to live storage writes, and opens a contract on its feature', async () => {
+      const user = userEvent.setup()
+      const navigate = vi.fn()
+      writePredictPositions('bitcoin', signer, [samplePredict({ id: 'p-action', phase: 'expired', refundable: true })])
+
+      render(
+        <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate }}>
+          <AspContext.Provider
+            value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+          >
+            <WalletContext.Provider
+              value={{
+                ...mockWalletContextValue,
+                wallet: { ...mockWalletContextValue.wallet, pubkey },
+              }}
+            >
+              <SwapsContext.Provider value={{ swapAvailable: true, swaps: [] } as any}>
+                <Wallet />
+              </SwapsContext.Provider>
+            </WalletContext.Provider>
+          </AspContext.Provider>
+        </NavigationContext.Provider>,
+      )
+
+      const row = screen.getByTestId('home-contracts-row')
+      expect(row).toHaveTextContent('1 open, 1 needs you')
+      expect(row).toHaveTextContent('Action needed')
+
+      // Writing another contract updates Home live via storage subscription
+      act(() => {
+        writePredictPositions('bitcoin', signer, [
+          samplePredict({ id: 'p-action', phase: 'expired', refundable: true }),
+          samplePredict({ id: 'p-open' }),
+        ])
+      })
+      expect(screen.getByTestId('home-contracts-row')).toHaveTextContent('2 open, 1 needs you')
+
+      await user.click(screen.getByTestId('home-contracts-row'))
+      fireEvent.click(await screen.findByTestId('contract-row-predict:p-open'))
+      expect(navigate).toHaveBeenCalledWith(Pages.Predict)
+      expect(takeRequestedContract('predict')).toBe('p-open')
+    })
+
+    it('shows and toggles the contracts pane on desktop Home with aria-expanded', async () => {
+      const user = userEvent.setup()
+      const realMatchMedia = window.matchMedia
+      window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+        matches: query === '(min-width: 64rem)',
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })) as unknown as typeof window.matchMedia
+      try {
+        writePredictPositions('bitcoin', signer, [samplePredict({ id: 'desk-1' })])
+        render(
+          <NavigationContext.Provider value={mockNavigationContextValue}>
+            <AspContext.Provider
+              value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+            >
+              <WalletContext.Provider
+                value={{
+                  ...mockWalletContextValue,
+                  wallet: { ...mockWalletContextValue.wallet, pubkey },
+                }}
+              >
+                <SwapsContext.Provider value={{ swapAvailable: true, swaps: [] } as any}>
+                  <Wallet />
+                </SwapsContext.Provider>
+              </WalletContext.Provider>
+            </AspContext.Provider>
+          </NavigationContext.Provider>,
+        )
+
+        expect(
+          within(screen.getByTestId('contract-pane')).getByTestId('contract-row-predict:desk-1'),
+        ).toBeInTheDocument()
+        await user.click(screen.getByTestId('contract-pane-toggle'))
+        expect(screen.queryByTestId('contract-pane')).not.toBeInTheDocument()
+
+        const toggle = screen.getByTestId('contract-pane-toggle')
+        expect(toggle).toHaveAttribute('aria-expanded', 'false')
+        expect(toggle).toHaveAccessibleName('Show your contracts, 1 open')
+        await user.click(toggle)
+        expect(screen.getByTestId('contract-pane')).toBeInTheDocument()
+      } finally {
+        window.matchMedia = realMatchMedia
+      }
+    })
   })
 })

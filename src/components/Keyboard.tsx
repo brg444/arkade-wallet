@@ -265,11 +265,12 @@ export default function Keyboard({
             type='button'
             className='amount-screen__toggle'
             onClick={handleToggleCurrency}
-            aria-label={t('components.toggleCurrency')}
             data-testid='header-aux-btn'
           >
             <Glyph name='arrowUpDown' size={15} strokeWidth={2.25} />
             {amount.secondary}
+            {/* the name keeps the visible amount, so voice control can target what is on screen */}
+            <span className='sr-only'>{t('components.toggleCurrency')}</span>
           </button>
         ) : null}
         {overBalance ? (

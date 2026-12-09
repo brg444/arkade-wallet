@@ -106,17 +106,22 @@ function collectUsedKeys(): Set<string> {
   }
   return used
 }
-// Earn and Protect ship in English only (see src/screens/Wallet/Sovereign/english.ts), so its
+// Earn and Protect ship in English only (see src/screens/Wallet/Sovereign/format.ts), so its
 // strings live in the English dictionary alone. The wallet's own navigation label and
 // Activity lines for Earn and Protect stay translated with the rest of the wallet.
 const translatedOptionsKeys = new Set([
-  'sovereign.title',
   'sovereign.navEarn',
   'sovereign.navProtect',
   'sovereign.activityEarnMeta',
   'sovereign.activityProtectMeta',
 ])
-const isEnglishOnly = (key: string) => key.startsWith('sovereign.') && !translatedOptionsKeys.has(key)
+const translatedPredictKeys = new Set(['predict.title', 'predict.callHigherShort', 'predict.callLowerShort'])
+// The contract features ship in English only; see TranslationDict in src/lib/i18n.ts.
+const isEnglishOnly = (key: string) =>
+  key.startsWith('contract.') ||
+  key.startsWith('dollars.') ||
+  (key.startsWith('predict.') && !translatedPredictKeys.has(key)) ||
+  (key.startsWith('sovereign.') && !translatedOptionsKeys.has(key))
 
 describe('i18n dictionary integrity', () => {
   const englishSet = new Set(collectLeafKeys(translations.en))

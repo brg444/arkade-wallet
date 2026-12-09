@@ -1,4 +1,4 @@
-import { useContext } from 'react'
+import { useContext, type ReactNode } from 'react'
 import { NavigationContext, Pages } from '../../providers/navigation'
 import { OptionsContext } from '../../providers/options'
 import { SettingsOptions } from '../../lib/types'
@@ -8,6 +8,8 @@ import { PrivacyAmount, maskedFiat } from '../../components/PrivacyAmount'
 import Glyph from '../../icons/Glyph'
 
 interface HomeHeaderProps {
+  /** Desktop: the contracts pane's button while the pane is hidden, or null to omit Activity (in the nav). */
+  aux?: ReactNode
   balance?: string
   balanceProgress?: number
   balanceUnit?: string
@@ -15,6 +17,7 @@ interface HomeHeaderProps {
 }
 
 export default function HomeHeader({
+  aux,
   balance,
   balanceProgress,
   balanceUnit,
@@ -28,6 +31,11 @@ export default function HomeHeader({
   const handleScan = () => {
     hapticLight()
     navigate(Pages.WalletScan)
+  }
+
+  const handleActivity = () => {
+    hapticLight()
+    navigate(Pages.Activity)
   }
 
   const handleSettings = () => {
@@ -74,6 +82,19 @@ export default function HomeHeader({
           >
             <Glyph name='scan' size={22} />
           </button>
+          {aux === undefined ? (
+            <button
+              type='button'
+              onClick={handleActivity}
+              aria-label={t('wallet.activity')}
+              data-testid='home-action-activity'
+              className='icon-button'
+            >
+              <Glyph name='clock' size={22} />
+            </button>
+          ) : (
+            aux
+          )}
           <button
             type='button'
             onClick={handleSettings}

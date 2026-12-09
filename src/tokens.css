@@ -276,6 +276,25 @@
      indicator on top of our chrome surface, same as native tab bars, so we don't
      need to account for safe-area in layout math. */
   --bottom-anchor-gap: 8px;
+
+  /* Contract features (Predict, Earn, Protect, Get dollars): src/components/Contract.css */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --line-hair: 1px;
+  --icon-size: 1.25rem;
+  --well-size: 2.5rem;
+  --check-size: 1.5rem;
+  --row-height: var(--size-touch-lg);
+  --card-height: 3.5rem;
+  --screen-gap: var(--space-4);
+  --warning-tint: var(--orange-50);
+  --warning-strong: var(--orange-800); /* warning text on --warning-tint */
 }
 
 html.palette-dark {
@@ -328,6 +347,9 @@ html.palette-dark {
   --toggle-background: #ddd;
   --danger: #ff9b93;
   --danger-tint: #33191a;
+  --warning: var(--orange-300);
+  --warning-tint: var(--orange-950);
+  --warning-strong: var(--orange-300);
   --purpletext: #9678f7;
   --bullet-icon-bg: #1f1050;
 

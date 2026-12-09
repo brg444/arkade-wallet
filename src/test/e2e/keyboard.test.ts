@@ -34,7 +34,7 @@ async function clearAmount(page: Page, maxClicks = 10) {
 
 // helper function to toggle currency on keyboard
 async function toggleCurrency(page: Page) {
-  await page.locator('[aria-label="Toggle currency"]').click()
+  await page.getByRole('button', { name: /Toggle currency/ }).click()
 }
 
 test('should toggle between sats and FIAT on mobile keyboard', async ({ page, isMobile }) => {
@@ -165,7 +165,7 @@ test('should persist sats in a sats wallet', async ({ page, isMobile }) => {
   await openKeyboard(page)
 
   // toggle currency shouldn't be there
-  await expect(page.locator('[aria-label="Toggle currency"]')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Toggle currency/ })).toHaveCount(0)
 
   // enter some number
   await page.getByTestId('keyboard-5').click()
@@ -191,7 +191,7 @@ test('should persist fiat in a fiat wallet', async ({ page, isMobile }) => {
   await openKeyboard(page)
 
   // toggle currency should be there
-  await expect(page.locator('[aria-label="Toggle currency"]')).toHaveCount(1)
+  await expect(page.getByRole('button', { name: /Toggle currency/ })).toHaveCount(1)
 
   // enter some number
   await page.getByTestId('keyboard-5').click()
