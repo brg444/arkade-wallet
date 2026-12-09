@@ -8,6 +8,7 @@ import SheetModal from '../../../../components/SheetModal'
 import Glyph from '../../../../icons/Glyph'
 import { prettyDate } from '../../../../lib/format'
 import { hapticLight, hapticSubtle } from '../../../../lib/haptics'
+import { translate } from '../../../../lib/i18n'
 import type { CollateralAdvanceRequestParams } from '../../../../lib/usdc/collateralAdvance'
 import { nextFridayExpirySec } from '../../../../lib/usdc/collateralAdvanceLive'
 import { useTranslation } from '../../../../providers/language'
@@ -61,7 +62,7 @@ const rate = (pct: number) => `${pct.toFixed(1)}%`
 
 /** Get dollars: the amount, the cap-your-upside choice and the terms, with the estimate above the button. */
 export default function Choose({ a, foot }: { a: Advance; foot: ReactNode }) {
-  const { t: tr, language } = useTranslation()
+  const { language } = useTranslation()
   const [openPicker, setOpenPicker] = useState<Picker | null>(null)
   const [capHelpOpen, setCapHelpOpen] = useState(false)
 
@@ -94,7 +95,7 @@ export default function Choose({ a, foot }: { a: Advance; foot: ReactNode }) {
       : []
 
   const receiveLabel = (mode: 'usdc' | 'btc') =>
-    mode === 'usdc' ? tr('usdc.advanceDeliveryUsd') : tr('usdc.advanceDeliveryBtc')
+    mode === 'usdc' ? translate(language, 'usdc.advanceDeliveryUsd') : translate(language, 'usdc.advanceDeliveryBtc')
 
   const pickerOptions: Record<Picker, { label: string; detail?: string; on: boolean; pick: () => void }[]> = {
     ltv: LTV_PRESETS.map((pct) => ({
