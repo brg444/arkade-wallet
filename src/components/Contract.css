@@ -179,14 +179,37 @@
   letter-spacing: var(--heading-xl-tracking);
   font-weight: var(--weight-semibold);
 }
-.cx-figure__input {
+/* The field and a hidden copy of its value share one grid cell, so the field is as wide as its own glyphs */
+.cx-figure__field {
+  display: inline-grid;
   min-width: 0;
   max-width: 100%;
-  border: 0;
   border-bottom: var(--line-hair) solid var(--hairline);
+}
+.cx-figure__field::after {
+  content: attr(data-value);
+  grid-area: 1 / 1;
+  visibility: hidden;
+  white-space: pre;
+  overflow: hidden;
+  padding-right: 0.05em;
+}
+.cx-figure__input {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
+  border: 0;
   background: none;
   padding: 0;
+  margin: 0;
+  outline: none;
   color: var(--fg);
+  font: inherit;
+  letter-spacing: inherit;
+  font-variant-numeric: inherit;
+}
+.cx-figure__field:focus-within {
+  border-bottom-color: var(--brand);
 }
 
 /* Disclosure: three questions, always in this order */
@@ -399,26 +422,43 @@
 .cx-group {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-2);
 }
 .cx-group__title {
   font-size: var(--text-sm-size);
   line-height: var(--text-sm-line);
   color: var(--ink-2);
 }
+/* Feature cards share the width evenly; an odd last card takes the full row */
 .cx-tiles {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
+  gap: var(--space-2);
+}
+.cx-tiles:not(.cx-tiles--compact) > .cx-tile:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 .cx-tile {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: calc(var(--card-height) * 1.75);
   padding: var(--space-3);
   border-radius: var(--radius-lg);
   background: var(--surface);
   text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+.cx-tile:active {
+  opacity: 0.7;
+}
+.cx-tile__text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
 }
 .cx-tile .cx-title {
   font-weight: var(--weight-semibold);
@@ -427,11 +467,12 @@
   background: var(--bg);
 }
 .cx-tiles--compact {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-2);
+  grid-template-columns: repeat(var(--tile-count, 4), minmax(0, 1fr));
 }
 .cx-tiles--compact .cx-tile {
+  min-height: 0;
   align-items: center;
+  justify-content: center;
   gap: var(--space-1);
   padding: var(--space-2) var(--space-1);
   text-align: center;

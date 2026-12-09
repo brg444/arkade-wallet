@@ -1,5 +1,5 @@
 import { toXOnlySignerHex } from '@arkade-os/sdk'
-import { useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useState, type CSSProperties } from 'react'
 import Button from '../../components/Button'
 import {
   ContractList,
@@ -216,18 +216,23 @@ const tileLine = (feature: Feature) =>
         ? t('contract.tileProtect')
         : t('contract.tileDollars')
 
-/** Phone Home: the four features in nav order; one compact row once the wallet holds funds. */
+/** Phone Home: the features in nav order. Two or fewer are full cards that share the width;
+ *  three or four collapse into one compact row once the wallet holds funds. */
 export function FeatureTiles({ enabled, compact }: { enabled: Record<Feature, boolean>; compact: boolean }) {
   const { navigate } = useContext(NavigationContext)
   const { t: tr } = useTranslation()
   const shown = FEATURES.filter((f) => enabled[f.id])
   if (!shown.length) return null
+  const row = compact && shown.length > 2
   return (
     <section className='cx-group' aria-labelledby='home-tiles-title'>
       <h2 id='home-tiles-title' className='cx-section cx-group__title'>
         {t('contract.homeTiles')}
       </h2>
-      <div className={compact ? 'cx-tiles cx-tiles--compact' : 'cx-tiles'}>
+      <div
+        className={row ? 'cx-tiles cx-tiles--compact' : 'cx-tiles'}
+        style={{ '--tile-count': shown.length } as CSSProperties}
+      >
         {shown.map((feature) => (
           <button
             key={feature.id}
@@ -240,14 +245,12 @@ export function FeatureTiles({ enabled, compact }: { enabled: Record<Feature, bo
               navigate(feature.page)
             }}
           >
-            {compact ? (
-              <span className='cx-well'>
-                <Glyph name={feature.icon} size={20} strokeWidth={2} />
-              </span>
-            ) : null}
-            <span>
+            <span className='cx-well'>
+              <Glyph name={feature.icon} size={20} strokeWidth={2} />
+            </span>
+            <span className='cx-tile__text'>
               <strong className='cx-title'>{featureName(tr, feature.id)}</strong>
-              {compact ? null : <span className='cx-sub'>{tileLine(feature.id)}</span>}
+              {row ? null : <span className='cx-sub'>{tileLine(feature.id)}</span>}
             </span>
           </button>
         ))}

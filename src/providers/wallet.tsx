@@ -77,6 +77,7 @@ import { deleteDeviceKey } from '../lib/deviceKey'
 import { passkeyMnemonic } from '../lib/passkey'
 import { usdcAvailable } from '../lib/usdc/config'
 import { clearUsdcSession, setUsdcSessionFromMnemonic } from '../lib/usdc/keys'
+import { loadCollateralAdvancePositions } from '../lib/usdc/collateralAdvanceStorage'
 import { loadUsdcSwaps, subscribeUsdcSwaps, wipeSatoraData } from '../lib/usdc/swaps'
 import { normalizePredictNetwork } from '../lib/predict/constants'
 import { readPredictPositionsForWallet, subscribePredictPositions } from '../lib/predict/storage'
@@ -375,6 +376,14 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialized, aspInfo.network, wallet.passkeyPrf, externalActivityVersion])
 
+  // Get dollars positions live in their own store; read again whenever history or swaps
+  // move, which is when a lock, fill or settlement can first be matched to a row.
+  const advancePositions = useMemo(() => {
+    if (!initialized || walletWiped.current) return []
+    return loadCollateralAdvancePositions()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialized, aspInfo.network, history, usdcSwaps, externalActivityVersion])
+
   const predictPositions = useMemo(() => {
     if (!initialized || walletWiped.current || predictLookupKeys.length === 0) return []
     return readPredictPositionsForWallet(normalizePredictNetwork(aspInfo.network), predictLookupKeys)
@@ -457,6 +466,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       usdcSwaps,
       predictPositions,
       sovereignPositions,
+      advancePositions,
       metadata: history.metadata,
       lnSends: history.lnSends,
       exits: history.exits,
@@ -464,7 +474,16 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       assetDisplay: (id) => assetMetadataCache.current.get(id)?.metadata,
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [history, assetSwaps, usdcSwaps, predictPositions, sovereignPositions, aspInfo.network, assetDisplayVersion])
+  }, [
+    history,
+    assetSwaps,
+    usdcSwaps,
+    predictPositions,
+    sovereignPositions,
+    advancePositions,
+    aspInfo.network,
+    assetDisplayVersion,
+  ])
   // A snapshot is for the server it was taken on. Before the config has loaded there is no
   // server to compare with, and nothing is drawn that early either.
   const storedHome = lastHomeShown && Boolean(lastHome) && (!configLoaded || lastHome?.aspUrl === config.aspUrl)

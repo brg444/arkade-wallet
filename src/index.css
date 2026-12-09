@@ -94,11 +94,12 @@ body,
   box-sizing: border-box;
 }
 
-/* Fixed overlay for iOS status bar color sampling.
-   iOS derives the status bar color from the rendered content at the top of the page.
-   This strip sits behind the transparent status bar and matches the theme. */
-body::before {
-  content: '';
+/* Fixed strip behind the transparent iOS status bar, in the theme's colour.
+   A real, hit-testable element (index.html) rather than a pointer-events:none
+   body::before, so iOS 26 can sample a solid top edge instead of laying its soft
+   scroll-edge blur over the top of every screen. Covers only the status bar inset,
+   where nothing is tappable. */
+.status-bar-fill {
   display: block;
   position: fixed;
   top: 0;
@@ -107,13 +108,12 @@ body::before {
   height: env(safe-area-inset-top);
   background-color: var(--background-color, #fff);
   z-index: 99999;
-  pointer-events: none;
 }
 
 html.sheet-open,
 html.sheet-open body,
 html.sheet-open #root,
-html.sheet-open body::before {
+html.sheet-open .status-bar-fill {
   background-color: var(--scrim-over-bg);
 }
 

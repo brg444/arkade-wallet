@@ -380,7 +380,7 @@ describe('Earn and Protect', () => {
     fireEvent.click(screen.getByTestId('sovereign-get-firm-price'))
     await waitFor(() => expect(screen.getByTestId('contract-firm-figure')).toBeInTheDocument())
     expect(screen.getByTestId('contract-firm-sheet')).toHaveTextContent(/off the live estimate/)
-    expect(screen.getByTestId('contract-firm-disclosure')).toHaveTextContent(/Any rise above \$[\d,]+/)
+    expect(screen.getByTestId('contract-firm-disclosure')).not.toHaveTextContent(/What can you lose/)
     expect(screen.getByText(/^I understand my [\d.]+ BTC is locked until/)).toBeInTheDocument()
 
     const confirm = screen.getByTestId('contract-firm-confirm')

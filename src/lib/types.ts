@@ -155,6 +155,17 @@ export type SovereignTxActivity = {
   status: string
 }
 
+/** A row that belongs to a Get dollars contract (collateral advance), matched by exact txid or swap id. */
+export type AdvanceTxActivity = {
+  positionId: string
+  /** lock: Bitcoin sent into the contract; dollars: the USD swap it paid for; advance: Bitcoin paid out instead of
+   * dollars; returned: what came back at the end date; settledEarly: what came back on an early settle;
+   * refund: the desk never opened it and the Bitcoin came back. */
+  role: 'lock' | 'dollars' | 'advance' | 'returned' | 'settledEarly' | 'refund'
+  payoutMode: 'usdc' | 'btc'
+  expiry: number
+}
+
 export type Tx = {
   amount: number
   assetAction?: 'issued' | 'reissued' | 'burned'
@@ -199,6 +210,8 @@ export type Tx = {
   predict?: PredictTxActivity
   /** Present on a row correlated with a Sovereign Options position (lock, cost, premium, returned, payout, or refund). */
   sovereign?: SovereignTxActivity
+  /** Present on a row that belongs to a Get dollars contract. */
+  advance?: AdvanceTxActivity
   preconfirmed: boolean
   redeemTxid: string
   roundTxid: string

@@ -14,17 +14,19 @@ const cell = (value: string | number, text = false): string => {
 }
 
 const kind = (tx: Tx): string =>
-  tx.predict
-    ? 'Prediction'
-    : tx.sovereign
-      ? 'Options'
-      : tx.type === 'swap'
-        ? 'Swap'
-        : tx.type === 'exit'
-          ? 'Exit'
-          : tx.type === 'sent'
-            ? 'Sent'
-            : 'Received'
+  tx.advance
+    ? 'Get dollars'
+    : tx.predict
+      ? 'Prediction'
+      : tx.sovereign
+        ? 'Options'
+        : tx.type === 'swap'
+          ? 'Swap'
+          : tx.type === 'exit'
+            ? 'Exit'
+            : tx.type === 'sent'
+              ? 'Sent'
+              : 'Received'
 
 /**
  * Who the row paid: a send's destination, named when it is a contact. A receive

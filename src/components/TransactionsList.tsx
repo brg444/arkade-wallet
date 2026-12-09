@@ -68,6 +68,7 @@ const TransactionLine = memo(function TransactionLine({
   const swapStatus = swap ? swapStatusForTx(tx) : undefined
   const predict = tx.predict
   const sovereign = tx.sovereign
+  const advance = tx.advance
   const issuance = isIssuance(tx)
   const burn = isBurn(tx)
   // A unilateral exit: the money left the Ark layer for the chain. Debited like
@@ -93,7 +94,9 @@ const TransactionLine = memo(function TransactionLine({
           ? 'pending'
           : 'default'
   const Icon = () => {
-    const icon = swap ? (
+    const icon = advance ? (
+      <GlyphWell name='dollar' />
+    ) : swap ? (
       <SwapRouteIcon
         from={{
           assetId: tx.assetSwap?.fromAssetId,
@@ -108,6 +111,8 @@ const TransactionLine = memo(function TransactionLine({
           ticker: tx.assetSwap?.toTicker,
         }}
       />
+    ) : advance ? (
+      <GlyphWell name='dollar' />
     ) : predict ? (
       <GlyphWell name={predict.kind === 2 ? 'trendUp' : 'trendDown'} />
     ) : sovereign ? (
@@ -148,7 +153,22 @@ const TransactionLine = memo(function TransactionLine({
               ? t('transaction.sovereignPayout')
               : t('transaction.sovereignRefund')
     : undefined
+  // The USD swap row keeps its own word while it is pending, failed or refunded.
+  const advanceKind =
+    advance && !(advance.role === 'dollars' && swapStatus && swapStatus !== 'completed')
+      ? t(
+          {
+            lock: 'transaction.advanceLock',
+            dollars: 'transaction.advanceDollars',
+            advance: 'transaction.advanceBitcoin',
+            returned: 'transaction.advanceReturned',
+            settledEarly: 'transaction.advanceSettledEarly',
+            refund: 'transaction.advanceRefund',
+          }[advance.role],
+        )
+      : undefined
   const kind =
+    advanceKind ??
     sovereignKind ??
     predictKind ??
     (contactName ? t('settings.contactSent', { name: contactName }) : undefined) ??
@@ -200,7 +220,7 @@ const TransactionLine = memo(function TransactionLine({
       return ''
     }
   })()
-  const metaPrefix = swapRoute || sovereignSummary || predictSummary
+  const metaPrefix = (advance ? t('usdc.advanceTitle') : '') || swapRoute || sovereignSummary || predictSummary
   const When = () => <span className='activity-row__meta'>{metaPrefix ? `${metaPrefix} · ${date}` : date}</span>
 
   const RawAmounts = () => {

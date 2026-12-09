@@ -16,6 +16,7 @@ import { readAllTransactionActivityMetadata, saveTransactionActivityMetadata } f
 import type { ExitRecord } from '../../lib/exitHistory'
 import type { WalletAssetSwap } from '../../lib/swapRepository'
 import type { UsdcSwapRecord } from '../../lib/usdc/swaps'
+import type { CollateralAdvancePositionRecord } from '../../lib/usdc/collateralAdvance'
 import type { PredictPosition } from '../../lib/predict/storage'
 import { lnurlActivityResolver, sentActivityResolver, type SentPayment } from '@arkade-os/lnurl-client/arkade'
 import type { StoredPayment } from '@arkade-os/lnurl-client'
@@ -1417,5 +1418,75 @@ describe('activitiesToTxs — Satora USDC swaps and Predict positions', () => {
     expect(byId.get('sov-protect-fill')?.sovereign).toBeUndefined()
     expect(byId.get('sov-protect-settle')?.sovereign?.role).toBe('payout')
     expect(byId.get('sov-cancel-refund')?.sovereign?.role).toBe('refund')
+  })
+})
+
+describe('Get dollars rows', () => {
+  const advancePos = (over: Partial<CollateralAdvancePositionRecord> = {}): CollateralAdvancePositionRecord =>
+    ({
+      rfqId: 'adv-1',
+      status: 'settled',
+      payoutMode: 'usdc',
+      kind: 0,
+      strikeCents: 2_400_000,
+      limitCents: 0,
+      collateralSats: '100000',
+      premiumSats: '52000',
+      payoutSats: '48000',
+      deadline: 1_700_000_180,
+      expiry: 1_709_000_000,
+      createdAt: 1_700_000_000_000,
+      updatedAt: 1_700_000_000_000,
+      ...over,
+    }) as CollateralAdvancePositionRecord
+
+  it('labels the lock, the dollars swap and what comes back by exact txid and swap id', () => {
+    const lock = arkTx('adv-lock', { type: 'SENT' as ArkTransaction['type'], amount: 100_000 })
+    const back = arkTx('adv-settle', { amount: 30_000, createdAt: 1_709_000_100_000 })
+    const early = arkTx('adv2-close', { amount: 40_000, createdAt: 1_705_000_000_000 })
+    const bitcoinAdvance = arkTx('adv2-fill', { amount: 48_000, createdAt: 1_700_000_050_000 })
+    const unrelated = arkTx('other', { amount: 30_000, createdAt: 1_709_000_100_000 })
+    const rows = activitiesToTxs(
+      [
+        activity('tx:l', [lock]),
+        activity('tx:s', [back]),
+        activity('tx:c', [early]),
+        activity('tx:f', [bitcoinAdvance]),
+        activity('tx:o', [unrelated]),
+      ],
+      {
+        ...empty,
+        usdcSwaps: [
+          {
+            id: 'satora-adv',
+            direction: 'toUsdc',
+            createdAt: 1_700_000_040_000,
+            updatedAt: 1_700_000_060_000,
+            sourceAmount: '48000',
+            targetAmount: '1000000000',
+            status: 'serverredeemed',
+            arkAddress: 'ark1qholder',
+            funded: true,
+          } as UsdcSwapRecord,
+        ],
+        advancePositions: [
+          advancePos({ fundingTxid: 'adv-lock', swapId: 'satora-adv', settleTxid: 'adv-settle' }),
+          advancePos({
+            rfqId: 'adv-2',
+            payoutMode: 'btc',
+            status: 'closed',
+            fillTxid: 'adv2-fill',
+            closeTxid: 'adv2-close',
+          }),
+        ],
+      },
+    )
+    const byId = new Map(rows.map((r) => [r.redeemTxid, r]))
+    expect(byId.get('adv-lock')?.advance?.role).toBe('lock')
+    expect(byId.get('adv-settle')?.advance?.role).toBe('returned')
+    expect(byId.get('adv2-close')?.advance?.role).toBe('settledEarly')
+    expect(byId.get('adv2-fill')?.advance?.role).toBe('advance')
+    expect(rows.find((r) => r.historyKey === 'usdc-swap:satora-adv')?.advance?.role).toBe('dollars')
+    expect(byId.get('other')?.advance).toBeUndefined()
   })
 })

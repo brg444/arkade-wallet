@@ -264,7 +264,9 @@ export default function Transaction({ embedded = false, row }: { embedded?: bool
   // Only a reusable destination that is not already a contact earns the action;
   // an invoice, Lightning-only send, or single-use option/prediction covenant has nothing stable to name.
   const destinationAddress =
-    tx.type === 'sent' && !tx.boardingTxid && !tx.predict && !tx.sovereign ? savableActivityAddress(tx) : undefined
+    tx.type === 'sent' && !tx.boardingTxid && !tx.predict && !tx.sovereign && !tx.advance
+      ? savableActivityAddress(tx)
+      : undefined
   const destinationContact = contactForAddress(destinationAddress)
   const canSaveContact = Boolean(destinationAddress && !destinationContact && !savedContact)
   const contactBadge = destinationContact ? destinationContact.name?.trim() || t('contacts.badge') : undefined
@@ -299,8 +301,19 @@ export default function Transaction({ embedded = false, row }: { embedded?: bool
   // On asset transfers tx.amount is only the data carrier, not the asset value.
   // The asset-aware rows below replace the legacy Amount/Total rows.
   const assetTransfer = Boolean(tx.assets?.length)
-  const summaryLabel =
-    tx.sovereign?.role === 'lock'
+  const advanceLabel = tx.advance
+    ? {
+        lock: t('transaction.advanceLock'),
+        dollars: t('transaction.advanceDollars'),
+        advance: t('transaction.advanceBitcoin'),
+        returned: t('transaction.advanceReturned'),
+        settledEarly: t('transaction.advanceSettledEarly'),
+        refund: t('transaction.advanceRefund'),
+      }[tx.advance.role]
+    : undefined
+  const summaryLabel = advanceLabel
+    ? advanceLabel
+    : tx.sovereign?.role === 'lock'
       ? t('transaction.sovereignLock')
       : tx.sovereign?.role === 'cost'
         ? t('transaction.sovereignCost')

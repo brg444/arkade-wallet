@@ -8,7 +8,8 @@ import { buildAssetSwapActivityTx } from './swapDisplay'
 import type { ExitRecord } from './exitHistory'
 import type { WalletAssetSwap } from './swapRepository'
 import { arkTransactionToTx, sortLocalTxs, txidOfArkTransaction } from './transactionHistory'
-import { Currencies, type PredictTxActivity, type SovereignTxActivity, type Tx } from './types'
+import { Currencies, type AdvanceTxActivity, type PredictTxActivity, type SovereignTxActivity, type Tx } from './types'
+import type { CollateralAdvancePositionRecord } from './usdc/collateralAdvance'
 import { USDC_DECIMALS } from './usdc/config'
 import { swapPhase, type UsdcSwapRecord } from './usdc/swaps'
 import type { PredictPosition } from './predict/storage'
@@ -23,6 +24,8 @@ export interface ActivityHistoryOptions {
   predictPositions?: PredictPosition[]
   /** Persisted Sovereign Options positions for this wallet and network, matched by exact txids before Predict heuristics. */
   sovereignPositions?: WalletSovereignPosition[]
+  /** Persisted Get dollars positions, matched by exact txids (and the USD swap by id) before every other contract. */
+  advancePositions?: CollateralAdvancePositionRecord[]
   /** The Lightning sends, as stored. `RfqSwapManager` owns their state; this
    * is the read side of it, and the only source of a row's outcome detail and
    * of the receipt's second txid — and, for a send Arkade's history does not
@@ -279,6 +282,7 @@ const isPlainBtcRow = (tx: Tx): boolean =>
   !tx.lnurl &&
   !tx.predict &&
   !tx.sovereign &&
+  !tx.advance &&
   (tx.type === 'sent' || tx.type === 'received')
 
 const buildUsdcSwapActivityTx = (swap: UsdcSwapRecord, primary?: Tx, refund?: Tx): Tx => {
@@ -503,6 +507,59 @@ const applyUsdcSwaps = (rows: Tx[], usdcSwaps: UsdcSwapRecord[]): Tx[] => {
   return next
 }
 
+const advancePayload = (pos: CollateralAdvancePositionRecord, role: AdvanceTxActivity['role']): AdvanceTxActivity => ({
+  positionId: pos.rfqId,
+  role,
+  payoutMode: pos.payoutMode,
+  expiry: pos.expiry,
+})
+
+/**
+ * Tag rows that belong to Get dollars positions: the collateral lock, the USD swap the
+ * desk's fill paid into (or the Bitcoin advance when paid out as Bitcoin), and whatever
+ * came back at the end, on an early settle or after a cancel. Exact txids and swap ids only,
+ * so it runs before the Sovereign and Predict passes and nothing else can claim these rows.
+ */
+const applyAdvancePositions = (rows: Tx[], positions: CollateralAdvancePositionRecord[]): Tx[] => {
+  if (positions.length === 0 || rows.length === 0) return rows
+  const out = [...rows]
+  const claimed = new Set<number>()
+  const index = indexPlainBtcRows(out)
+  const swapRow = new Map<string, number>()
+  out.forEach((tx, idx) => {
+    if (tx.historyKey?.startsWith('usdc-swap:')) swapRow.set(tx.historyKey.slice('usdc-swap:'.length), idx)
+  })
+
+  const tag = (idx: number, pos: CollateralAdvancePositionRecord, role: AdvanceTxActivity['role']) => {
+    claimed.add(idx)
+    out[idx] = { ...out[idx], advance: advancePayload(pos, role) }
+  }
+  const byTxid = (txid: string | undefined, direction: 'sent' | 'received') => {
+    const id = txid?.trim().toLowerCase()
+    return id ? findUnclaimedByTxid(index, out, claimed, id, direction) : undefined
+  }
+
+  for (const pos of positions) {
+    const lock = byTxid(pos.fundingTxid, 'sent')
+    if (lock !== undefined) tag(lock, pos, 'lock')
+
+    const swapIdx = pos.swapId ? swapRow.get(pos.swapId) : undefined
+    if (swapIdx !== undefined && !claimed.has(swapIdx)) tag(swapIdx, pos, 'dollars')
+    else {
+      const fill = byTxid(pos.fillTxid, 'received')
+      if (fill !== undefined) tag(fill, pos, 'advance')
+    }
+
+    const settled = byTxid(pos.settleTxid, 'received')
+    if (settled !== undefined) tag(settled, pos, 'returned')
+    const closed = byTxid(pos.closeTxid, 'received')
+    if (closed !== undefined) tag(closed, pos, 'settledEarly')
+    const cancelled = byTxid(pos.cancelTxid, 'received')
+    if (cancelled !== undefined) tag(cancelled, pos, 'refund')
+  }
+  return out
+}
+
 const sovereignPayload = (pos: WalletSovereignPosition, role: SovereignTxActivity['role']): SovereignTxActivity => ({
   positionId: pos.rfqId,
   role,
@@ -712,6 +769,7 @@ export const activitiesToTxs = (activities: Activity[], options: ActivityHistory
     usdcSwaps = [],
     predictPositions = [],
     sovereignPositions = [],
+    advancePositions = [],
     metadata,
     network,
     assetDisplay,
@@ -802,7 +860,8 @@ export const activitiesToTxs = (activities: Activity[], options: ActivityHistory
   // Exits last, for the same reason: history reports none of them either.
   for (const exit of exits) rows.push(exitTx(exit))
   const withUsdcSwaps = applyUsdcSwaps(rows, usdcSwaps)
-  const withSovereign = applySovereignPositions(withUsdcSwaps, sovereignPositions)
+  const withAdvance = applyAdvancePositions(withUsdcSwaps, advancePositions)
+  const withSovereign = applySovereignPositions(withAdvance, sovereignPositions)
   const enriched = applyPredictPositions(withSovereign, predictPositions)
   return sortLocalTxs(enriched)
 }

@@ -97,17 +97,20 @@ export function HeroInput({
   return (
     <div className='cx-figure'>
       <p className='cx-figure__line'>
-        <input
-          className='cx-figure__number cx-figure__input cx-num'
-          inputMode='decimal'
-          autoComplete='off'
-          aria-label={label}
-          aria-describedby={note ? noteId : undefined}
-          value={value}
-          size={Math.max(value.length, 2)}
-          onChange={(event) => onChange(event.target.value)}
-          data-testid={testId}
-        />
+        {/* the hidden copy of the value sizes the field to its own glyphs, so no digit is clipped */}
+        <span className='cx-figure__number cx-figure__field cx-num' data-value={value || ' '}>
+          <input
+            className='cx-figure__input'
+            inputMode='decimal'
+            autoComplete='off'
+            aria-label={label}
+            aria-describedby={note ? noteId : undefined}
+            value={value}
+            size={1}
+            onChange={(event) => onChange(event.target.value)}
+            data-testid={testId}
+          />
+        </span>
         <span className='cx-figure__what'>{what}</span>
       </p>
       {note ? (
@@ -267,13 +270,23 @@ export function KeyValue({ rows, testId }: { rows: [string, string][]; testId?: 
   )
 }
 
-function DisclosureList({ disclosure, testId }: { disclosure: Disclosure; testId?: string }) {
+function DisclosureList({
+  disclosure,
+  withLose = true,
+  testId,
+}: {
+  disclosure: Disclosure
+  withLose?: boolean
+  testId?: string
+}) {
   return (
     <dl className='cx-disclosure' data-testid={testId}>
-      <div>
-        <dt>{t('contract.loseQ')}</dt>
-        <dd>{disclosure.lose}</dd>
-      </div>
+      {withLose ? (
+        <div>
+          <dt>{t('contract.loseQ')}</dt>
+          <dd>{disclosure.lose}</dd>
+        </div>
+      ) : null}
       <div>
         <dt>{t('contract.whenQ')}</dt>
         <dd>{disclosure.when}</dd>
@@ -594,7 +607,7 @@ export function FirmPriceSheet({
                   </div>
                 </div>
               </div>
-              <DisclosureList disclosure={price.disclosure} testId='contract-firm-disclosure' />
+              <DisclosureList disclosure={price.disclosure} withLose={false} testId='contract-firm-disclosure' />
               {price.warning ? <Notice tone='act'>{price.warning}</Notice> : null}
               {price.error ? <Notice tone='stop'>{price.error}</Notice> : null}
               <label className='cx-ack'>

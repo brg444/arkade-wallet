@@ -282,7 +282,7 @@ const openFirmPrice = async () => {
 }
 
 describe('UsdcAdvance screen', () => {
-  it('shows Choose from the live estimate: the dollars, the terms, how it ends and what can be lost', async () => {
+  it('shows Choose from the live estimate: the amount, the cap-your-upside choice, the terms and what to lock', async () => {
     const { container } = renderAdvance({
       overrides: {
         config: sampleConfig,
@@ -292,20 +292,16 @@ describe('UsdcAdvance screen', () => {
       },
     })
 
-    expect((screen.getByTestId('collateral-advance-amount') as HTMLInputElement).value).toBe('$1,000')
+    expect((screen.getByTestId('collateral-advance-amount') as HTMLInputElement).value).toBe('1,000')
     await waitFor(() =>
-      expect(document.body.textContent).toMatch(
-        /Lock [\d.]+ BTC, worth \$[\d,]+\. About \$[\d,]+ of it pays for the \d+ days\./,
+      expect(screen.getByTestId('collateral-advance-estimate').textContent).toMatch(
+        /^Lock [\d.]+ BTC \(\$[\d,]+\) · receive at least \$1,000$/,
       ),
     )
-    expect(screen.getByTestId('collateral-advance-ltv').textContent).toMatch(/50%.*of the Bitcoin’s value/)
-    expect(screen.getByTestId('collateral-advance-gains').textContent).toMatch(/Keep all/)
-    const ends = screen.getByTestId('collateral-advance-ends').textContent
-    expect(ends).toMatch(/Ends at \$24,000 or below.*Nothing comes back/)
-    expect(ends).toMatch(/Ends at today’s \$48,000.*[\d.]+ BTC back/)
-    expect(screen.getByTestId('collateral-advance-lose').textContent).toMatch(
-      /What can you lose\?.*BTC you lock\. You keep the \$1,000 and never send dollars back\./,
-    )
+    expect(screen.getByTestId('collateral-advance-ltv').textContent).toMatch(/LTV.*50%/)
+    expect(screen.getByTestId('collateral-advance-rate-uncapped').getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('collateral-advance-rate-uncapped').textContent).toMatch(/All upside[\d.]+%/)
+    expect(screen.getByTestId('collateral-advance-rate-note').textContent).toMatch(/You keep every dollar of gain/)
     expect(container.textContent).not.toMatch(FORBIDDEN)
   })
 
@@ -331,11 +327,9 @@ describe('UsdcAdvance screen', () => {
 
     await openFirmPrice()
     const sheet = screen.getByTestId('contract-firm-sheet')
-    expect(screen.getByTestId('contract-firm-disclosure').textContent).toMatch(
-      /The [\d.]+ BTC you lock\. You keep the \$1,000\.00 and never send dollars back\./,
-    )
+    expect(screen.getByTestId('contract-firm-disclosure').textContent).not.toMatch(/What can you lose/)
     expect(sheet.textContent).toMatch(
-      /I understand I can lose all [\d.]+ BTC I lock, and that none comes back if Bitcoin is at or below \$24,000 on/,
+      /I understand I receive at least \$1,000\.00, or my Bitcoin back, and I don’t send dollars back\..*below \$24,000 none of it comes back\./,
     )
     expect(screen.getByTestId('contract-firm-confirm').textContent).toMatch(/^Lock [\d.]+ BTC$/)
     expect(sheet.textContent).not.toMatch(FORBIDDEN)
@@ -414,7 +408,7 @@ describe('UsdcAdvance screen', () => {
         fetchSwapQuote: swapQuote(),
       },
     })
-    expect((screen.getByTestId('collateral-advance-amount') as HTMLInputElement).value).toBe('$100')
+    expect((screen.getByTestId('collateral-advance-amount') as HTMLInputElement).value).toBe('100')
   })
 
   it('offers to add Bitcoin when the wallet holds less than the amount needs', async () => {
@@ -569,14 +563,16 @@ describe('UsdcAdvance screen', () => {
     })
 
     await waitFor(() => expect(screen.getByTestId('collateral-advance-review')).not.toBeDisabled())
-    fireEvent.click(screen.getByTestId('collateral-advance-gains'))
-    const keepAll = await screen.findByTestId('collateral-advance-gains-all')
-    const stop = screen.getByTestId('collateral-advance-gains-stop')
-    expect(keepAll.textContent).toMatch(/lock [\d.]+ BTC/)
-    expect(stop.textContent).toMatch(/Stop at \$76,800.*lock [\d.]+ BTC/)
-    fireEvent.click(stop)
-    await waitFor(() => expect(screen.getByTestId('collateral-advance-gains').textContent).toMatch(/Stop at \$76,800/))
-    expect(screen.getByTestId('collateral-advance-lose').textContent).toMatch(/and any rise above \$76,800/)
+    const capped = screen.getByTestId('collateral-advance-rate-capped')
+    expect(capped.textContent).toMatch(/Cap \+60%[\d.]+%/)
+    fireEvent.click(capped)
+    await waitFor(() => expect(capped.getAttribute('aria-checked')).toBe('true'))
+    expect(screen.getByTestId('collateral-advance-rate-note').textContent).toMatch(
+      /You give up gains above \$76,800 and lock [\d.]+ BTC less\./,
+    )
+    fireEvent.click(screen.getByTestId('collateral-advance-cap-help'))
+    expect((await screen.findByTestId('collateral-advance-cap-help-sheet')).textContent).toMatch(/Capping your upside/)
+    fireEvent.click(screen.getByTestId('collateral-advance-cap-help-done'))
     expect(fetchPreviewQuote.mock.calls.map(([input]) => input.request.kind).sort()).toEqual([0, 7])
 
     // The swap is quoted a second time at the grossed-up payout, which must clear the target plus buffer.
@@ -585,7 +581,7 @@ describe('UsdcAdvance screen', () => {
 
     await openFirmPrice()
     expect(screen.getByTestId('contract-firm-figure').textContent).toBe('$1,000.00')
-    expect(screen.getByTestId('contract-firm-sheet').textContent).toMatch(/or more, to you today/)
+    expect(screen.getByTestId('contract-firm-sheet').textContent).toMatch(/You receive at least\$1,000\.00/)
     expect(document.body.textContent).not.toMatch(FORBIDDEN)
   })
 
@@ -603,7 +599,7 @@ describe('UsdcAdvance screen', () => {
     const firmBtn = await screen.findByTestId('collateral-advance-review')
     await waitFor(() => expect(firmBtn).not.toBeDisabled())
     fetchPreviewQuote.mockClear()
-    fireEvent.change(screen.getByTestId('collateral-advance-amount'), { target: { value: '$6,000' } })
+    fireEvent.change(screen.getByTestId('collateral-advance-amount'), { target: { value: '6,000' } })
 
     await screen.findByText(/most you can get is \$5,000/i)
     await waitFor(() => expect(firmBtn).toBeDisabled())
@@ -626,7 +622,7 @@ describe('UsdcAdvance screen', () => {
     expect(ltvField.textContent).toMatch(/50%/)
     fireEvent.click(ltvField)
     const sixty = await screen.findByRole('radio', { name: /60%/ })
-    expect(sixty.textContent).toMatch(/None back at \$28,800 or below/)
+    expect(sixty.textContent).toMatch(/strike \$28,800/)
     fireEvent.click(sixty)
 
     await waitFor(() => expect(screen.getByTestId('collateral-advance-ltv').textContent).toMatch(/60%/))
@@ -669,13 +665,13 @@ describe('UsdcAdvance screen', () => {
     })
 
     // Defaults to $50 on Mutinynet without a Satora session, asks for indicative quotes, and promises about $50
-    expect((screen.getByTestId('collateral-advance-amount') as HTMLInputElement).value).toBe('$50')
+    expect((screen.getByTestId('collateral-advance-amount') as HTMLInputElement).value).toBe('50')
     await openFirmPrice()
     expect(fetchPreviewQuote.mock.calls.every(([arg]) => arg.indicative === true)).toBe(true)
     // Compressed 66-hex wallet.pubkey must be normalized to 64-hex x-only in RFQ requests
     expect(fetchPreviewQuote.mock.calls.every(([arg]) => arg.request.userPubkey === bytesToHex(userPk))).toBe(true)
     expect(screen.getByTestId('contract-firm-figure').textContent).toMatch(/^\$50\./)
-    expect(screen.getByTestId('contract-firm-sheet').textContent).toMatch(/expected today/)
+    expect(screen.getByTestId('contract-firm-sheet').textContent).toMatch(/You receive about\$50\./)
     expect(document.body.textContent).not.toMatch(
       /\b(loan|borrow|borrowing|interest|repay|repayment|Satora|Arbitrum)\b/i,
     )
