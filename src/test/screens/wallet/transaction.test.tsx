@@ -25,6 +25,7 @@ import { Currencies } from '../../../lib/types'
 import { AssetsContext } from '../../../providers/assets'
 import { MUTINYNET_USDT_ASSET_ID } from '../../../lib/accountAssets'
 import { SwapsContext } from '../../../providers/swaps'
+import { UsdcContext } from '../../../providers/usdc'
 import type { WalletAssetSwap as AssetSwap } from '../../../lib/swapRepository'
 import { readContacts, saveContact } from '../../../lib/contacts'
 
@@ -944,5 +945,86 @@ describe('Transaction screen', () => {
     expect(screen.getByTestId('Asset ID (USDT, unverified)')).toHaveTextContent('usdt-asset')
     expect(screen.getByTestId('Asset ID (unknown-…, unverified)')).toHaveTextContent('unknown-asset')
     expect(screen.queryByText('€100.00')).not.toBeInTheDocument()
+  })
+
+  it('overlays live Satora USDC swap status and error on the receipt without showing Settle transaction', () => {
+    const usdcSwapTx = {
+      ...mockTxInfo,
+      amount: 10_000,
+      boardingTxid: '',
+      historyKey: 'usdc-swap:satora-live-1',
+      preconfirmed: true,
+      redeemTxid: '',
+      roundTxid: '',
+      settled: false,
+      type: 'swap',
+      assetSwap: {
+        fromTicker: 'USD',
+        fromDecimals: 6,
+        fromAmount: 10_000_000n,
+        toAssetId: 'btc',
+        toTicker: 'sats',
+        toDecimals: 0,
+        toAmount: 10_000n,
+        fiatAmount: 10,
+        fiatCurrency: Currencies.USD,
+        status: 'pending' as const,
+      },
+    }
+
+    const renderWithSwap = (swap: { status: string; funded: boolean; error?: string }) =>
+      render(
+        <ConfigContext.Provider value={mockConfigContextValue}>
+          <FiatContext.Provider value={mockFiatContextValue}>
+            <NavigationContext.Provider value={mockNavigationContextValue}>
+              <AspContext.Provider value={mockAspContextValue}>
+                <FlowContext.Provider value={{ ...mockFlowContextValue, txInfo: usdcSwapTx }}>
+                  <WalletContext.Provider value={{ ...mockWalletContextValue, txs: [usdcSwapTx] } as any}>
+                    <UsdcContext.Provider
+                      value={
+                        {
+                          available: true,
+                          swaps: [
+                            {
+                              id: 'satora-live-1',
+                              direction: 'toArkade',
+                              createdAt: 1_700_000_000_000,
+                              updatedAt: 1_700_000_000_000,
+                              sourceAmount: '10000000',
+                              targetAmount: '10000',
+                              arkAddress: 'ark1me',
+                              ...swap,
+                            },
+                          ],
+                          transfers: [],
+                          refresh: vi.fn(),
+                          recordSwap: vi.fn(),
+                        } as any
+                      }
+                    >
+                      <LimitsContext.Provider value={mockLimitsContextValue}>
+                        <Transaction />
+                      </LimitsContext.Provider>
+                    </UsdcContext.Provider>
+                  </WalletContext.Provider>
+                </FlowContext.Provider>
+              </AspContext.Provider>
+            </NavigationContext.Provider>
+          </FiatContext.Provider>
+        </ConfigContext.Provider>,
+      )
+
+    const { unmount } = renderWithSwap({
+      status: 'serverfunded',
+      funded: true,
+      error: 'Satora claim output below minimum',
+    })
+    expect(screen.getByText('Satora claim output below minimum')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Settle transaction/i })).not.toBeInTheDocument()
+    unmount()
+
+    renderWithSwap({ status: 'clientredeemed', funded: true })
+    expect(screen.getByTestId('Status')).toHaveTextContent('Completed')
+    expect(screen.queryByText('Satora claim output below minimum')).not.toBeInTheDocument()
   })
 })

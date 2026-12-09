@@ -22,7 +22,7 @@ import {
   bytesToHex,
   deriveEvmAddress,
 } from '@lendasat/lendaswap-sdk-pure'
-import { ARBITRUM_CHAIN_ID, USDC_ARBITRUM_ADDRESS, usdcConfig } from './config'
+import { ARBITRUM_CHAIN_ID, SATORA_DEFAULT_AA_CONFIG, USDC_ARBITRUM_ADDRESS, usdcConfig } from './config'
 import { EncryptedSwapStorage } from './encryptedSwapStorage'
 import { deriveSessionRootXprv, type UsdcSession } from './keys'
 import {
@@ -34,6 +34,7 @@ import {
 } from './satoraVerify'
 import {
   CONTINUATION_WINDOW_MS,
+  MAX_BLIND_REFUND_ATTEMPTS,
   SatoraSwapRejected,
   blindRefundDue,
   isRefundedStatus,
@@ -64,12 +65,13 @@ export const satoraClient = (session: UsdcSession, arkServerUrl: string): Promis
   if (cached && cached.address === session.address && cached.arkServerUrl === arkServerUrl) return cached.client
   const signerStorage = new IdbWalletStorage()
   const swapStorage = new EncryptedSwapStorage(new IdbSwapStorage(), session.privateKey)
+  const { rpcUrl, satoraApiUrl } = usdcConfig()
   let builder = Client.builder()
     .withSignerStorage(signerStorage)
     .withSwapStorage(swapStorage)
     .withXprv(deriveSessionRootXprv(session))
     .withArkadeServerUrl(arkServerUrl)
-  const { satoraApiUrl } = usdcConfig()
+    .withAa({ ...SATORA_DEFAULT_AA_CONFIG, rpcUrl })
   if (satoraApiUrl) builder = builder.withBaseUrl(satoraApiUrl)
   const client = builder.build()
   cached = { address: session.address, arkServerUrl, client, signerStorage, swapStorage }
@@ -479,6 +481,12 @@ const refundEvmSide = async (client: Client, swapId: string, swap: AnySwap): Pro
   }
 }
 
+/** Permit2 funding signatures expire 30m after creation; add 5m slack before finalizing unfunded expired EVM swaps. */
+const PERMIT2_EXPIRY_SETTLE_MS = 35 * 60_000
+
+const isDefiniteUnfundedEvmRefundError = (err: unknown): boolean =>
+  err instanceof Error && /Failed to fetch collab refund params:|No secret key found for this swap/i.test(err.message)
+
 /**
  * Moves one swap forward: refreshes its status, claims once Satora has locked
  * its side, refunds when the swap can no longer complete, and continues a
@@ -549,10 +557,19 @@ export const advanceUsdcSwap = async (
   }
 
   if (needsRefund(next)) {
+    const createdMs = Math.max(record.createdAt || 0, Date.parse(swap.created_at) || 0)
+    const unfundedToArkadePastPermitDeadline =
+      !next.funded &&
+      next.direction === 'toArkade' &&
+      swap.status === 'expired' &&
+      !hasFundingTx('toArkade', swap) &&
+      createdMs > 0 &&
+      Date.now() >= createdMs + PERMIT2_EXPIRY_SETTLE_MS
+
     // a swap only known to have attempted funding gets a bounded number of
     // tries, spaced out over more than a day
     if (!next.funded) {
-      if (!blindRefundDue(next)) return { record: next }
+      if (!unfundedToArkadePastPermitDeadline && !blindRefundDue(next)) return { record: next }
       next = { ...next, refundAttempts: (next.refundAttempts ?? 0) + 1, refundAttemptAt: Date.now() }
       persist(next)
     }
@@ -573,17 +590,40 @@ export const advanceUsdcSwap = async (
         },
       }
     }
-    // An EVM-sourced refund returns the HTLC's lock token, not USDC. The need
-    // to swap it on is recorded before the refund goes out, so a crash or a
-    // failed continuation after it never leaves the token stranded unseen.
-    // The day it may keep trying is counted from the refund, not from here:
-    // the refund itself can take many passes.
-    next = { ...next, continuation: 'needed' }
-    persist(next)
+    if (unfundedToArkadePastPermitDeadline) {
+      try {
+        await client.collabRefundEvmSwap(next.id)
+      } catch (err) {
+        if (isDefiniteUnfundedEvmRefundError(err)) {
+          return {
+            record: {
+              ...next,
+              refundAttempts: MAX_BLIND_REFUND_ATTEMPTS,
+              error: undefined,
+              updatedAt: Date.now(),
+            },
+          }
+        }
+        throw err
+      }
+      assertLive?.()
+      const after = await fetchSwap(client, next.id)
+      next = { ...next, status: after.status, funded: true, continuation: 'needed', updatedAt: Date.now() }
+      persist(next)
+      return isRefundedStatus(next.status) ? continueRefund(client, next, options) : { record: next }
+    }
+    // An EVM-sourced refund returns the HTLC's lock token, not USDC. For funded
+    // swaps, record the need to swap it on before the refund goes out so a crash
+    // or failed continuation never strands the lock token unseen; unfunded blind
+    // probes only stamp continuation once a refund actually succeeds.
+    if (next.funded) {
+      next = { ...next, continuation: 'needed' }
+      persist(next)
+    }
     await refundEvmSide(client, next.id, swap)
     assertLive?.()
     const after = await fetchSwap(client, next.id)
-    next = { ...next, status: after.status, funded: true, updatedAt: Date.now() }
+    next = { ...next, status: after.status, funded: true, continuation: 'needed', updatedAt: Date.now() }
     persist(next)
     return isRefundedStatus(next.status) ? continueRefund(client, next, options) : { record: next }
   }

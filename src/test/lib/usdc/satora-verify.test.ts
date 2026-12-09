@@ -715,4 +715,47 @@ describe('Satora USD -> BTC Permit2 & creation-term pinning (#15)', () => {
     expect(permit.value).not.toBe(maxUint256.toString())
     expect(permit.nonce).toBe(3)
   })
+
+  it('allows canonical Arbitrum One Uniswap V3 SwapRouter in Permit2 funding calls', async () => {
+    const nowSec = Math.floor(Date.now() / 1000)
+    const uniswapV3Router = '0xE592427A0AEce92De3Edee1F18E0157C05861564' as const
+    expect(SATORA_ARBITRUM_CALL_TARGETS.map((addr) => addr.toLowerCase())).toContain(uniswapV3Router.toLowerCase())
+    const validCalls = [
+      {
+        target: USDC_ARBITRUM_ADDRESS as `0x${string}`,
+        value: BigInt(0),
+        call_data: encodeFunctionData({
+          abi: erc20Abi,
+          functionName: 'approve',
+          args: [uniswapV3Router, SOURCE_AMOUNT],
+        }),
+      },
+      { target: uniswapV3Router, value: BigInt(0), call_data: '0xc04b8d59' as `0x${string}` },
+    ]
+    const fetcher = vi.fn(async (input: string | URL) => {
+      if (String(input).includes('swap-and-lock-calldata-permit2')) {
+        return new Response(JSON.stringify(makeFundingPayload(validCalls, nowSec)), { status: 200 })
+      }
+      if (String(input).includes('arbitrum.io')) {
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x' }), { status: 200 })
+      }
+      if (String(input).includes('/fund-gasless')) {
+        return new Response(JSON.stringify({ id: 'swap-usdc-btc-1', message: 'ok', tx_hash: '0xuniv3-tx' }), {
+          status: 200,
+        })
+      }
+      throw new Error(`unexpected fetch ${String(input)}`)
+    })
+
+    const res = await fundVerifiedToArkadeSwap({
+      client: makeMockExpectationClient(nowSec),
+      session: SESSION,
+      swapId: 'swap-usdc-btc-1',
+      maxSourceAmount: SOURCE_AMOUNT,
+      fetcher: fetcher as unknown as typeof fetch,
+      nowSec,
+    })
+
+    expect(res.txHash).toBe('0xuniv3-tx')
+  })
 })

@@ -227,6 +227,20 @@ export const saveUsdcSwap = (record: UsdcSwapRecord): UsdcSwapRecord[] => {
   return next
 }
 
+/**
+ * Removes a definitely unfunded swap from the local index (e.g. rejected before
+ * Permit2 signing or broadcast). Refuses to remove a swap marked funded.
+ */
+export const removeUnfundedUsdcSwap = (id: string): UsdcSwapRecord[] => {
+  const stored = loadUsdcSwaps()
+  const existing = stored.find((item) => item.id === id)
+  if (!existing || existing.funded) return stored
+  const next = stored.filter((item) => item.id !== id)
+  localStorage.setItem(USDC_SWAPS_STORAGE_KEY, JSON.stringify(next))
+  notifyUsdcSwaps()
+  return next
+}
+
 // Swaps whose funding call is in flight right now. The resume loop leaves them
 // alone until it returns, so it never acts on a half-funded snapshot.
 const funding = new Set<string>()

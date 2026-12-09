@@ -11,7 +11,6 @@ import { fetchUsdcTransfers, readUsdcBalance, type UsdcTransfer } from '../lib/u
 import { usdcAvailable } from '../lib/usdc/config'
 import { getUsdcSession, onUsdcSession, type UsdcSession } from '../lib/usdc/keys'
 import {
-  USDC_SWAPS_STORAGE_KEY,
   UsdcStoreWiped,
   isCreatingSwap,
   isFunding,
@@ -19,6 +18,7 @@ import {
   satoraWipeCount,
   saveUsdcSwap,
   storedSatoraSwapIds,
+  subscribeUsdcSwaps,
   swapPhase,
   type UsdcSwapRecord,
 } from '../lib/usdc/swaps'
@@ -108,14 +108,14 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
     })
   }, [liveAddress, available, wallet.pubkey, aspInfo.network])
 
-  // another tab drove a swap forward
-  useEffect(() => {
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === USDC_SWAPS_STORAGE_KEY && getUsdcSession()) setSwaps(loadUsdcSwaps())
-    }
-    window.addEventListener('storage', onStorage)
-    return () => window.removeEventListener('storage', onStorage)
-  }, [])
+  // pick up swap writes/removals from both this tab and other tabs
+  useEffect(
+    () =>
+      subscribeUsdcSwaps(() => {
+        if (getUsdcSession()) setSwaps(loadUsdcSwaps())
+      }),
+    [],
+  )
 
   const refresh = useCallback(async () => {
     if (!liveAddress) return

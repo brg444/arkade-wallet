@@ -261,7 +261,8 @@ describe('Sovereign Options screens & navigation', () => {
     expect(screen.getByText('How long can you leave it locked?')).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('sovereign-tenor-90'))
     expect(screen.queryByText('How long can you leave it locked?')).not.toBeInTheDocument()
-    expect(screen.getByTestId('sovereign-readout')).toHaveTextContent(/for (8[89]|9[01]) days/)
+    // 90d tenor snaps to the nearest Friday 08:00 UTC (±3.5 days depending on day of week)
+    expect(screen.getByTestId('sovereign-readout')).toHaveTextContent(/for (8[6-9]|9[0-4]) days/)
 
     // the cap shows every choice with its chance, which is not a forecast
     fireEvent.click(screen.getByTestId('sovereign-term-near'))

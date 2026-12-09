@@ -66,8 +66,8 @@ export const MIN_EVM_REFUND_LOCKTIME_S = 60
 export const MAX_EVM_REFUND_LOCKTIME_S = 7 * 24 * 60 * 60
 /** Refuse to reveal the preimage if the EVM HTLC expires within 2 minutes. */
 export const MIN_EVM_CLAIM_MARGIN_S = 120
-/** Minimum claim payout floor relative to reviewed targetAmount (2% allows 1% DEX slippage + modest drift). */
-export const CLAIM_MIN_OUT_TOLERANCE_BPS = BigInt(200)
+/** Minimum claim payout floor relative to reviewed targetAmount (5% covers 1% DEX slippage, pool/peg spread, and brief BTC volatility while still blocking dust/drain payloads). */
+export const CLAIM_MIN_OUT_TOLERANCE_BPS = BigInt(500)
 
 const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
