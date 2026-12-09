@@ -598,7 +598,7 @@ button.predict-field:active {
   align-items: baseline;
   justify-content: space-between;
   gap: 1rem;
-  padding: 0.625rem 0;
+  padding: 0.5rem 0;
   border-bottom: 1px solid var(--hairline);
 }
 .advance-summary__row:last-child {
@@ -663,4 +663,9 @@ button.predict-field:active {
 }
 .advance-cap-help .mt-4 {
   margin-top: 0.75rem;
+}
+
+/* the upside note stays to one line where it can */
+.advance-call-note {
+  margin-top: 0.375rem;
 }

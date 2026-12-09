@@ -322,7 +322,7 @@
   padding-top: env(safe-area-inset-top, 0px);
 }
 @utility pb-safe {
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: var(--safe-bottom);
 }
 @utility pl-safe {
   padding-left: env(safe-area-inset-left, 0px);
@@ -333,7 +333,7 @@
 @utility p-safe {
   padding-top: env(safe-area-inset-top, 0px);
   padding-right: env(safe-area-inset-right, 0px);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: var(--safe-bottom);
   padding-left: env(safe-area-inset-left, 0px);
 }
 
@@ -343,7 +343,7 @@
   padding-top: max(env(safe-area-inset-top, 0px), --spacing(--value(integer)));
 }
 @utility pb-safe-or-* {
-  padding-bottom: max(env(safe-area-inset-bottom, 0px), --spacing(--value(integer)));
+  padding-bottom: max(var(--safe-bottom), --spacing(--value(integer)));
 }
 
 /* Full dynamic viewport height — adjusts when mobile browser chrome shows/hides. */

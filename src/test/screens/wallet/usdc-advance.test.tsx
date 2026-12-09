@@ -313,9 +313,7 @@ describe('UsdcAdvance screen', () => {
 
     expect((screen.getByTestId('collateral-advance-amount') as HTMLInputElement).value).toBe('1,000')
     await waitFor(() =>
-      expect(screen.getByTestId('collateral-advance-estimate').textContent).toMatch(
-        /^Lock [\d.]+ BTC \(\$[\d,]+\) · receive at least \$1,000$/,
-      ),
+      expect(screen.getByTestId('collateral-advance-lock').textContent).toMatch(/^[\d.]+ BTC · \$[\d,]+\.\d{2}$/),
     )
     expect(screen.getByTestId('collateral-advance-ltv').textContent).toMatch(/LTV.*50%/)
     expect(screen.getByTestId('collateral-advance-rate-uncapped').getAttribute('aria-checked')).toBe('true')
@@ -323,11 +321,8 @@ describe('UsdcAdvance screen', () => {
     expect(screen.getByTestId('collateral-advance-rate-note').textContent).toMatch(
       /above what you owe comes back to you/,
     )
-    expect(screen.getByTestId('collateral-advance-lock').textContent).toMatch(/^[\d.]+ BTC\$[\d,]+\.\d{2} today$/)
-    expect(screen.getByTestId('collateral-advance-settled').textContent).toMatch(
-      /^\$[\d,]+\.\d{2}paid from your locked Bitcoin$/,
-    )
-    expect(screen.getByTestId('collateral-advance-cap').textContent).toBe('No capevery rise is yours')
+    expect(screen.getByTestId('collateral-advance-settled').textContent).toMatch(/^\$[\d,]+\.\d{2}$/)
+    expect(screen.getByTestId('collateral-advance-cap').textContent).toBe('No cap')
     expect(container.textContent).not.toMatch(FORBIDDEN)
   })
 
@@ -594,11 +589,9 @@ describe('UsdcAdvance screen', () => {
     fireEvent.click(capped)
     await waitFor(() => expect(capped.getAttribute('aria-checked')).toBe('true'))
     expect(screen.getByTestId('collateral-advance-rate-note').textContent).toMatch(
-      /You give up gains above \$76,800 and lock [\d.]+ BTC less\./,
+      /^You give up gains above \$76,800\.$/,
     )
-    expect(screen.getByTestId('collateral-advance-cap').textContent).toMatch(
-      /^\$[\d,]+\.\d{2}rises past that go to the desk$/,
-    )
+    expect(screen.getByTestId('collateral-advance-cap').textContent).toMatch(/^\$[\d,]+\.\d{2}$/)
     fireEvent.click(screen.getByTestId('collateral-advance-cap-help'))
     expect((await screen.findByTestId('collateral-advance-cap-help-sheet')).textContent).toMatch(/Capping your upside/)
     fireEvent.click(screen.getByTestId('collateral-advance-cap-help-done'))

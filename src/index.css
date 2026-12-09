@@ -389,7 +389,7 @@ button {
   padding: 1rem;
   /* Clear the home indicator (iOS) and the navigation bar (Android) in the installed app;
      where there is no inset this stays 1rem. */
-  padding-bottom: max(1rem, calc(env(safe-area-inset-bottom, 0px) + 0.5rem));
+  padding-bottom: max(1rem, calc(var(--safe-bottom) + 0.75rem));
 }
 
 .tappable {
@@ -2686,7 +2686,7 @@ hr {
    ================================================ */
 
 .settings-page {
-  padding: 0.75rem 0 env(safe-area-inset-bottom, 0px);
+  padding: 0.75rem 0 var(--safe-bottom);
 }
 
 .settings-section {
@@ -2956,7 +2956,7 @@ html.palette-dark .settings-row--danger .settings-row__chevron {
   display: flex;
   flex-direction: column;
   gap: 1.375rem;
-  padding-bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(1.5rem + var(--safe-bottom));
   contain: content;
   --asset-detail-label-size: 0.8125rem;
   --asset-detail-control-size: 0.8125rem;
@@ -3706,7 +3706,7 @@ html.palette-dark .settings-row--danger .settings-row__chevron {
   gap: 0.875rem;
   flex-direction: column;
   max-height: min(92dvh, 42rem);
-  padding: 0 1rem max(1rem, env(safe-area-inset-bottom, 0px));
+  padding: 0 1rem max(1rem, var(--safe-bottom));
 }
 
 .swap-token-list,
@@ -3967,7 +3967,7 @@ html.palette-dark .settings-row--danger .settings-row__chevron {
 .amount-screen__actions {
   display: flex;
   flex-direction: column;
-  padding: 0.75rem 1.25rem calc(1.25rem + env(safe-area-inset-bottom, 0px));
+  padding: 0.75rem 1.25rem calc(1.25rem + var(--safe-bottom));
 }
 
 @media (max-height: 700px) {
@@ -4031,7 +4031,7 @@ button.sheet-page__scrim {
   display: flex;
   max-height: calc(100% - 3rem);
   flex-direction: column;
-  margin: 0 0.5rem calc(0.5rem + env(safe-area-inset-bottom, 0px));
+  margin: 0 0.5rem calc(0.5rem + var(--safe-bottom));
   overflow-y: auto;
   border-radius: 2rem;
   background: var(--sheet-bg);
@@ -4487,14 +4487,14 @@ button.sheet-page__scrim {
 }
 
 [data-slot='drawer-content'][data-vaul-drawer-direction='bottom'] {
-  --initial-transform: calc(100% + 0.5rem + env(safe-area-inset-bottom, 0px));
+  --initial-transform: calc(100% + 0.5rem + var(--safe-bottom));
   --well: var(--surface);
   right: 0.5rem;
-  bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px));
+  bottom: calc(0.5rem + var(--safe-bottom));
   left: 0.5rem;
   width: auto;
   /* stays below the status bar in the installed app, where 100dvh runs under it */
-  max-height: calc(100dvh - 4rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  max-height: calc(100dvh - 4rem - env(safe-area-inset-top, 0px) - var(--safe-bottom));
   overflow: hidden;
   border-radius: 2rem;
   background: var(--sheet-bg);
@@ -4571,7 +4571,7 @@ html.palette-dark [data-slot='drawer-content'][data-vaul-drawer-direction='botto
   flex-direction: column;
   justify-content: flex-end;
   gap: 0.25rem;
-  padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(1.25rem + var(--safe-bottom));
 }
 
 .onboard__title {

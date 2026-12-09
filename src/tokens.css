@@ -185,6 +185,10 @@
 
   /* Legacy aliases — map old names to new tokens for backward compat */
   --background-color: var(--bg);
+  /* Room for the home indicator at the bottom of the installed app, capped: some iOS 26 home
+     screen apps report a bottom inset far taller than the indicator, which floated every footer
+     and drawer well off the edge. */
+  --safe-bottom: min(env(safe-area-inset-bottom, 0px), 1.25rem);
   --text-color: var(--fg);
   --heading-font: var(--font-family-heading);
 

@@ -32,22 +32,12 @@ const copy = {
   keepAllSub: 'Whatever your Bitcoin is worth above what you owe comes back to you.',
   capShort: 'Cap +60%',
   capSub: 'You give up gains above',
-  andLock: 'and lock',
-  less: 'less',
   capUnavailable: 'The capped option is not available at this LTV.',
   receiveAs: 'Receive as',
   lock: 'Bitcoin to lock',
-  lockToday: '{usd} today',
   settled: 'Owed at maturity',
-  settledSub: 'paid from your locked Bitcoin',
   capAt: 'Upside capped at',
   noCap: 'No cap',
-  summaryCapSub: 'rises past that go to the desk',
-  noCapSub: 'every rise is yours',
-  lockVerb: 'Lock',
-  receiveAtLeast: 'receive at least',
-  receiveAbout: 'receive about',
-  receive: 'receive',
   capHelpAria: 'What does capping your upside mean?',
   capHelpTitle: 'Capping your upside',
   capHelpBody:
@@ -69,7 +59,7 @@ const cents = (value: number) =>
 const whole = (value: number) => `${value < 0 ? '-' : ''}$${Math.round(Math.abs(value)).toLocaleString('en-US')}`
 const rate = (pct: number) => `${pct.toFixed(1)}%`
 
-/** Get dollars: the amount, the cap-your-upside choice and the terms, with the estimate above the button. */
+/** Get dollars: the amount, the cap-your-upside choice and the terms, with what they add up to. */
 export default function Choose({ a, foot }: { a: Advance; foot: ReactNode }) {
   const { language } = useTranslation()
   const [openPicker, setOpenPicker] = useState<Picker | null>(null)
@@ -78,11 +68,6 @@ export default function Choose({ a, foot }: { a: Advance; foot: ReactNode }) {
   const { uncappedOption, cappedOption, capped, spotCents, capLimitCents, requestParams, disclosure } = a
   const spot = spotCents ? spotCents / 100 : 0
   const collateralUsd = (request: CollateralAdvanceRequestParams) => (Number(request.collateralSats) / 1e8) * spot
-
-  const cappedSaving =
-    uncappedOption?.ok && cappedOption?.ok
-      ? uncappedOption.request.collateralSats - cappedOption.request.collateralSats
-      : null
 
   const capHelpRows =
     uncappedOption?.ok && cappedOption?.ok && spotCents && capLimitCents
@@ -168,19 +153,6 @@ export default function Choose({ a, foot }: { a: Advance; foot: ReactNode }) {
   // As before the shared contract flow: what stops the review shows under the amount.
   const chooseError = a.errorFor('choose')
   const inlineError = a.needsBitcoin ? '' : a.blocker || (!a.refused ? chooseError : '')
-
-  const estimate =
-    requestParams && disclosure
-      ? `${copy.lockVerb} ${btc(requestParams.collateralSats)} (${whole(collateralUsd(requestParams))}) · ${
-          disclosure.expectedUsdc !== null && a.usableTargetUsd
-            ? a.promisesExactFloor
-              ? `${copy.receiveAtLeast} ${whole(a.usableTargetUsd)}`
-              : `${copy.receiveAbout} ${whole(disclosure.expectedUsdc)}`
-            : `${copy.receive} ${btc(disclosure.btcAdvanceSats)}`
-        }`
-      : a.preview.status === 'loading'
-        ? t('dollars.estimating')
-        : ''
 
   return (
     <>
@@ -274,11 +246,7 @@ export default function Choose({ a, foot }: { a: Advance; foot: ReactNode }) {
                   {capped
                     ? cappedOption && !cappedOption.ok
                       ? copy.capUnavailable
-                      : `${copy.capSub} ${whole(capLimitCents / 100)}${
-                          cappedSaving !== null && cappedSaving > BigInt(0)
-                            ? ` ${copy.andLock} ${btc(cappedSaving)} ${copy.less}`
-                            : ''
-                        }.`
+                      : `${copy.capSub} ${whole(capLimitCents / 100)}.`
                     : copy.keepAllSub}
                 </p>
                 <div className='predict-fields'>
@@ -297,17 +265,15 @@ export default function Choose({ a, foot }: { a: Advance; foot: ReactNode }) {
                   <div className='advance-summary__row'>
                     <span className='advance-summary__label'>{copy.lock}</span>
                     <span className='advance-summary__value' data-testid='collateral-advance-lock'>
-                      {requestParams ? btc(requestParams.collateralSats) : '—'}
-                      {requestParams && spot ? (
-                        <small>{copy.lockToday.replace('{usd}', cents(collateralUsd(requestParams)))}</small>
-                      ) : null}
+                      {requestParams
+                        ? `${btc(requestParams.collateralSats)}${spot ? ` · ${cents(collateralUsd(requestParams))}` : ''}`
+                        : '—'}
                     </span>
                   </div>
                   <div className='advance-summary__row'>
                     <span className='advance-summary__label'>{copy.settled}</span>
                     <span className='advance-summary__value' data-testid='collateral-advance-settled'>
                       {disclosure ? cents(disclosure.strikeUsd) : '—'}
-                      {disclosure ? <small>{copy.settledSub}</small> : null}
                     </span>
                   </div>
                   <div className='advance-summary__row'>
@@ -318,9 +284,6 @@ export default function Choose({ a, foot }: { a: Advance; foot: ReactNode }) {
                           ? cents((collateralUsd(requestParams) * requestParams.limitCents) / 100 / spot)
                           : copy.noCap
                         : '—'}
-                      {requestParams ? (
-                        <small>{requestParams.limitCents > 0 ? copy.summaryCapSub : copy.noCapSub}</small>
-                      ) : null}
                     </span>
                   </div>
                 </div>
@@ -329,14 +292,7 @@ export default function Choose({ a, foot }: { a: Advance; foot: ReactNode }) {
           </div>
         </Padded>
       </Content>
-      <ButtonsOnBottom>
-        {estimate ? (
-          <p className='predict-estimate' data-testid='collateral-advance-estimate'>
-            {estimate}
-          </p>
-        ) : null}
-        {foot}
-      </ButtonsOnBottom>
+      <ButtonsOnBottom>{foot}</ButtonsOnBottom>
 
       <SheetModal isOpen={capHelpOpen} onClose={() => setCapHelpOpen(false)} labelledBy='advance-cap-help-title'>
         <div className='predict-intro advance-cap-help' data-testid='collateral-advance-cap-help-sheet'>
