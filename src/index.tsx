@@ -26,6 +26,7 @@ import { BackupProvider } from './providers/backup'
 import { LanguageProvider } from './providers/language'
 import { reloadOnWorkerTakeover } from './lib/serviceWorkerTakeover'
 import { fromRuntimeEnv } from './lib/constants'
+import { watchViewportInset } from './lib/viewportInset'
 
 // On takeover, not on updatefound: a page reloaded while the new worker still installs boots against the
 // old one, which skipWaiting then retires mid-init, leaving "Connecting to service worker" for the 30s timeout.
@@ -34,6 +35,9 @@ reloadOnWorkerTakeover(navigator.serviceWorker, () => window.location.reload())
 // Initialize Sentry lazily only in production and when DSN is provided
 const sentryDsn = fromRuntimeEnv(import.meta.env.VITE_SENTRY_DSN)
 void initSentryIfEnabled(sentryDsn)
+
+// Drop the home indicator's inset when iOS already stops the page short of it.
+watchViewportInset()
 
 const root = ReactDOM.createRoot(document.getElementById('root') as HTMLElement)
 

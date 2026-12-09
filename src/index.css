@@ -389,7 +389,7 @@ button {
   padding: 1rem;
   /* Clear the home indicator (iOS) and the navigation bar (Android) in the installed app;
      where there is no inset this stays 1rem. */
-  padding-bottom: max(1rem, calc(var(--safe-bottom) + 0.75rem));
+  padding-bottom: max(0.75rem, calc(var(--safe-bottom) + 0.5rem));
 }
 
 .tappable {
