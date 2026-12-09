@@ -387,6 +387,9 @@ button {
 
 .buttons-on-bottom {
   padding: 1rem;
+  /* Clear the home indicator (iOS) and the navigation bar (Android) in the installed app;
+     where there is no inset this stays 1rem. */
+  padding-bottom: max(1rem, calc(env(safe-area-inset-bottom, 0px) + 0.5rem));
 }
 
 .tappable {
