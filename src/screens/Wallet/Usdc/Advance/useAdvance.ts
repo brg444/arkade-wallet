@@ -84,9 +84,41 @@ const parseUsd = (raw: string): number | undefined => {
   return value > 0 ? value : undefined
 }
 
+export type DeskRefusalKind = 'capacity' | 'busy' | 'temporary'
+
+const CAPACITY_REFUSAL_REASONS = new Set(['float short', 'exposure', 'exposure cap', 'advance cap'])
+const BUSY_REFUSAL_REASONS = new Set(['rate limit', 'too many open quotes', 'desk busy'])
+const TRANSIENT_REFUSAL_REASONS = new Set([
+  'price basis',
+  'price moved',
+  'oracle',
+  'oracle stale',
+  'oracle mismatch',
+  'spot unavailable',
+  'deribit unavailable',
+  'draining',
+  'register',
+])
+
+export const classifyDeskRefusal = (err: CollateralAdvanceDeskRefusal): DeskRefusalKind => {
+  const reason = err.reason.trim().toLowerCase()
+  if (err.status === 429 || BUSY_REFUSAL_REASONS.has(reason)) return 'busy'
+  if (CAPACITY_REFUSAL_REASONS.has(reason)) return 'capacity'
+  if (err.status === 502 || err.status === 503 || err.status === 504 || TRANSIENT_REFUSAL_REASONS.has(reason)) {
+    return 'temporary'
+  }
+  return 'capacity'
+}
+
+export const deskRefusalMessage = (kind: DeskRefusalKind, amountUsd: number): string => {
+  if (kind === 'busy') return t('dollars.deskBusy')
+  if (kind === 'temporary') return t('dollars.deskTemporary')
+  return t('dollars.deskRefused', { amount: usd(amountUsd) })
+}
+
 type OptionPreview =
   | { ok: true; request: CollateralAdvanceRequestParams; disclosure: AllInCostDisclosure; validUntil: number }
-  | { ok: false; message: string }
+  | { ok: false; message: string; transient?: boolean }
 
 type PreviewState =
   | { status: 'idle' }
@@ -192,7 +224,7 @@ export function useAdvance(overrides: UsdcAdvanceOverrides | undefined, onPlaced
   const [preview, setPreview] = useState<PreviewState>({ status: 'idle' })
   const [stage, setStage] = useState<Stage>('idle')
   const [submitError, setSubmitError] = useState<{ scope: string; message: string } | null>(null)
-  const [refused, setRefused] = useState(false)
+  const [refusalKind, setRefusalKind] = useState<DeskRefusalKind | null>(null)
   const [uncertainPosition, setUncertainPosition] = useState<CollateralAdvancePositionRecord | null>(null)
   const [reconcilingId, setReconcilingId] = useState<string | null>(null)
   const [closingTarget, setClosingTarget] = useState<{
@@ -400,12 +432,15 @@ export function useAdvance(overrides: UsdcAdvanceOverrides | undefined, onPlaced
             return { ok: true, request, disclosure, validUntil: indicative.valid_until }
           } catch (err) {
             // A desk reason is translated before it reaches the screen.
-            const message =
-              err instanceof CollateralAdvanceDeskRefusal
-                ? t('dollars.deskRefused', { amount: usd(usableTargetUsd) })
-                : err instanceof Error
-                  ? err.message
-                  : String(err)
+            if (err instanceof CollateralAdvanceDeskRefusal) {
+              const kind = classifyDeskRefusal(err)
+              return {
+                ok: false,
+                message: deskRefusalMessage(kind, usableTargetUsd),
+                transient: kind !== 'capacity',
+              }
+            }
+            const message = err instanceof Error ? err.message : String(err)
             return { ok: false, message }
           }
         }
@@ -458,6 +493,7 @@ export function useAdvance(overrides: UsdcAdvanceOverrides | undefined, onPlaced
   const requestParams = selectedOption?.ok ? selectedOption.request : null
   const disclosure = selectedOption?.ok ? selectedOption.disclosure : null
   const selectedError = selectedOption && !selectedOption.ok ? selectedOption.message : ''
+  const selectedTransient = Boolean(selectedOption && !selectedOption.ok && selectedOption.transient)
 
   const overBalance = requestParams !== null && requestParams.collateralSats > spendableSats
   const capExceeded = Boolean(disclosure?.exceedsSwapCap)
@@ -497,6 +533,7 @@ export function useAdvance(overrides: UsdcAdvanceOverrides | undefined, onPlaced
     overBalance &&
     requestParams !== null &&
     blocker === t('dollars.overBalance', { btc: btc(requestParams.collateralSats) })
+  const previewTransientError = selectedTransient && blocker === selectedError
 
   const validUntil = selectedOption?.ok ? selectedOption.validUntil : 0
 
@@ -514,7 +551,7 @@ export function useAdvance(overrides: UsdcAdvanceOverrides | undefined, onPlaced
     confirmLockRef.current = true
     hapticLight()
     setSubmitError(null)
-    setRefused(false)
+    setRefusalKind(null)
     setStage('quoting')
     try {
       const useArkadeUsdLeg = requestParams.payoutMode === 'usdc' && usdRail === 'arkade'
@@ -609,7 +646,7 @@ export function useAdvance(overrides: UsdcAdvanceOverrides | undefined, onPlaced
         setSubmitError({ scope: err.position.rfqId, message: t('dollars.uncertain') })
       } else {
         setSubmitError({ scope: 'choose', message: err instanceof Error ? err.message : String(err) })
-        setRefused(err instanceof CollateralAdvanceDeskRefusal)
+        setRefusalKind(err instanceof CollateralAdvanceDeskRefusal ? classifyDeskRefusal(err) : null)
       }
     } finally {
       confirmLockRef.current = false
@@ -840,14 +877,16 @@ export function useAdvance(overrides: UsdcAdvanceOverrides | undefined, onPlaced
     promisesExactFloor,
     blocker,
     needsBitcoin,
+    previewTransientError,
     canReview,
     stage,
     busy,
     errorFor,
-    refused,
+    refused: refusalKind !== null,
+    refusalKind,
     clearSubmit: () => {
       setSubmitError(null)
-      setRefused(false)
+      setRefusalKind(null)
     },
     handleConfirm,
     reconcilingId,

@@ -20,7 +20,7 @@ import { advanceRow, btc, day, disclose, t, usd } from './Advance/rows'
 import Choose from './Advance/Choose'
 import Review from './Advance/Review'
 import Track from './Advance/Track'
-import { useAdvance, type UsdcAdvanceOverrides } from './Advance/useAdvance'
+import { deskRefusalMessage, useAdvance, type UsdcAdvanceOverrides } from './Advance/useAdvance'
 
 export type { UsdcAdvanceOverrides } from './Advance/useAdvance'
 
@@ -103,13 +103,21 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
 
   const chooseError = a.errorFor('choose')
   const secondsLeft = Math.max(0, a.validUntil - now)
+  const firmTransient = Boolean(
+    (a.refusalKind && a.refusalKind !== 'capacity') || (!a.refusalKind && a.previewTransientError),
+  )
   const firm: FirmPrice =
-    a.refused || (a.blocker && !a.busy)
+    a.refusalKind || (a.blocker && !a.busy)
       ? {
           state: 'refused',
-          message: a.refused ? t('dollars.deskRefused', { amount: usd(target) }) : a.blocker,
-          cta: t('dollars.changeAmount'),
-          onCta: () => setFirmOpen(false),
+          message: a.refusalKind ? deskRefusalMessage(a.refusalKind, target) : a.blocker,
+          cta: firmTransient ? t('common.tryAgain') : t('dollars.changeAmount'),
+          onCta: firmTransient
+            ? () => {
+                a.clearSubmit()
+                a.refreshPreview()
+              }
+            : () => setFirmOpen(false),
         }
       : !req || !d || (!a.busy && a.preview.status !== 'ready')
         ? { state: 'fetching' }
@@ -146,6 +154,15 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
         foot={
           a.needsBitcoin ? (
             <AddBitcoinFoot reason={a.blocker} testId='collateral-advance-error' />
+          ) : a.previewTransientError ? (
+            <Button
+              label={t('common.tryAgain')}
+              testId='collateral-advance-retry'
+              onClick={() => {
+                a.clearSubmit()
+                a.refreshPreview()
+              }}
+            />
           ) : (
             <Button
               label={REVIEW_LABEL}
