@@ -4493,7 +4493,8 @@ button.sheet-page__scrim {
   bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px));
   left: 0.5rem;
   width: auto;
-  max-height: calc(100dvh - 4rem);
+  /* stays below the status bar in the installed app, where 100dvh runs under it */
+  max-height: calc(100dvh - 4rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   overflow: hidden;
   border-radius: 2rem;
   background: var(--sheet-bg);

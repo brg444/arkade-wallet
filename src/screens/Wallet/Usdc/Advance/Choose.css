@@ -623,3 +623,44 @@ button.predict-field:active {
   font-size: 0.8125rem;
   font-weight: 400;
 }
+
+/* The cap explainer fits a phone without scrolling: a shorter sketch, tighter text and rows */
+.advance-cap-help .predict-intro__art {
+  height: 5.5rem;
+  padding: 0.5rem 0.75rem;
+}
+.advance-cap-help .advance-art__legend {
+  margin-top: 0.375rem;
+  font-size: 0.75rem;
+}
+.advance-cap-help .predict-intro__title {
+  margin-top: 0.75rem;
+}
+.advance-cap-help .predict-intro__body {
+  margin-top: 0.375rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+.advance-cap-help .advance-compare {
+  margin-top: 0.5rem;
+}
+.advance-cap-help .advance-compare__row {
+  min-height: 2.375rem;
+  font-size: 0.875rem;
+}
+.advance-cap-help .advance-compare__head {
+  min-height: 1.75rem;
+  font-size: 0.75rem;
+}
+.advance-cap-help .advance-compare__row small {
+  display: inline;
+  margin-left: 0.375rem;
+}
+.advance-cap-help .predict-note {
+  margin-top: 0.5rem;
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+}
+.advance-cap-help .mt-4 {
+  margin-top: 0.75rem;
+}

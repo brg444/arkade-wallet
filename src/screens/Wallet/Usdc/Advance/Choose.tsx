@@ -339,7 +339,7 @@ export default function Choose({ a, foot }: { a: Advance; foot: ReactNode }) {
       </ButtonsOnBottom>
 
       <SheetModal isOpen={capHelpOpen} onClose={() => setCapHelpOpen(false)} labelledBy='advance-cap-help-title'>
-        <div className='predict-intro' data-testid='collateral-advance-cap-help-sheet'>
+        <div className='predict-intro advance-cap-help' data-testid='collateral-advance-cap-help-sheet'>
           <svg className='predict-intro__art' viewBox='0 0 320 112' aria-hidden='true'>
             <polygon className='advance-art__given' points='200,54 320,8 320,54' />
             <line className='predict-chart__close' x1='200' x2='200' y1='0' y2='112' />
