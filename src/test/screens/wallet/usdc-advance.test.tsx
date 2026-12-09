@@ -317,7 +317,10 @@ describe('UsdcAdvance screen', () => {
     )
     expect(screen.getByTestId('collateral-advance-ltv').textContent).toMatch(/LTV.*50%/)
     expect(screen.getByTestId('collateral-advance-rate-uncapped').getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByTestId('collateral-advance-rate-uncapped').textContent).toMatch(/All upside[\d.]+%/)
+    expect(screen.getByTestId('collateral-advance-rate-uncapped').textContent).toMatch(/All upside[\d.]+%\/yr/)
+    expect(screen.getByTestId('collateral-advance-term').textContent).toMatch(
+      /108 days · [A-Z][a-z]{2} \d{1,2}, \d{4}$/,
+    )
     expect(screen.getByTestId('collateral-advance-rate-note').textContent).toMatch(
       /above what you owe comes back to you/,
     )
@@ -430,6 +433,23 @@ describe('UsdcAdvance screen', () => {
       },
     })
     expect((screen.getByTestId('collateral-advance-amount') as HTMLInputElement).value).toBe('100')
+  })
+
+  it('says how much this wallet can get when its Bitcoin covers less than the cap', async () => {
+    renderAdvance({
+      btcBalance: 100_000,
+      overrides: {
+        config: sampleConfig,
+        fetchDeskInfo: async () => sampleDeskInfo,
+        fetchPreviewQuote: previewAt48,
+        fetchSwapQuote: swapQuote(),
+      },
+    })
+    await waitFor(() =>
+      expect(screen.getByTestId('collateral-advance-hint').textContent).toMatch(
+        /^Up to \$\d+ with your Bitcoin · max \$5,000 per position$/,
+      ),
+    )
   })
 
   it('offers to add Bitcoin when the wallet holds less than the amount needs', async () => {

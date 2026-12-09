@@ -5,6 +5,7 @@
  */
 
 :root {
+  color-scheme: light;
   /* Background & foreground */
   --bg: #fff;
   --fg: #151219;
@@ -302,6 +303,7 @@
 }
 
 html.palette-dark {
+  color-scheme: dark;
   --bg: #0e0c12;
   --fg: #f3f1f6;
   --fg-rgb: 243, 241, 246;

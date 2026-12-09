@@ -808,6 +808,7 @@ export function useAdvance(overrides: UsdcAdvanceOverrides | undefined, onPlaced
     usdRail,
     spotUsd: spotCents ? spotCents / 100 : walletSpotUsd,
     maxAdvanceUsd,
+    spendableSats: Number(spendableSats),
     amountText,
     setAmount: (text: string) => {
       setUncertainPosition(null)

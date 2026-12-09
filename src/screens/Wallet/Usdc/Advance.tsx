@@ -208,7 +208,7 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
           : paneButton(rows, pane.toggle)
         : shown === 'choose'
           ? {
-              auxIcon: <Glyph name='lines' size={22} strokeWidth={2} />,
+              auxIcon: <Glyph name='clock' size={22} strokeWidth={2} />,
               auxAriaLabel: t('contract.yourContracts'),
               auxFunc: () => setView({ kind: 'list' }),
             }

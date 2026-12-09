@@ -338,6 +338,26 @@ describe('computeAllInCostDisclosure', () => {
     })
     expect(overCap.exceedsSwapCap).toBe(true)
   })
+
+  it('measures the cost and the rate against the promised dollars when there is a floor', () => {
+    const f = buildFixture()
+    const base = {
+      collateralSats: f.collateralSats,
+      payoutSats: f.payoutSats,
+      strikeCents: f.strikeCents,
+      limitCents: f.limitCents,
+      spotCents: f.spotCents,
+      expirySec: f.expirySec,
+      nowSec: f.nowSec,
+      swapQuote: f.swapQuote,
+    }
+    const free = computeAllInCostDisclosure(base)
+    const floorUsd = Math.floor((free.expectedUsdc ?? 0) - 100)
+    const floored = computeAllInCostDisclosure({ ...base, minTargetUsdc: BigInt(floorUsd * 1e6) })
+    expect(floored.allInCostUsd).toBeCloseTo(floored.strikeUsd - floorUsd, 6)
+    expect(floored.allInCostUsd).toBeGreaterThan(free.allInCostUsd)
+    expect(floored.impliedAnnualizedRatePct).toBeGreaterThan(free.impliedAnnualizedRatePct)
+  })
 })
 
 describe('verifyCollateralAdvanceQuote', () => {

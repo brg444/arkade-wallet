@@ -39,10 +39,11 @@
   border-radius: 999px;
 }
 .feature-home__coin {
-  background: var(--account-chart-btc);
-  color: #fff;
-  font-size: 1.1875rem;
-  font-weight: 700;
+  overflow: hidden;
+}
+.feature-home__coin svg {
+  width: 100%;
+  height: 100%;
 }
 .feature-home__well {
   background: var(--brand-tint);
@@ -93,7 +94,6 @@
   border-radius: 7px;
   background: var(--brand-tint);
   color: var(--brand-text);
-  font-family: var(--font-family-mono);
   font-size: 0.75rem;
   font-weight: 500;
   font-variant-numeric: tabular-nums;

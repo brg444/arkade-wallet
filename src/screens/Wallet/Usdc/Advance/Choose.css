@@ -669,3 +669,26 @@ button.predict-field:active {
 .advance-call-note {
   margin-top: 0.375rem;
 }
+
+/* The amount: an underline that hugs the figure, brand-coloured while editing */
+.advance-amount__field {
+  display: inline-grid;
+  min-width: 0;
+  max-width: 100%;
+  border-bottom: 1px solid var(--hairline);
+}
+.advance-amount__field::after {
+  content: attr(data-value);
+  grid-area: 1 / 1;
+  visibility: hidden;
+  white-space: pre;
+  overflow: hidden;
+  padding-right: 0.05em;
+}
+.advance-amount__field input {
+  grid-area: 1 / 1;
+  width: 100%;
+}
+.advance-amount__field:focus-within {
+  border-bottom-color: var(--brand);
+}

@@ -6,13 +6,12 @@ import ErrorMessage from '../../../../components/Error'
 import Padded from '../../../../components/Padded'
 import SheetModal from '../../../../components/SheetModal'
 import Glyph from '../../../../icons/Glyph'
-import { prettyDate } from '../../../../lib/format'
 import { hapticLight, hapticSubtle } from '../../../../lib/haptics'
 import { translate } from '../../../../lib/i18n'
 import type { CollateralAdvanceRequestParams } from '../../../../lib/usdc/collateralAdvance'
 import { nextFridayExpirySec } from '../../../../lib/usdc/collateralAdvanceLive'
 import { useTranslation } from '../../../../providers/language'
-import { backAtEnd, btc, t } from './rows'
+import { backAtEnd, btc, day, t } from './rows'
 import { LTV_PRESETS, TENOR_PRESETS, type useAdvance } from './useAdvance'
 import './Choose.css'
 
@@ -23,6 +22,8 @@ type Picker = 'ltv' | 'term' | 'receive'
 const copy = {
   amountLabel: 'How much do you need?',
   amountHint: 'Up to ${max} per position for now',
+  amountHintBalance: 'Up to {usd} with your Bitcoin · max {max} per position',
+  perYear: '/yr',
   ltv: 'LTV',
   aboutLock: 'about {btc} · {usd}',
   term: 'Term',
@@ -113,7 +114,7 @@ export default function Choose({ a, foot }: { a: Advance; foot: ReactNode }) {
     })),
     term: TENOR_PRESETS.map((days) => ({
       label: `${days} ${copy.days}`,
-      detail: prettyDate(nextFridayExpirySec(days), language),
+      detail: day(nextFridayExpirySec(days)),
       on: a.tenorDays === days,
       pick: () => a.setTenorDays(days),
     })),
@@ -150,6 +151,21 @@ export default function Choose({ a, foot }: { a: Advance; foot: ReactNode }) {
     </button>
   )
 
+  // What this wallet can actually get: the spendable Bitcoin at this LTV, scaled by the quoted
+  // dollars per Bitcoin locked when there is a quote, never above the per-position cap.
+  const maxFromBalance = (() => {
+    if (!spot || a.spendableSats <= 0) return null
+    const perSat =
+      requestParams && a.usableTargetUsd
+        ? a.usableTargetUsd / Number(requestParams.collateralSats)
+        : (spot / 1e8) * (a.ltvPct / 100)
+    return Math.floor(perSat * a.spendableSats)
+  })()
+  const amountHint =
+    maxFromBalance !== null && maxFromBalance < a.maxAdvanceUsd
+      ? copy.amountHintBalance.replace('{usd}', whole(maxFromBalance)).replace('{max}', whole(a.maxAdvanceUsd))
+      : copy.amountHint.replace('{max}', a.maxAdvanceUsd.toLocaleString('en-US'))
+
   // As before the shared contract flow: what stops the review shows under the amount.
   const chooseError = a.errorFor('choose')
   const inlineError = a.needsBitcoin ? '' : a.blocker || (!a.refused ? chooseError : '')
@@ -166,20 +182,23 @@ export default function Choose({ a, foot }: { a: Advance; foot: ReactNode }) {
                 </label>
                 <p className='predict-price advance-amount'>
                   <span aria-hidden='true'>$</span>
-                  <input
-                    id='advance-amount'
-                    inputMode='decimal'
-                    autoComplete='off'
-                    value={a.amountText}
-                    placeholder='1,000'
-                    disabled={a.busy}
-                    data-testid='collateral-advance-amount'
-                    onChange={(event) => a.setAmount(event.currentTarget.value)}
-                  />
+                  {/* the hidden copy of the value sizes the field, so the underline hugs the amount */}
+                  <span className='advance-amount__field' data-value={a.amountText || '1,000'}>
+                    <input
+                      id='advance-amount'
+                      inputMode='decimal'
+                      autoComplete='off'
+                      value={a.amountText}
+                      placeholder='1,000'
+                      size={1}
+                      disabled={a.busy}
+                      data-testid='collateral-advance-amount'
+                      onChange={(event) => a.setAmount(event.currentTarget.value)}
+                    />
+                  </span>
                 </p>
-                <p className='predict-status'>
-                  <span className='predict-tag predict-tag--won'>USD</span>
-                  {copy.amountHint.replace('{max}', a.maxAdvanceUsd.toLocaleString('en-US'))}
+                <p className='predict-status' data-testid='collateral-advance-hint'>
+                  {amountHint}
                 </p>
                 {inlineError ? (
                   <div data-testid='collateral-advance-error'>
@@ -236,7 +255,7 @@ export default function Choose({ a, foot }: { a: Advance; foot: ReactNode }) {
                       {call.label}
                       {call.option?.ok ? (
                         <span className='predict-call__mult'>
-                          {rate(call.option.disclosure.impliedAnnualizedRatePct)}
+                          {`${rate(call.option.disclosure.impliedAnnualizedRatePct)}${copy.perYear}`}
                         </span>
                       ) : null}
                     </button>
@@ -254,7 +273,7 @@ export default function Choose({ a, foot }: { a: Advance; foot: ReactNode }) {
                   {pickerRow(
                     'term',
                     copy.term,
-                    `${a.tenorDays} ${copy.days} · ${prettyDate(a.expirySec, language)}`,
+                    `${a.tenorDays} ${copy.days} · ${day(a.expirySec)}`,
                     'collateral-advance-term',
                   )}
                   {pickerRow('receive', copy.receiveAs, receiveLabel(a.payoutMode), 'collateral-advance-receive')}

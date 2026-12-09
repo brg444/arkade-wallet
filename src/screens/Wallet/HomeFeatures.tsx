@@ -1,5 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { isEnded, t } from '../../components/Contract'
+import TokenLogo from '../../components/TokenLogo'
 import Glyph, { type GlyphName } from '../../icons/Glyph'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import { prettyFiatAmount, prettyNumber } from '../../lib/format'
@@ -85,7 +86,7 @@ function Row({
     <button type='button' className='feature-home focusable' onClick={onOpen} data-testid={testId}>
       {coin ? (
         <span className='feature-home__coin' aria-hidden='true'>
-          ₿
+          <TokenLogo ticker='BTC' />
         </span>
       ) : (
         <span className='feature-home__well' aria-hidden='true'>
@@ -209,7 +210,6 @@ export function PredictHome({ open }: { open: number }) {
     <section className='home-section'>
       <Header
         title={tr('predict.title')}
-        onOpen={go}
         tag={open ? t('contract.homeOpenTag', { count: open }) : undefined}
         tagTestId='home-predict-active'
       />
@@ -307,7 +307,7 @@ export function DollarsHome({ open }: { open: number }) {
   }
   return (
     <section className='home-section'>
-      <Header title={tr('usdc.advanceTitle')} onOpen={go} />
+      <Header title={tr('usdc.advanceTitle')} />
       <Row
         icon='dollar'
         title={t('contract.homeDollarsTitle')}

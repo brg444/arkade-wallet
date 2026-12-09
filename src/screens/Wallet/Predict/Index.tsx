@@ -231,7 +231,7 @@ export default function Predict() {
     : tracked
       ? {}
       : {
-          auxIcon: <Glyph name='lines' size={22} strokeWidth={2} />,
+          auxIcon: <Glyph name='clock' size={22} strokeWidth={2} />,
           auxAriaLabel: t('contract.yourContracts'),
           auxFunc: () => setView({ name: 'list' }),
         }

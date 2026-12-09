@@ -683,8 +683,9 @@ button {
 
 .home-section--ruled .asset-card__value,
 .swap-token-row__value {
-  font-family: var(--font-family-mono);
+  font-family: var(--font-family-sans);
   font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0;
 }
 

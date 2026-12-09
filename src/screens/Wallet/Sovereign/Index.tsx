@@ -133,7 +133,7 @@ export default function Sovereign() {
           ? {
               auxIcon: (
                 <span className='cx-pane-toggle'>
-                  <Glyph name='lines' size={22} strokeWidth={2} />
+                  <Glyph name='clock' size={22} strokeWidth={2} />
                   {actionCount ? <i className='cx-dot' aria-hidden='true' /> : null}
                 </span>
               ),
