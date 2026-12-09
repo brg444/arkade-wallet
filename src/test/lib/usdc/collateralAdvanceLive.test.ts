@@ -774,11 +774,16 @@ describe('collateralAdvanceLive adapters', () => {
     vi.stubEnv('VITE_ADVANCE_ORACLE_B_PUBKEY', advOracleB)
     vi.stubEnv('VITE_ADVANCE_ORACLE_C_PUBKEY', advOracleC)
     vi.stubEnv('VITE_ADVANCE_BACKUP_PUBKEY', advBackup)
+    vi.stubEnv('VITE_ADVANCE_MIN_USD', '10')
     const full = collateralAdvanceConfig('bitcoin')
     expect(full.oracleBPubkey).toBe(advOracleB)
     expect(full.oracleCPubkey).toBe(advOracleC)
     expect(full.backupPubkey).toBe(advBackup)
+    expect(full.minAdvanceUsd).toBe(10)
     expect(collateralAdvanceAvailable(full, 'bitcoin')).toBe(true)
+
+    vi.stubEnv('VITE_ADVANCE_MIN_USD', '0')
+    expect(collateralAdvanceConfig('bitcoin').minAdvanceUsd).toBeUndefined()
   })
 
   it('quotes Mutinynet BTC -> Arkade USDT asset swap and sends indicative preview flag', async () => {

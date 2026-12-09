@@ -140,6 +140,8 @@ export interface CollateralAdvanceConfig {
   oracleCPubkey?: string
   backupPubkey?: string
   emulatorPubkey?: string
+  /** Optional minimum USD advance floor override (e.g. for capped mainnet smoke tests). */
+  minAdvanceUsd?: number
 }
 
 const cleanUrl = (value: string | undefined): string | undefined => {
@@ -210,6 +212,13 @@ export const isTestnetUnusedOracleKey = (pubkeyHex: string | undefined): boolean
   return clean === TESTNET_UNUSED_ORACLE_B_PUBKEY || clean === TESTNET_UNUSED_ORACLE_C_PUBKEY
 }
 
+const cleanMinAdvanceUsd = (value: string | undefined): number | undefined => {
+  const trimmed = value?.trim()
+  if (!trimmed || !/^\d+$/.test(trimmed)) return undefined
+  const parsed = Number(trimmed)
+  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= 5_000 ? parsed : undefined
+}
+
 export const collateralAdvanceConfig = (network?: SovereignNetwork): CollateralAdvanceConfig => {
   const dedicatedDeskUrl = cleanUrl(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_DESK_URL))
   const useLegacyFallback = !dedicatedDeskUrl
@@ -255,6 +264,7 @@ export const collateralAdvanceConfig = (network?: SovereignNetwork): CollateralA
       )
         ?.trim()
         .toLowerCase() || undefined,
+    minAdvanceUsd: cleanMinAdvanceUsd(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_MIN_USD)),
   }
 }
 

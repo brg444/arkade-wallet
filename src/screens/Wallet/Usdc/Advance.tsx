@@ -282,7 +282,7 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
   const usdRail: 'satora' | 'arkade' | 'none' =
     session || overrideFetchSwapQuote ? 'satora' : arkadeUsdMarket ? 'arkade' : 'none'
   const testnetLowMin = !session && !overrideFetchSwapQuote && network !== 'bitcoin'
-  const minAdvanceUsd = testnetLowMin ? 5 : MIN_ADVANCE_USD
+  const minAdvanceUsd = cfg.minAdvanceUsd ?? (testnetLowMin ? 5 : MIN_ADVANCE_USD)
 
   const [view, setView] = useState<View>(() =>
     !configured && collateralPositions.length > 0 ? 'positions' : 'configure',
@@ -292,7 +292,9 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
   const [capHelpOpen, setCapHelpOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
   const [understood, setUnderstood] = useState(false)
-  const [amountText, setAmountText] = useState(() => (testnetLowMin ? '50' : '1,000'))
+  const [amountText, setAmountText] = useState(() =>
+    cfg.minAdvanceUsd !== undefined ? String(cfg.minAdvanceUsd) : testnetLowMin ? '50' : '1,000',
+  )
   const [ltvPct, setLtvPct] = useState<(typeof LTV_PRESETS)[number]>(50)
   const [tenorDays, setTenorDays] = useState<(typeof TENOR_PRESETS)[number]>(108)
   const [capped, setCapped] = useState(false)

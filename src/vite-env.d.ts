@@ -40,6 +40,7 @@ interface ImportMetaEnv {
   readonly VITE_ADVANCE_ORACLE_C_PUBKEY?: string
   readonly VITE_ADVANCE_BACKUP_PUBKEY?: string
   readonly VITE_ADVANCE_EMULATOR_PUBKEY?: string
+  readonly VITE_ADVANCE_MIN_USD?: string
   // Add other env variables as needed
 }
 
