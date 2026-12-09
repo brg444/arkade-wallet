@@ -211,11 +211,17 @@ export const isTestnetUnusedOracleKey = (pubkeyHex: string | undefined): boolean
 }
 
 export const collateralAdvanceConfig = (network?: SovereignNetwork): CollateralAdvanceConfig => {
-  const envExecutor = fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_EXECUTOR_URL)?.trim()
+  const dedicatedDeskUrl = cleanUrl(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_DESK_URL))
+  const useLegacyFallback = !dedicatedDeskUrl
+  const envExecutor = (
+    fromRuntimeEnv(import.meta.env.VITE_ADVANCE_EXECUTOR_URL) ??
+    fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_EXECUTOR_URL)
+  )?.trim()
   const isNonMainnet = Boolean(network && network !== 'bitcoin')
   return {
-    deskApiUrl: cleanUrl(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_DESK_URL)),
+    deskApiUrl: dedicatedDeskUrl ?? cleanUrl(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_DESK_URL)),
     emulatorUrl:
+      cleanUrl(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_EMULATOR_URL)) ??
       cleanUrl(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_EMULATOR_URL)) ??
       (network ? DEFAULT_SOVEREIGN_EMULATOR_URL[network] : undefined),
     executorUrl:
@@ -223,18 +229,30 @@ export const collateralAdvanceConfig = (network?: SovereignNetwork): CollateralA
         ? undefined
         : (cleanUrl(envExecutor) ?? (network ? DEFAULT_SOVEREIGN_EXECUTOR_URL[network] : undefined)),
     deskPubkey:
-      cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_DESK_PUBKEY)) ??
-      firstDeskPubkeyFromList(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_DESKS)),
-    oraclePubkey: cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_ORACLE_PUBKEY)),
+      cleanHex64(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_DESK_PUBKEY)) ??
+      (useLegacyFallback
+        ? (cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_DESK_PUBKEY)) ??
+          firstDeskPubkeyFromList(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_DESKS)))
+        : undefined),
+    oraclePubkey:
+      cleanHex64(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_ORACLE_PUBKEY)) ??
+      (useLegacyFallback ? cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_ORACLE_PUBKEY)) : undefined),
     oracleBPubkey:
-      cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_ORACLE_B_PUBKEY)) ??
+      cleanHex64(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_ORACLE_B_PUBKEY)) ??
+      (useLegacyFallback ? cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_ORACLE_B_PUBKEY)) : undefined) ??
       (isNonMainnet ? TESTNET_UNUSED_ORACLE_B_PUBKEY : undefined),
     oracleCPubkey:
-      cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_ORACLE_C_PUBKEY)) ??
+      cleanHex64(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_ORACLE_C_PUBKEY)) ??
+      (useLegacyFallback ? cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_ORACLE_C_PUBKEY)) : undefined) ??
       (isNonMainnet ? TESTNET_UNUSED_ORACLE_C_PUBKEY : undefined),
-    backupPubkey: cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_BACKUP_PUBKEY)),
+    backupPubkey:
+      cleanHex64(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_BACKUP_PUBKEY)) ??
+      (useLegacyFallback ? cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_BACKUP_PUBKEY)) : undefined),
     emulatorPubkey:
-      fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_EMULATOR_PUBKEY)
+      (
+        fromRuntimeEnv(import.meta.env.VITE_ADVANCE_EMULATOR_PUBKEY) ??
+        fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_EMULATOR_PUBKEY)
+      )
         ?.trim()
         .toLowerCase() || undefined,
   }
@@ -242,9 +260,9 @@ export const collateralAdvanceConfig = (network?: SovereignNetwork): CollateralA
 
 /**
  * Resolve the wallet's locally pinned compressed Arkade emulator pubkey for `network`.
- * Uses explicit `VITE_SOVEREIGN_EMULATOR_PUBKEY` when set, otherwise the wallet's
- * compiled-in per-network pin (`getEmulatorPubkeyOverrideForNetwork`). Fails closed
- * (`undefined`) if absent or malformed; NEVER trusts desk-reported emulator keys.
+ * Uses explicit `VITE_ADVANCE_EMULATOR_PUBKEY` (or legacy `VITE_SOVEREIGN_EMULATOR_PUBKEY`)
+ * when set, otherwise the wallet's compiled-in per-network pin (`getEmulatorPubkeyOverrideForNetwork`).
+ * Fails closed (`undefined`) if absent or malformed; NEVER trusts desk-reported emulator keys.
  */
 export const resolvePinnedEmulatorPubkeyHex = (
   network: SovereignNetwork,

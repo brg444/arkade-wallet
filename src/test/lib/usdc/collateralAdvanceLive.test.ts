@@ -742,6 +742,45 @@ describe('collateralAdvanceLive adapters', () => {
     expect(collateralAdvanceConfig('mutinynet').executorUrl).toBeUndefined()
   })
 
+  it('prefers standalone VITE_ADVANCE_* config and isolates service keys from VITE_SOVEREIGN_*', () => {
+    const sovDesk = '11'.repeat(32)
+    const sovOracle = '22'.repeat(32)
+    const sovBackup = '33'.repeat(32)
+    const advDesk = 'aa'.repeat(32)
+    const advOracle = 'bb'.repeat(32)
+    const advOracleB = 'cc'.repeat(32)
+    const advOracleC = 'dd'.repeat(32)
+    const advBackup = 'ee'.repeat(32)
+
+    vi.stubEnv('VITE_SOVEREIGN_DESK_URL', 'https://sovereign.example.com')
+    vi.stubEnv('VITE_SOVEREIGN_DESK_PUBKEY', sovDesk)
+    vi.stubEnv('VITE_SOVEREIGN_ORACLE_PUBKEY', sovOracle)
+    vi.stubEnv('VITE_SOVEREIGN_BACKUP_PUBKEY', sovBackup)
+    vi.stubEnv('VITE_ADVANCE_DESK_URL', 'https://lending.example.com/')
+    vi.stubEnv('VITE_ADVANCE_DESK_PUBKEY', advDesk)
+    vi.stubEnv('VITE_ADVANCE_ORACLE_PUBKEY', advOracle)
+    vi.stubEnv('VITE_ADVANCE_ORACLE_B_PUBKEY', '')
+    vi.stubEnv('VITE_ADVANCE_ORACLE_C_PUBKEY', '')
+    vi.stubEnv('VITE_ADVANCE_BACKUP_PUBKEY', '')
+
+    // When VITE_ADVANCE_DESK_URL is set, Sovereign keys must NOT bleed into Advance config.
+    const partial = collateralAdvanceConfig('bitcoin')
+    expect(partial.deskApiUrl).toBe('https://lending.example.com')
+    expect(partial.deskPubkey).toBe(advDesk)
+    expect(partial.oraclePubkey).toBe(advOracle)
+    expect(partial.backupPubkey).toBeUndefined()
+    expect(collateralAdvanceAvailable(partial, 'bitcoin')).toBe(false)
+
+    vi.stubEnv('VITE_ADVANCE_ORACLE_B_PUBKEY', advOracleB)
+    vi.stubEnv('VITE_ADVANCE_ORACLE_C_PUBKEY', advOracleC)
+    vi.stubEnv('VITE_ADVANCE_BACKUP_PUBKEY', advBackup)
+    const full = collateralAdvanceConfig('bitcoin')
+    expect(full.oracleBPubkey).toBe(advOracleB)
+    expect(full.oracleCPubkey).toBe(advOracleC)
+    expect(full.backupPubkey).toBe(advBackup)
+    expect(collateralAdvanceAvailable(full, 'bitcoin')).toBe(true)
+  })
+
   it('quotes Mutinynet BTC -> Arkade USDT asset swap and sends indicative preview flag', async () => {
     const f = buildLiveFixture()
     const btcUsdtMarket = {

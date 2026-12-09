@@ -31,6 +31,15 @@ interface ImportMetaEnv {
   readonly VITE_SOVEREIGN_ORACLE_C_PUBKEY?: string
   readonly VITE_SOVEREIGN_BACKUP_PUBKEY?: string
   readonly VITE_SOVEREIGN_EMULATOR_PUBKEY?: string
+  readonly VITE_ADVANCE_DESK_URL?: string
+  readonly VITE_ADVANCE_EMULATOR_URL?: string
+  readonly VITE_ADVANCE_EXECUTOR_URL?: string
+  readonly VITE_ADVANCE_DESK_PUBKEY?: string
+  readonly VITE_ADVANCE_ORACLE_PUBKEY?: string
+  readonly VITE_ADVANCE_ORACLE_B_PUBKEY?: string
+  readonly VITE_ADVANCE_ORACLE_C_PUBKEY?: string
+  readonly VITE_ADVANCE_BACKUP_PUBKEY?: string
+  readonly VITE_ADVANCE_EMULATOR_PUBKEY?: string
   // Add other env variables as needed
 }
 
