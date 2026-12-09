@@ -29,7 +29,7 @@ const copy = {
   days: 'days',
   rateHeading: 'Want a lower rate? Cap your upside.',
   keepAllShort: 'All upside',
-  keepAllSub: 'Whatever your Bitcoin is worth above the settled amount comes back to you.',
+  keepAllSub: 'Whatever your Bitcoin is worth above what you owe comes back to you.',
   capShort: 'Cap +60%',
   capSub: 'You give up gains above',
   andLock: 'and lock',
@@ -38,8 +38,8 @@ const copy = {
   receiveAs: 'Receive as',
   lock: 'Bitcoin to lock',
   lockToday: '{usd} today',
-  settled: 'Settled at maturity',
-  settledSub: 'taken from your Bitcoin',
+  settled: 'Owed at maturity',
+  settledSub: 'paid from your locked Bitcoin',
   capAt: 'Upside capped at',
   noCap: 'No cap',
   summaryCapSub: 'rises past that go to the desk',
@@ -51,7 +51,7 @@ const copy = {
   capHelpAria: 'What does capping your upside mean?',
   capHelpTitle: 'Capping your upside',
   capHelpBody:
-    'At the end of the term, whatever your locked Bitcoin is worth above the amount settled at maturity comes back to you. A cap puts a ceiling on that: gains above the cap go to the desk, and in return you pay a lower rate.',
+    'At the end of the term, whatever your locked Bitcoin is worth above what you owe comes back to you. A cap puts a ceiling on that: gains above the cap go to the desk, and in return you pay a lower rate.',
   capHelpLegendAll: 'All upside',
   capHelpLegendCap: 'Capped',
   capHelpLegendGiven: 'Given up',
@@ -60,7 +60,7 @@ const copy = {
   capHelpToday: 'today',
   capHelpAtCap: 'the cap',
   capHelpFit:
-    'A cap suits you if you don’t expect Bitcoin to rise more than 60% before maturity. If your Bitcoin ends up worth less than the settled amount, nothing comes back either way, and you keep the dollars.',
+    'A cap suits you if you don’t expect Bitcoin to rise more than 60% before maturity. If your Bitcoin ends up worth less than what you owe, nothing comes back either way, and you keep the dollars.',
   capHelpDone: 'Got it',
 }
 

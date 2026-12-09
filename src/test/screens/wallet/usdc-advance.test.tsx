@@ -321,11 +321,11 @@ describe('UsdcAdvance screen', () => {
     expect(screen.getByTestId('collateral-advance-rate-uncapped').getAttribute('aria-checked')).toBe('true')
     expect(screen.getByTestId('collateral-advance-rate-uncapped').textContent).toMatch(/All upside[\d.]+%/)
     expect(screen.getByTestId('collateral-advance-rate-note').textContent).toMatch(
-      /above the settled amount comes back to you/,
+      /above what you owe comes back to you/,
     )
     expect(screen.getByTestId('collateral-advance-lock').textContent).toMatch(/^[\d.]+ BTC\$[\d,]+\.\d{2} today$/)
     expect(screen.getByTestId('collateral-advance-settled').textContent).toMatch(
-      /^\$[\d,]+\.\d{2}taken from your Bitcoin$/,
+      /^\$[\d,]+\.\d{2}paid from your locked Bitcoin$/,
     )
     expect(screen.getByTestId('collateral-advance-cap').textContent).toBe('No capevery rise is yours')
     expect(container.textContent).not.toMatch(FORBIDDEN)

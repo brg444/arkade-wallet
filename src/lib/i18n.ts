@@ -952,7 +952,7 @@ export const translations = {
       introDollars: 'They land in your wallet right away, and you never pay them back.',
       introDollarsTitle: 'Get your dollars today',
       introEnd:
-        'When the term ends, you get back the part of your Bitcoin worth more than the agreed price. If Bitcoin drops below that price, you keep the dollars but no Bitcoin comes back.',
+        'When the term ends, you get back whatever your Bitcoin is worth above what you owe. If it’s worth less than that, you keep the dollars but no Bitcoin comes back.',
       introEndTitle: 'Get your Bitcoin back',
       introLock: 'Choose how many dollars you want and for how long. You’ll see how much Bitcoin it takes.',
       introLockTitle: 'Pick an amount',

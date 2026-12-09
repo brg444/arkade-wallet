@@ -26,7 +26,7 @@ const copy = {
   freshQuote: 'Get a fresh quote',
   termsTab: 'Terms',
   maturityTab: 'At maturity',
-  settlement: 'Settlement at maturity',
+  settlement: 'Owed at maturity',
   totalCost: 'Total cost',
   upside: 'Upside',
   capAt: 'Capped at {cap}',
@@ -35,11 +35,11 @@ const copy = {
   none: 'None',
   ifPrice: 'If Bitcoin ends at',
   nothingBack: 'Nothing comes back',
-  know: 'You never send dollars back. Below your strike nothing comes back, and you keep the dollars.',
+  know: 'You never send dollars back. If your Bitcoin is worth less than what you owe at maturity, nothing comes back and you keep the dollars.',
   howCost: 'How the cost is worked out',
-  ack: 'I don’t send dollars back, and none of my locked Bitcoin comes back if Bitcoin ends at or below {strike} on {date}.',
+  ack: 'I don’t send dollars back, and none of my locked Bitcoin comes back if Bitcoin ends at or below {price} on {date}.',
   ackFloor:
-    'I receive at least {target} or my Bitcoin back. I don’t send dollars back, and none of my locked Bitcoin comes back if Bitcoin ends at or below {strike} on {date}.',
+    'I receive at least {target} or my Bitcoin back. I don’t send dollars back, and none of my locked Bitcoin comes back if Bitcoin ends at or below {price} on {date}.',
   cancel: 'Cancel',
   stage: {
     quoting: 'Asking the desk…',
@@ -134,7 +134,7 @@ export default function Review({
     request && d
       ? fill(a.promisesExactFloor && a.usableTargetUsd ? copy.ackFloor : copy.ack, {
           target: cents(a.usableTargetUsd ?? 0),
-          strike: whole(request.strikeCents / 100),
+          price: whole(request.strikeCents / 100),
           date,
         })
       : ''
