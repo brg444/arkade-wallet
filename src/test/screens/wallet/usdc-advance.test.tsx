@@ -25,6 +25,7 @@ import { UsdcContext } from '../../../providers/usdc'
 import { WalletContext } from '../../../providers/wallet'
 import UsdcAdvance, { type UsdcAdvanceOverrides } from '../../../screens/Wallet/Usdc/Advance'
 import { advanceRow, advanceStatus, btc } from '../../../screens/Wallet/Usdc/Advance/rows'
+import { classifyDeskRefusal } from '../../../screens/Wallet/Usdc/Advance/useAdvance'
 import {
   mockAspContextValue,
   mockConfigContextValue,
@@ -351,7 +352,7 @@ describe('UsdcAdvance screen', () => {
     const sheet = screen.getByTestId('contract-firm-sheet')
     expect(screen.getByTestId('contract-firm-disclosure').textContent).not.toMatch(/What can you lose/)
     expect(sheet.textContent).toMatch(
-      /I receive at least \$1,000\.00 or my Bitcoin back\. I don’t send dollars back, and none of my locked Bitcoin comes back if Bitcoin ends at or below \$24,000 on/,
+      /I get at least \$1,000\.00 or my Bitcoin back, and never send dollars back\. If Bitcoin ends at or below \$24,000 on [A-Z][a-z]{2} \d{1,2}, \d{4}, none of my locked Bitcoin comes back\./,
     )
     expect(screen.getByTestId('contract-firm-confirm').textContent).toMatch(/^Lock [\d.]+ BTC$/)
     expect(sheet.textContent).not.toMatch(FORBIDDEN)
@@ -395,6 +396,52 @@ describe('UsdcAdvance screen', () => {
     )
     expect(document.body.textContent).not.toMatch(/float short/)
     expect(screen.getByTestId('contract-firm-refused-cta').textContent).toBe('Change the amount')
+  })
+
+  it('distinguishes transient 503/429 refusals from capacity refusals and offers retry', async () => {
+    expect(classifyDeskRefusal(new CollateralAdvanceDeskRefusal('float short', 503))).toBe('capacity')
+    expect(classifyDeskRefusal(new CollateralAdvanceDeskRefusal('exposure', 503))).toBe('capacity')
+    expect(classifyDeskRefusal(new CollateralAdvanceDeskRefusal('advance cap', 400))).toBe('capacity')
+    expect(classifyDeskRefusal(new CollateralAdvanceDeskRefusal('price basis', 503))).toBe('temporary')
+    expect(classifyDeskRefusal(new CollateralAdvanceDeskRefusal('price moved', 409))).toBe('temporary')
+    expect(classifyDeskRefusal(new CollateralAdvanceDeskRefusal('HTTP 502', 502))).toBe('temporary')
+    expect(classifyDeskRefusal(new CollateralAdvanceDeskRefusal('rate limit', 429))).toBe('busy')
+
+    let failPreview = true
+    const fetchPreviewQuote = vi.fn<NonNullable<UsdcAdvanceOverrides['fetchPreviewQuote']>>(async (input) => {
+      if (failPreview) throw new CollateralAdvanceDeskRefusal('price basis', 503)
+      return previewAt48(input)
+    })
+    renderAdvance({
+      overrides: {
+        config: sampleConfig,
+        fetchDeskInfo: async () => sampleDeskInfo,
+        fetchPreviewQuote,
+        fetchSwapQuote: swapQuote(),
+        executeAdvance: async () => {
+          throw new CollateralAdvanceDeskRefusal('rate limit', 429)
+        },
+      },
+    })
+
+    const previewErr = await screen.findByTestId('collateral-advance-error')
+    expect(previewErr.textContent).toMatch(/The desk couldn’t price this just now\. Nothing was sent\./)
+    expect(previewErr.textContent).not.toMatch(/can’t fill/)
+
+    // Clicking Try again on Choose recovers once the transient basis spike clears.
+    failPreview = false
+    fireEvent.click(screen.getByTestId('collateral-advance-retry'))
+    await openFirmPrice()
+
+    // A 429 on confirm reports busy with a Try again CTA that refreshes the quote instead of closing.
+    const callsBeforeConfirm = fetchPreviewQuote.mock.calls.length
+    fireEvent.click(screen.getByTestId('contract-firm-confirm'))
+    expect((await screen.findByTestId('contract-firm-refused')).textContent).toMatch(
+      /The desk is busy right now\. Nothing was sent\. Wait a moment and try again\./,
+    )
+    expect(screen.getByTestId('contract-firm-refused-cta').textContent).toBe('Try again')
+    fireEvent.click(screen.getByTestId('contract-firm-refused-cta'))
+    await waitFor(() => expect(fetchPreviewQuote.mock.calls.length).toBeGreaterThan(callsBeforeConfirm))
   })
 
   it('lets a held price expire and asks the desk again', async () => {

@@ -536,7 +536,7 @@ button.predict-field:active {
   flex-direction: column;
   align-items: center;
   gap: 0.25rem;
-  margin: 1rem 0 0.75rem;
+  margin: 0.75rem 0 0.5rem;
   text-align: center;
 }
 .advance-review__label {
@@ -691,4 +691,17 @@ button.predict-field:active {
 }
 .advance-amount__field:focus-within {
   border-bottom-color: var(--brand);
+}
+
+/* Review terms fits the drawer: shorter rows, a compact acknowledgement, one button with room under it */
+.advance-review .predict-field {
+  min-height: 2.75rem;
+}
+.advance-review .predict-ack {
+  margin-top: 0.75rem;
+  padding: 0.75rem;
+}
+.review.advance-review .review__actions {
+  min-height: 0;
+  margin-top: 1rem;
 }

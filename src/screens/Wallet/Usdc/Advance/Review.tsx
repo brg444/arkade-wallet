@@ -4,9 +4,7 @@ import type { FirmPrice } from '../../../../components/Contract'
 import ErrorMessage from '../../../../components/Error'
 import Figure from '../../../../components/Figure'
 import SheetModal from '../../../../components/SheetModal'
-import { prettyDate } from '../../../../lib/format'
-import { useTranslation } from '../../../../providers/language'
-import { backAtEnd, btc } from './rows'
+import { backAtEnd, btc, day } from './rows'
 import type { useAdvance } from './useAdvance'
 
 type Advance = ReturnType<typeof useAdvance>
@@ -37,10 +35,9 @@ const copy = {
   nothingBack: 'Nothing comes back',
   know: 'You never send dollars back. If your Bitcoin is worth less than what you owe at maturity, nothing comes back and you keep the dollars.',
   howCost: 'How the cost is worked out',
-  ack: 'I don’t send dollars back, and none of my locked Bitcoin comes back if Bitcoin ends at or below {price} on {date}.',
+  ack: 'I never send dollars back. If Bitcoin ends at or below {price} on {date}, none of my locked Bitcoin comes back.',
   ackFloor:
-    'I receive at least {target} or my Bitcoin back. I don’t send dollars back, and none of my locked Bitcoin comes back if Bitcoin ends at or below {price} on {date}.',
-  cancel: 'Cancel',
+    'I get at least {target} or my Bitcoin back, and never send dollars back. If Bitcoin ends at or below {price} on {date}, none of my locked Bitcoin comes back.',
   stage: {
     quoting: 'Asking the desk…',
     verifying: 'Checking the contract…',
@@ -76,7 +73,6 @@ export default function Review({
   onConfirm: () => void
   onRetry: () => void
 }) {
-  const { language } = useTranslation()
   const [tab, setTab] = useState<'terms' | 'maturity'>('terms')
   const [understood, setUnderstood] = useState(false)
   const held = price.state === 'held' ? price : null
@@ -91,7 +87,7 @@ export default function Review({
   const d = a.disclosure
   const busy = Boolean(held?.busy)
   const spot = a.spotCents ? a.spotCents / 100 : 0
-  const date = request ? prettyDate(request.expirySec, language) : ''
+  const date = request ? day(request.expirySec) : ''
 
   const termFields: Field[] =
     request && d
@@ -247,10 +243,7 @@ export default function Review({
           </>
         )}
 
-        <div className='review__actions'>
-          {action}
-          <Button onClick={onClose} label={copy.cancel} clear disabled={busy} />
-        </div>
+        <div className='review__actions'>{action}</div>
       </div>
     </SheetModal>
   )
