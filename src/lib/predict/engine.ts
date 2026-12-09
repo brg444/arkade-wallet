@@ -476,6 +476,9 @@ export function createLivePredictEngine(config: PredictConfig, svcWallet: IWalle
     },
 
     async cancelPosition(position) {
+      if (position.phase !== 'expired') {
+        throw new Error('Only expired predictions can be cancelled')
+      }
       return cancelLivePredictIntent(position, config.profile)
     },
 
@@ -613,6 +616,9 @@ export function createDemoPredictEngine(config: PredictConfig): PredictEngine {
     },
 
     async cancelPosition(position) {
+      if (position.phase !== 'expired') {
+        throw new Error('Only expired predictions can be cancelled')
+      }
       return { txid: `cncl${position.id.slice(4)}` }
     },
 

@@ -1171,4 +1171,158 @@ describe('executeCollateralAdvance and reconcileCollateralAdvance scenarios', ()
     ).rejects.toThrow(/below reviewed minimum/i)
     expect(fundIntent).not.toHaveBeenCalled()
   })
+
+  it('transitions mature filled positions into settled without downgrading or cancelling open vaults', async () => {
+    const f = buildFixture()
+    const baseFilled: CollateralAdvancePositionRecord = {
+      rfqId: 'cc'.repeat(32),
+      status: 'filled',
+      payoutMode: 'usdc',
+      kind: 0,
+      strikeCents: f.request.strikeCents,
+      limitCents: 0,
+      userPubkey: f.request.userPubkey,
+      userPkScriptHex: f.request.userPkScript,
+      writerPkScriptHex: `5120${'33'.repeat(32)}`,
+      exitSec: Number(f.exit),
+      intentAddress: 'ark1intent',
+      intentPkScriptHex: `5120${'11'.repeat(32)}`,
+      vaultAddress: 'ark1vault',
+      vaultPkScriptHex: `5120${'22'.repeat(32)}`,
+      payoutPkScriptHex: f.request.userPkScript,
+      collateralSats: f.collateralSats.toString(),
+      premiumSats: '5000000',
+      payoutSats: f.payoutSats.toString(),
+      deadline: f.nowSec + 180,
+      expiry: f.request.expirySec,
+      voidAfter: Number(COLLATERAL_ADVANCE_MIN_VOID_AFTER_S),
+      swapId: 'swap-mature-1',
+      fillTxid: '77'.repeat(32),
+      createdAt: f.nowSec * 1000,
+      updatedAt: f.nowSec * 1000,
+    }
+
+    // 1. Before expiry: does not inspect chain and stays filled
+    const inspectBeforeExpiry = vi.fn()
+    const beforeExpiry = await reconcileCollateralAdvance({
+      position: baseFilled,
+      nowSec: baseFilled.expiry - 1,
+      inspectChainState: inspectBeforeExpiry,
+      cancelIntent: async () => '99'.repeat(32),
+      recordPosition: () => {},
+    })
+    expect(beforeExpiry).toEqual({ status: 'filled', position: baseFilled })
+    expect(inspectBeforeExpiry).not.toHaveBeenCalled()
+
+    // 2. At/after expiry while vault is still live or transiently unfunded: stays filled, never cancels or forgets swap
+    const cancelIntent = vi.fn(async () => '99'.repeat(32))
+    const forgetSwap = vi.fn(async () => {})
+    for (const chain of [{ state: 'filled' as const, fillTxid: '77'.repeat(32) }, { state: 'unfunded' as const }]) {
+      const stillOpen = await reconcileCollateralAdvance({
+        position: baseFilled,
+        nowSec: baseFilled.expiry + 300,
+        inspectChainState: async () => chain,
+        cancelIntent,
+        recordPosition: () => {},
+        satora: { markSwapFunded: () => {}, forgetSwap },
+      })
+      expect(stillOpen.status).toBe('filled')
+      expect(stillOpen.position.status).toBe('filled')
+    }
+    expect(cancelIntent).not.toHaveBeenCalled()
+    expect(forgetSwap).not.toHaveBeenCalled()
+
+    // 3. At/after expiry when vault settled with a positive BTC return
+    const recorded: CollateralAdvancePositionRecord[] = []
+    const settleTime = baseFilled.expiry + 600
+    const settledPos = await reconcileCollateralAdvance({
+      position: baseFilled,
+      nowSec: settleTime,
+      inspectChainState: async () => ({
+        state: 'settled',
+        fillTxid: '77'.repeat(32),
+        settleTxid: 'ab'.repeat(32),
+        settlePayoutSats: '40000000',
+      }),
+      cancelIntent,
+      recordPosition: (p) => {
+        recorded.push(p)
+      },
+    })
+    expect(settledPos.status).toBe('settled')
+    expect(settledPos.position).toMatchObject({
+      status: 'settled',
+      fillTxid: '77'.repeat(32),
+      settleTxid: 'ab'.repeat(32),
+      settlePayoutSats: '40000000',
+      settledAt: settleTime * 1000,
+      updatedAt: settleTime * 1000,
+    })
+    expect(recorded).toHaveLength(1)
+
+    // 4. At/after expiry when BTC finished at/below strike (0 sats returned to holder)
+    const zeroPayout = await reconcileCollateralAdvance({
+      position: baseFilled,
+      nowSec: settleTime,
+      inspectChainState: async () => ({
+        state: 'settled',
+        fillTxid: '77'.repeat(32),
+        settleTxid: 'cd'.repeat(32),
+        settlePayoutSats: '0',
+      }),
+      cancelIntent,
+      recordPosition: () => {},
+    })
+    expect(zeroPayout.status).toBe('settled')
+    expect(zeroPayout.position.settlePayoutSats).toBe('0')
+
+    // 5. Already settled or closed records are terminal and do not query indexer again
+    const inspectTerminal = vi.fn()
+    const alreadySettled = await reconcileCollateralAdvance({
+      position: settledPos.position,
+      nowSec: settleTime + 100,
+      inspectChainState: inspectTerminal,
+      cancelIntent,
+      recordPosition: () => {},
+    })
+    expect(alreadySettled.status).toBe('settled')
+    const closedRecord: CollateralAdvancePositionRecord = {
+      ...baseFilled,
+      status: 'closed',
+      closeTxid: 'ef'.repeat(32),
+      closePayoutSats: '35000000',
+      closedAt: (baseFilled.expiry - 10_000) * 1000,
+    }
+    const alreadyClosed = await reconcileCollateralAdvance({
+      position: closedRecord,
+      nowSec: settleTime,
+      inspectChainState: inspectTerminal,
+      cancelIntent,
+      recordPosition: () => {},
+    })
+    expect(alreadyClosed.status).toBe('closed')
+    expect(inspectTerminal).not.toHaveBeenCalled()
+
+    // 6. Crash-recovery path: interrupted funding_attempted discovered settled after maturity marks swap funded + settled
+    const markSwapFunded = vi.fn()
+    const recoveredSettled = await reconcileCollateralAdvance({
+      position: { ...baseFilled, status: 'funding_attempted', fillTxid: undefined },
+      nowSec: settleTime,
+      inspectChainState: async () => ({
+        state: 'settled',
+        fillTxid: '77'.repeat(32),
+        settleTxid: 'bc'.repeat(32),
+        settlePayoutSats: '25000000',
+      }),
+      cancelIntent,
+      recordPosition: () => {},
+      satora: { markSwapFunded, forgetSwap },
+    })
+    expect(recoveredSettled.status).toBe('settled')
+    expect(recoveredSettled.position.fillTxid).toBe('77'.repeat(32))
+    expect(recoveredSettled.position.settleTxid).toBe('bc'.repeat(32))
+    expect(recoveredSettled.position.settlePayoutSats).toBe('25000000')
+    expect(markSwapFunded).toHaveBeenCalledWith('swap-mature-1', '77'.repeat(32))
+    expect(forgetSwap).not.toHaveBeenCalled()
+  })
 })

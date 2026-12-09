@@ -590,6 +590,9 @@ export async function cancelLivePredictIntent(
   profile: PredictNetworkProfile,
   deps?: LivePredictActionDeps,
 ): Promise<{ txid: string }> {
+  if (pos.phase !== 'expired') {
+    throw new Error('Only expired predictions can be cancelled')
+  }
   const { client, indexer } = await (deps?.connect ?? connectPredictClient)(profile)
   if (!client.emulatorKey) throw new Error('Emulator key unavailable')
   const terms = termsFromPosition(pos, profile, client.serverKey, client.emulatorKey)

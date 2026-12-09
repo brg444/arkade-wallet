@@ -16,15 +16,21 @@ import {
   PREDICT_VOID_AFTER,
 } from '../../../lib/predict/constants'
 import { bindPredictContracts, payoutVtxo } from '../../../lib/predict/contracts'
-import { createLivePredictEngine, PredictFundingUncertain, type PredictQuote } from '../../../lib/predict/engine'
+import {
+  createDemoPredictEngine,
+  createLivePredictEngine,
+  PredictFundingUncertain,
+  type PredictQuote,
+} from '../../../lib/predict/engine'
 import { bytesToHex, hexToBytes } from '../../../lib/predict/hex'
 import type { PredictRfqQuote } from '../../../lib/predict/nostrRfq'
-import type { PredictPosition } from '../../../lib/predict/storage'
+import type { PredictPosition, PredictPositionPhase } from '../../../lib/predict/storage'
 
 const mocks = vi.hoisted(() => ({
   collectRfqReplies: vi.fn(),
   connectPredictClient: vi.fn(),
   registerPredictExecutorDelegations: vi.fn(),
+  cancelLivePredictIntent: vi.fn(),
   settleLivePredictVault: vi.fn(),
   refundLivePredictVault: vi.fn(),
 }))
@@ -42,6 +48,7 @@ vi.mock('../../../lib/predict/lifecycle', async (importOriginal) => {
   return {
     ...actual,
     connectPredictClient: (...args: unknown[]) => mocks.connectPredictClient(...args),
+    cancelLivePredictIntent: (...args: unknown[]) => mocks.cancelLivePredictIntent(...args),
     settleLivePredictVault: (...args: unknown[]) => mocks.settleLivePredictVault(...args),
     refundLivePredictVault: (...args: unknown[]) => mocks.refundLivePredictVault(...args),
   }
@@ -338,5 +345,24 @@ describe('createLivePredictEngine security & fail-closed validation (#5, #6, #7,
     const refunded = await engine.refundVoidPosition(pos)
     expect(refunded).toEqual({ result: 'refunded', txid: 'void-tx-1' })
     expect(mocks.refundLivePredictVault).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses cancelPosition on any non-expired phase in both live and demo engines', async () => {
+    const live = createLivePredictEngine(config, undefined)
+    const demo = createDemoPredictEngine(config)
+    const nonExpiredPhases: PredictPositionPhase[] = ['open', 'funded', 'filled', 'refunded', 'settled']
+
+    for (const phase of nonExpiredPhases) {
+      const pos = { id: `pos-${phase}`, phase, refundable: true } as PredictPosition
+      await expect(live.cancelPosition(pos), `live:${phase}`).rejects.toThrow(/only expired/i)
+      await expect(demo.cancelPosition(pos), `demo:${phase}`).rejects.toThrow(/only expired/i)
+    }
+    expect(mocks.cancelLivePredictIntent).not.toHaveBeenCalled()
+
+    const expiredPos = { id: 'pos-expired', phase: 'expired', refundable: true } as PredictPosition
+    mocks.cancelLivePredictIntent.mockResolvedValueOnce({ txid: 'cancel-live-tx' })
+    await expect(live.cancelPosition(expiredPos)).resolves.toEqual({ txid: 'cancel-live-tx' })
+    expect(mocks.cancelLivePredictIntent).toHaveBeenCalledTimes(1)
+    await expect(demo.cancelPosition(expiredPos)).resolves.toEqual({ txid: 'cnclexpired' })
   })
 })
