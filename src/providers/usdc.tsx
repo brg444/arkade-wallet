@@ -18,7 +18,6 @@ import {
 import { collateralAdvanceConfig, normalizeSovereignNetwork, usdcAvailable } from '../lib/usdc/config'
 import { getUsdcSession, onUsdcSession, type UsdcSession } from '../lib/usdc/keys'
 import {
-  USDC_SWAPS_STORAGE_KEY,
   UsdcStoreWiped,
   isCreatingSwap,
   isFunding,
@@ -26,6 +25,7 @@ import {
   satoraWipeCount,
   saveUsdcSwap,
   storedSatoraSwapIds,
+  subscribeUsdcSwaps,
   swapPhase,
   type UsdcSwapRecord,
 } from '../lib/usdc/swaps'
@@ -133,16 +133,21 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
     })
   }, [liveAddress, available, wallet.pubkey, aspInfo.network])
 
-  // another tab drove a swap or collateral position forward
+  // pick up swap writes/removals from both this tab and other tabs, plus cross-tab collateral position updates
   useEffect(() => {
+    const unsubSwaps = subscribeUsdcSwaps(() => {
+      if (getUsdcSession()) setSwaps(loadUsdcSwaps())
+    })
     const onStorage = (event: StorageEvent) => {
-      if (event.key === USDC_SWAPS_STORAGE_KEY && getUsdcSession()) setSwaps(loadUsdcSwaps())
       if (event.key === COLLATERAL_ADVANCE_POSITIONS_KEY && authStateRef.current !== 'locked') {
         setCollateralPositions(loadCollateralAdvancePositions())
       }
     }
     window.addEventListener('storage', onStorage)
-    return () => window.removeEventListener('storage', onStorage)
+    return () => {
+      unsubSwaps()
+      window.removeEventListener('storage', onStorage)
+    }
   }, [])
 
   const refresh = useCallback(async () => {

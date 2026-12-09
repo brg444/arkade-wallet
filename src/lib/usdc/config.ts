@@ -69,6 +69,7 @@ export const SATORA_ARBITRUM_CALL_TARGETS: readonly `0x${string}`[] = [
   '0xa51afAFe0263b40EdaEf0Df8781eA9aa03E381a3', // Uniswap Universal Router
   '0x5E325eDA8064b456f4781070C0738d849c824258', // Uniswap Universal Router (v1.2)
   '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45', // Uniswap SwapRouter02
+  '0xE592427A0AEce92De3Edee1F18E0157C05861564', // Uniswap V3 SwapRouter
   '0x2191718CD32d02B8E60BAdFFeA33E4B5DD9A0A0D', // Curve Router NG
   '0x6A000F20005980200259B80c5102003040001068', // ParaSwap / Velora Augustus v6.2
   '0xdef171fe48cf0115b1d80b88dc8eab59176fee57', // ParaSwap Augustus v5

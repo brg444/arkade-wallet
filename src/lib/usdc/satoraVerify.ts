@@ -18,7 +18,9 @@
  */
 import {
   ARKADE_HTLC_SCRIPT_VERSION_STRICT,
+  CLIENT_AGENT,
   PERMIT2_ADDRESS,
+  PROTOCOL_HEADERS,
   StrictVhtlcScript,
   buildPermit2TypedData,
   bytesToHex,
@@ -56,7 +58,7 @@ import {
   usdcConfig,
 } from './config'
 import type { UsdcSession } from './keys'
-import { SatoraSwapRejected, type ToUsdcEvmTerms, type UsdcSwapRecord } from './swaps'
+import { SatoraFundingNotSubmitted, SatoraSwapRejected, type ToUsdcEvmTerms, type UsdcSwapRecord } from './swaps'
 
 export const MIN_VHTLC_REFUND_LOCKTIME_S = 60
 export const MAX_VHTLC_REFUND_LOCKTIME_S = 7 * 24 * 60 * 60
@@ -66,8 +68,8 @@ export const MIN_EVM_REFUND_LOCKTIME_S = 60
 export const MAX_EVM_REFUND_LOCKTIME_S = 7 * 24 * 60 * 60
 /** Refuse to reveal the preimage if the EVM HTLC expires within 2 minutes. */
 export const MIN_EVM_CLAIM_MARGIN_S = 120
-/** Minimum claim payout floor relative to reviewed targetAmount (2% allows 1% DEX slippage + modest drift). */
-export const CLAIM_MIN_OUT_TOLERANCE_BPS = BigInt(200)
+/** Minimum claim payout floor relative to reviewed targetAmount (5% covers 1% DEX slippage, pool/peg spread, and brief BTC volatility while still blocking dust/drain payloads). */
+export const CLAIM_MIN_OUT_TOLERANCE_BPS = BigInt(500)
 
 const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
@@ -641,6 +643,12 @@ interface DexCalldataFundResponse {
   }
 }
 
+const satoraApiHeaders = (extra?: Record<string, string>): Record<string, string> => ({
+  'X-Lendaswap-Client': CLIENT_AGENT,
+  ...PROTOCOL_HEADERS,
+  ...extra,
+})
+
 const fetchVerifiedDexCalls = async (
   terms: ToUsdcEvmTerms,
   minPayoutFloor: bigint,
@@ -649,7 +657,7 @@ const fetchVerifiedDexCalls = async (
   const base = apiBaseUrl.replace(/\/+$/, '')
   const res = await fetch(`${base}/dex-calldata/fund`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: satoraApiHeaders({ 'content-type': 'application/json' }),
     body: JSON.stringify({
       from: { kind: 'evm', chain_id: ARBITRUM_CHAIN_ID, address: terms.lockToken },
       to: { kind: 'evm', chain_id: ARBITRUM_CHAIN_ID, address: USDC_ARBITRUM_ADDRESS },
@@ -935,7 +943,7 @@ const isAccountKernelDelegatedOnArbitrum = async (
   }
   const delegate = parseEip7702Delegation(code)
   if (delegate === null) return false
-  if (isKernelDelegation(delegate)) return true
+  if (isKernelDelegation(code)) return true
   throw new SatoraSwapRejected(`account is delegated to unexpected EIP-7702 contract ${delegate}`)
 }
 
@@ -977,135 +985,146 @@ export const fundVerifiedToArkadeSwap = async ({
   fetcher?: typeof fetch
   nowSec?: number
 }): Promise<{ txHash: string }> => {
-  const { hashLock, terms } = await client.getEvmFundingExpectation(swapId)
-  if (terms.chainId !== ARBITRUM_CHAIN_ID) {
-    throw new SatoraSwapRejected(`unexpected EVM chain ${terms.chainId}`)
-  }
-  if (terms.sourceToken.toLowerCase() !== USDC_ARBITRUM_ADDRESS.toLowerCase()) {
-    throw new SatoraSwapRejected('swap source token is not Arbitrum USDC')
-  }
-  const deployment = matchAllowedDeployment(terms.htlcAddress, terms.coordinator, terms.htlcVersion)
-  if (terms.lockToken) assertAllowedLockToken(terms.lockToken)
-
-  const { rpcUrl, satoraApiUrl } = usdcConfig()
-  const baseUrl = (satoraApiUrl ?? SATORA_DEFAULT_API_URL).replace(/\/+$/, '')
-
-  const calldataResp = await fetcher(`${baseUrl}/swap/${swapId}/swap-and-lock-calldata-permit2`)
-  if (!calldataResp.ok) {
-    const body = await calldataResp.text()
-    throw new Error(`Failed to get Permit2 funding data: ${calldataResp.status} ${body}`)
-  }
-  const serverData = (await calldataResp.json()) as Permit2CalldataServerResponse
-
-  // Always pin lock_token_address even when creation omitted wbtc_address.
-  assertAllowedLockToken(serverData.lock_token_address)
-
+  let baseUrl: string
   let checked: ReturnType<typeof checkFundingPayload>
-  try {
-    checked = checkFundingPayload(terms, hashLock, serverData, {
-      allowedCallTargets: SATORA_ARBITRUM_CALL_TARGETS,
-      maxSourceAmount,
-      maxRelayFee: BigInt(0),
-    })
-  } catch (err) {
-    throw new SatoraSwapRejected(err instanceof Error ? err.message : String(err))
-  }
-
-  const depositorAddress = normalizeAddress(session.address, 'wallet USDC address')
-  const privateKeyHex = bytesToHex(session.privateKey)
-  if (deriveEvmAddress(session.privateKey).toLowerCase() !== depositorAddress) {
-    throw new SatoraSwapRejected('USDC session key does not match account address')
-  }
-
-  const delegated = await isAccountKernelDelegatedOnArbitrum(depositorAddress, rpcUrl, fetcher)
-
-  const nonceBytes = new Uint8Array(32)
-  crypto.getRandomValues(nonceBytes)
-  const nonce = BigInt(`0x${bytesToHex(nonceBytes)}`)
-  const deadline = BigInt(nowSec + 30 * 60)
-  // HTLCErc20 v7+ names the depositor as the HTLC sender/refundAddress; v6 names the coordinator.
-  const refundAddress =
-    (checked.htlcKind ?? 'erc20') === 'erc20' && (checked.htlcVersion ?? deployment.htlcVersion) >= 7
-      ? depositorAddress
-      : checked.coordinator
-
-  const permit2TypedData = buildPermit2TypedData({
-    chainId: ARBITRUM_CHAIN_ID,
-    coordinatorAddress: checked.coordinator,
-    sourceToken: checked.sourceToken,
-    sourceAmount: checked.sourceAmount,
-    preimageHash: checked.preimageHash,
-    lockToken: checked.lockToken,
-    claimAddress: checked.claimAddress,
-    refundAddress,
-    timelock: checked.timelock,
-    callsHash: checked.callsHash,
-    nonce,
-    deadline,
-  })
-  const permit2Digest = hashTypedData({
-    domain: {
-      ...permit2TypedData.domain,
-      verifyingContract: permit2TypedData.domain.verifyingContract as `0x${string}`,
-    },
-    types: permit2TypedData.types,
-    primaryType: permit2TypedData.primaryType,
-    message: permit2TypedData.message,
-  })
-  const compactSignature = signDepositorDigest(privateKeyHex, depositorAddress, permit2Digest, delegated)
-
+  let nonce: bigint
+  let deadline: bigint
+  let compactSignature: `0x${string}`
   let eip2612Permit:
     | { signature: string; value: string; deadline: number; nonce: number }
     | { v: number; r: string; s: string; value: string; deadline: number; nonce: number }
     | undefined
 
-  if (serverData.eip2612?.supported && !serverData.eip2612.already_approved) {
-    const serverDomainSeparator = normalizeBytes32Hex(serverData.eip2612.domain_separator, 'eip2612.domain_separator')
-    if (serverDomainSeparator !== USDC_ARBITRUM_DOMAIN_SEPARATOR.toLowerCase()) {
-      throw new SatoraSwapRejected('EIP-2612 domain separator does not match Arbitrum USDC')
+  try {
+    const { hashLock, terms } = await client.getEvmFundingExpectation(swapId)
+    if (terms.chainId !== ARBITRUM_CHAIN_ID) {
+      throw new SatoraSwapRejected(`unexpected EVM chain ${terms.chainId}`)
     }
-    const permitNonce = serverData.eip2612.nonce
-    if (typeof permitNonce !== 'number' || !Number.isSafeInteger(permitNonce) || permitNonce < 0) {
-      throw new SatoraSwapRejected('invalid EIP-2612 nonce')
+    if (terms.sourceToken.toLowerCase() !== USDC_ARBITRUM_ADDRESS.toLowerCase()) {
+      throw new SatoraSwapRejected('swap source token is not Arbitrum USDC')
     }
-    // Sign a bounded EIP-2612 permit for only this swap's exact sourceAmount (never maxUint256),
-    // computed locally over Arbitrum USDC's verified EIP-712 domain.
-    const permitValue = checked.sourceAmount
-    const eip2612Digest = hashTypedData({
-      domain: USDC_PERMIT_DOMAIN,
-      types: EIP2612_PERMIT_TYPES,
-      primaryType: 'Permit',
-      message: {
-        owner: depositorAddress,
-        spender: PERMIT2_ADDRESS as `0x${string}`,
-        value: permitValue,
-        nonce: BigInt(permitNonce),
-        deadline,
-      },
+    const deployment = matchAllowedDeployment(terms.htlcAddress, terms.coordinator, terms.htlcVersion)
+    if (terms.lockToken) assertAllowedLockToken(terms.lockToken)
+
+    const { rpcUrl, satoraApiUrl } = usdcConfig()
+    baseUrl = (satoraApiUrl ?? SATORA_DEFAULT_API_URL).replace(/\/+$/, '')
+
+    const calldataResp = await fetcher(`${baseUrl}/swap/${swapId}/swap-and-lock-calldata-permit2`, {
+      headers: satoraApiHeaders(),
     })
-    if (delegated) {
-      eip2612Permit = {
-        signature: signDepositorDigest(privateKeyHex, depositorAddress, eip2612Digest, true),
-        value: permitValue.toString(),
-        deadline: Number(deadline),
-        nonce: permitNonce,
+    if (!calldataResp.ok) {
+      const body = await calldataResp.text()
+      throw new Error(`Failed to get Permit2 funding data: ${calldataResp.status} ${body}`)
+    }
+    const serverData = (await calldataResp.json()) as Permit2CalldataServerResponse
+
+    // Always pin lock_token_address even when creation omitted wbtc_address.
+    assertAllowedLockToken(serverData.lock_token_address)
+
+    try {
+      checked = checkFundingPayload(terms, hashLock, serverData, {
+        allowedCallTargets: SATORA_ARBITRUM_CALL_TARGETS,
+        maxSourceAmount,
+        maxRelayFee: BigInt(0),
+      })
+    } catch (err) {
+      throw new SatoraSwapRejected(err instanceof Error ? err.message : String(err))
+    }
+
+    const depositorAddress = normalizeAddress(session.address, 'wallet USDC address')
+    const privateKeyHex = bytesToHex(session.privateKey)
+    if (deriveEvmAddress(session.privateKey).toLowerCase() !== depositorAddress) {
+      throw new SatoraSwapRejected('USDC session key does not match account address')
+    }
+
+    const delegated = await isAccountKernelDelegatedOnArbitrum(depositorAddress, rpcUrl, fetcher)
+
+    const nonceBytes = new Uint8Array(32)
+    crypto.getRandomValues(nonceBytes)
+    nonce = BigInt(`0x${bytesToHex(nonceBytes)}`)
+    deadline = BigInt(nowSec + 30 * 60)
+    // HTLCErc20 v7+ names the depositor as the HTLC sender/refundAddress; v6 names the coordinator.
+    const refundAddress =
+      (checked.htlcKind ?? 'erc20') === 'erc20' && (checked.htlcVersion ?? deployment.htlcVersion) >= 7
+        ? depositorAddress
+        : checked.coordinator
+
+    const permit2TypedData = buildPermit2TypedData({
+      chainId: ARBITRUM_CHAIN_ID,
+      coordinatorAddress: checked.coordinator,
+      sourceToken: checked.sourceToken,
+      sourceAmount: checked.sourceAmount,
+      preimageHash: checked.preimageHash,
+      lockToken: checked.lockToken,
+      claimAddress: checked.claimAddress,
+      refundAddress,
+      timelock: checked.timelock,
+      callsHash: checked.callsHash,
+      nonce,
+      deadline,
+    })
+    const permit2Digest = hashTypedData({
+      domain: {
+        ...permit2TypedData.domain,
+        verifyingContract: permit2TypedData.domain.verifyingContract as `0x${string}`,
+      },
+      types: permit2TypedData.types,
+      primaryType: permit2TypedData.primaryType,
+      message: permit2TypedData.message,
+    })
+    compactSignature = signDepositorDigest(privateKeyHex, depositorAddress, permit2Digest, delegated)
+
+    if (serverData.eip2612?.supported && !serverData.eip2612.already_approved) {
+      const serverDomainSeparator = normalizeBytes32Hex(serverData.eip2612.domain_separator, 'eip2612.domain_separator')
+      if (serverDomainSeparator !== USDC_ARBITRUM_DOMAIN_SEPARATOR.toLowerCase()) {
+        throw new SatoraSwapRejected('EIP-2612 domain separator does not match Arbitrum USDC')
       }
-    } else {
-      const sig = signEvmDigest(privateKeyHex, eip2612Digest)
-      eip2612Permit = {
-        v: sig.v,
-        r: strip0x(sig.r),
-        s: strip0x(sig.s),
-        value: permitValue.toString(),
-        deadline: Number(deadline),
-        nonce: permitNonce,
+      const permitNonce = serverData.eip2612.nonce
+      if (typeof permitNonce !== 'number' || !Number.isSafeInteger(permitNonce) || permitNonce < 0) {
+        throw new SatoraSwapRejected('invalid EIP-2612 nonce')
+      }
+      // Sign a bounded EIP-2612 permit for only this swap's exact sourceAmount (never maxUint256),
+      // computed locally over Arbitrum USDC's verified EIP-712 domain.
+      const permitValue = checked.sourceAmount
+      const eip2612Digest = hashTypedData({
+        domain: USDC_PERMIT_DOMAIN,
+        types: EIP2612_PERMIT_TYPES,
+        primaryType: 'Permit',
+        message: {
+          owner: depositorAddress,
+          spender: PERMIT2_ADDRESS as `0x${string}`,
+          value: permitValue,
+          nonce: BigInt(permitNonce),
+          deadline,
+        },
+      })
+      if (delegated) {
+        eip2612Permit = {
+          signature: signDepositorDigest(privateKeyHex, depositorAddress, eip2612Digest, true),
+          value: permitValue.toString(),
+          deadline: Number(deadline),
+          nonce: permitNonce,
+        }
+      } else {
+        const sig = signEvmDigest(privateKeyHex, eip2612Digest)
+        eip2612Permit = {
+          v: sig.v,
+          r: strip0x(sig.r),
+          s: strip0x(sig.s),
+          value: permitValue.toString(),
+          deadline: Number(deadline),
+          nonce: permitNonce,
+        }
       }
     }
+  } catch (err) {
+    if (err instanceof SatoraSwapRejected || err instanceof SatoraFundingNotSubmitted) throw err
+    throw new SatoraFundingNotSubmitted(err instanceof Error ? err.message : String(err), err)
   }
 
   const fundResp = await fetcher(`${baseUrl}/swap/${swapId}/fund-gasless`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: satoraApiHeaders({ 'content-type': 'application/json' }),
     body: JSON.stringify({
       permit2_nonce: nonce.toString(),
       permit2_deadline: Number(deadline),

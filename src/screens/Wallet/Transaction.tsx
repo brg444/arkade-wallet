@@ -35,6 +35,8 @@ import {
   type SwapStatus,
 } from '../../lib/swapDisplay'
 import { SwapsContext } from '../../providers/swaps'
+import { UsdcContext } from '../../providers/usdc'
+import { swapPhase } from '../../lib/usdc/swaps'
 import { hapticTap } from '../../lib/haptics'
 import { useTransactionAmountDisplay } from '../../hooks/useTransactionAmountDisplay'
 import { useCorridorSendReceipt } from '../../hooks/useCorridorSendReceipt'
@@ -62,6 +64,7 @@ export default function Transaction({ embedded = false, row }: { embedded?: bool
   const { txInfo: flowTx } = useContext(FlowContext)
   const txInfo = row ?? flowTx
   const { cancelSwap, recoverSwap, swaps } = useContext(SwapsContext)
+  const { swaps: usdcSwaps } = useContext(UsdcContext)
   const { aspInfo, calcBestMarketHour } = useContext(AspContext)
   const { assetMetadataCache, isVerifiedAsset, settlePreconfirmed, vtxos, vtxoManager, wallet, svcWallet } =
     useContext(WalletContext)
@@ -79,6 +82,22 @@ export default function Transaction({ embedded = false, row }: { embedded?: bool
           ? 'recoverable'
           : 'pending'
     : undefined
+  const usdcSwapId = txInfo?.historyKey?.startsWith('usdc-swap:')
+    ? txInfo.historyKey.slice('usdc-swap:'.length)
+    : undefined
+  const liveUsdcSwap = usdcSwapId ? usdcSwaps.find((swap) => swap.id === usdcSwapId) : undefined
+  const liveUsdcSwapStatus: SwapStatus | undefined = liveUsdcSwap
+    ? (() => {
+        const phase = swapPhase(liveUsdcSwap)
+        return phase === 'complete'
+          ? 'completed'
+          : phase === 'failed'
+            ? 'failed'
+            : phase === 'refunded'
+              ? 'refunded'
+              : 'pending'
+      })()
+    : undefined
   const tx =
     txInfo && txInfo.assetSwap && liveSwap && liveSwapStatus
       ? {
@@ -92,7 +111,25 @@ export default function Transaction({ embedded = false, row }: { embedded?: bool
             fillTxid: liveSwap.spentTxid,
           },
         }
-      : txInfo
+      : txInfo && txInfo.assetSwap && liveUsdcSwap && liveUsdcSwapStatus
+        ? {
+            ...txInfo,
+            preconfirmed: liveUsdcSwapStatus === 'pending',
+            settled: liveUsdcSwapStatus !== 'pending',
+            assetSwap: {
+              ...txInfo.assetSwap,
+              status: liveUsdcSwapStatus,
+              fundingTxid:
+                liveUsdcSwap.direction === 'toUsdc'
+                  ? (liveUsdcSwap.arkadeTxid ?? txInfo.assetSwap.fundingTxid)
+                  : txInfo.assetSwap.fundingTxid,
+              fillTxid:
+                liveUsdcSwap.direction === 'toUsdc'
+                  ? (liveUsdcSwap.arkadeRefundTxid ?? txInfo.assetSwap.fillTxid)
+                  : (liveUsdcSwap.arkadeTxid ?? txInfo.assetSwap.fillTxid),
+            },
+          }
+        : txInfo
   const swapTx = tx?.type === 'swap'
   const amountDisplay = useTransactionAmountDisplay(tx)
   const corridorReceipt = useCorridorSendReceipt(tx)
@@ -148,7 +185,7 @@ export default function Transaction({ embedded = false, row }: { embedded?: bool
     }
   }, [wallet.nextRollover])
 
-  const mayOfferSettle = Boolean(tx && !tx.settled)
+  const mayOfferSettle = Boolean(tx && !tx.settled && !swapTx)
   useEffect(() => {
     if (!mayOfferSettle || !aspInfo || !svcWallet || !vtxoManager) return
     getInputsToSettle(svcWallet, vtxoManager, wallet.thresholdMs).then(({ inputs }) => {
@@ -411,7 +448,12 @@ export default function Transaction({ embedded = false, row }: { embedded?: bool
     : undefined
   const showCancelSwap = swapTx && liveSwap && (liveSwap.status === 'pending' || liveSwap.status === 'cancelling')
   const showRecoverSwap = swapTx && liveSwap?.status === 'recoverable'
-  const visibleError = (cancelFailed && !showCancelSwap) || (recoverFailed && !showRecoverSwap) ? '' : error
+  const liveUsdcSwapError =
+    liveUsdcSwap && (liveUsdcSwapStatus === 'pending' || liveUsdcSwapStatus === 'failed')
+      ? (liveUsdcSwap.error ?? '')
+      : ''
+  const actionError = (cancelFailed && !showCancelSwap) || (recoverFailed && !showRecoverSwap) ? '' : error
+  const visibleError = actionError || liveUsdcSwapError
 
   // Kept as an element, not an inline component: a new `<Body />` type on each
   // render would remount the whole subtree and make the save-contact sheet
@@ -487,6 +529,7 @@ export default function Transaction({ embedded = false, row }: { embedded?: bool
   // if server defines that UTXO transactions are not allowed,
   // don't allow settlement since it is a UTXO transaction.
   const showSettleButtons =
+    !swapTx &&
     statusPreconfirmed &&
     hasInputsToSettle &&
     utxoTxsAllowed() &&

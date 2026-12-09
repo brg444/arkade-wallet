@@ -12,12 +12,15 @@ import {
 } from '../../lib/bootCache'
 import { clearUsdcSession, setUsdcSessionFromMnemonic } from '../../lib/usdc/keys'
 import {
+  SatoraFundingNotSubmitted,
+  SatoraSwapRejected,
   beginCreatingSwap,
   endCreatingSwap,
   loadUsdcSwaps,
   saveUsdcSwap,
   type UsdcSwapRecord,
 } from '../../lib/usdc/swaps'
+import { executeSatoraSwap } from '../../lib/usdc/route'
 import { mockAspContextValue, mockWalletContextValue } from '../screens/mocks'
 
 const testMnemonic = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
@@ -29,6 +32,10 @@ const mocks = vi.hoisted(() => ({
   satoraClient: vi.fn(),
   advanceUsdcSwap: vi.fn(),
   reconcileStoredSwaps: vi.fn(),
+  createToArkadeSwap: vi.fn(),
+  createdTerms: vi.fn(),
+  fundToArkadeSwap: vi.fn(),
+  forgetUnfundedSwap: vi.fn(),
   getReceivingAddresses: vi.fn(async () => ({ offchainAddr: 'ark1me', boardingAddr: '' })),
 }))
 
@@ -45,6 +52,10 @@ vi.mock('../../lib/usdc/satora', () => ({
   satoraClient: (...args: unknown[]) => mocks.satoraClient(...args),
   advanceUsdcSwap: (...args: unknown[]) => mocks.advanceUsdcSwap(...args),
   reconcileStoredSwaps: (...args: unknown[]) => mocks.reconcileStoredSwaps(...args),
+  createToArkadeSwap: (...args: unknown[]) => mocks.createToArkadeSwap(...args),
+  createdTerms: (...args: unknown[]) => mocks.createdTerms(...args),
+  fundToArkadeSwap: (...args: unknown[]) => mocks.fundToArkadeSwap(...args),
+  forgetUnfundedSwap: (...args: unknown[]) => mocks.forgetUnfundedSwap(...args),
 }))
 
 let usdc: React.ContextType<typeof UsdcContext>
@@ -329,5 +340,79 @@ describe('UsdcProvider lifecycle and concurrency', () => {
     expect(usdc.address).toBe(usdc.session?.address)
     expect(readUsdcAddressSnapshot(pubkey, 'bitcoin')?.address).toBe(usdc.session?.address)
     expect(mocks.readUsdcBalance).toHaveBeenCalledTimes(1)
+  })
+
+  it('cleans up unfunded Satora swaps in storage and same-tab provider state when fundToArkadeSwap rejects pre-submit', async () => {
+    const created = record({ id: 'swap-rejected-1', funded: false, status: 'pending' })
+    mocks.createToArkadeSwap.mockResolvedValue(created)
+    mocks.createdTerms.mockReturnValue({ sourceAmount: 10_000_000n, targetAmount: 10_000n })
+    mocks.fundToArkadeSwap.mockRejectedValue(new SatoraSwapRejected('call 0 approves unpinned router'))
+    mocks.forgetUnfundedSwap.mockResolvedValue(undefined)
+
+    setUsdcSessionFromMnemonic(testMnemonic)
+    renderProvider()
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    await act(async () => {
+      await expect(
+        executeSatoraSwap({
+          session: usdc.session!,
+          arkServerUrl: 'https://ark.example',
+          wallet: {} as never,
+          direction: 'toArkade',
+          quote: {
+            sourceAmount: 10_000_000n,
+            targetAmount: 10_000n,
+            minSats: 1_000n,
+            maxSats: 1_000_000n,
+            feeSats: 100,
+          },
+          recordSwap: usdc.recordSwap,
+        }),
+      ).rejects.toThrow(SatoraSwapRejected)
+    })
+
+    expect(mocks.forgetUnfundedSwap).toHaveBeenCalledWith({}, 'swap-rejected-1')
+    expect(loadUsdcSwaps()).toEqual([])
+    expect(usdc.swaps).toEqual([])
+  })
+
+  it('cleans up unfunded Satora swaps when fundToArkadeSwap fails before relay submission (SatoraFundingNotSubmitted)', async () => {
+    const created = record({ id: 'swap-pre-submit-1', funded: false, status: 'pending' })
+    mocks.createToArkadeSwap.mockResolvedValue(created)
+    mocks.createdTerms.mockReturnValue({ sourceAmount: 10_000_000n, targetAmount: 10_000n })
+    mocks.fundToArkadeSwap.mockRejectedValue(new SatoraFundingNotSubmitted('Failed to get Permit2 funding data: 400'))
+    mocks.forgetUnfundedSwap.mockResolvedValue(undefined)
+
+    setUsdcSessionFromMnemonic(testMnemonic)
+    renderProvider()
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    await act(async () => {
+      await expect(
+        executeSatoraSwap({
+          session: usdc.session!,
+          arkServerUrl: 'https://ark.example',
+          wallet: {} as never,
+          direction: 'toArkade',
+          quote: {
+            sourceAmount: 10_000_000n,
+            targetAmount: 10_000n,
+            minSats: 1_000n,
+            maxSats: 1_000_000n,
+            feeSats: 100,
+          },
+          recordSwap: usdc.recordSwap,
+        }),
+      ).rejects.toThrow(SatoraFundingNotSubmitted)
+    })
+
+    expect(mocks.forgetUnfundedSwap).toHaveBeenCalledWith({}, 'swap-pre-submit-1')
+    expect(loadUsdcSwaps()).toEqual([])
+    expect(usdc.swaps).toEqual([])
   })
 })

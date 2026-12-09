@@ -231,8 +231,9 @@ export const saveUsdcSwap = (record: UsdcSwapRecord): UsdcSwapRecord[] => {
 }
 
 /**
- * Removes an unfunded swap from the local index (e.g. after `OptionIntentV2` cancel
- * finalized so no funds ever reached Satora's VHTLC). Refuses to remove a funded swap.
+ * Removes a definitely unfunded swap from the local index (e.g. rejected before
+ * Permit2 signing or broadcast, or after `OptionIntentV2` cancel finalized so no
+ * funds ever reached Satora's VHTLC). Refuses to remove a swap marked funded.
  */
 export const removeUnfundedUsdcSwap = (id: string): UsdcSwapRecord[] => {
   const stored = loadUsdcSwaps()
@@ -295,6 +296,16 @@ export class SatoraSwapRejected extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'SatoraSwapRejected'
+  }
+}
+
+/** Swap funding failed before any signature or relay submission left this wallet. Nothing was funded. */
+export class SatoraFundingNotSubmitted extends Error {
+  readonly cause?: unknown
+  constructor(message: string, cause?: unknown) {
+    super(message)
+    this.name = 'SatoraFundingNotSubmitted'
+    this.cause = cause
   }
 }
 

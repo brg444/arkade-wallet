@@ -305,7 +305,7 @@ describe('collateralAdvance Taproot Go/TS parity', () => {
 })
 
 describe('computeAllInCostDisclosure', () => {
-  it('computes all-in option + Satora drag, 2% claim abort floor, cap overflow flag, and non-loan copy', () => {
+  it('computes all-in option + Satora drag, 5% claim abort floor, cap overflow flag, and non-loan copy', () => {
     const f = buildFixture()
     const d = computeAllInCostDisclosure({
       collateralSats: f.collateralSats,
@@ -319,8 +319,8 @@ describe('computeAllInCostDisclosure', () => {
     })
     expect(d.exceedsSwapCap).toBe(false)
     expect(d.expectedUsdc).toBeCloseTo(9151.87, 1)
-    expect(d.minClaimFloorUsdc).toBeCloseTo((d.expectedUsdc ?? 0) * 0.98, 2)
-    expect(d.claimAbortCeilingBps).toBe(200)
+    expect(d.minClaimFloorUsdc).toBeCloseTo((d.expectedUsdc ?? 0) * 0.95, 2)
+    expect(d.claimAbortCeilingBps).toBe(500)
     expect(d.swapAllInDragBps).toBeGreaterThan(60)
     expect(d.swapAllInDragBps).toBeLessThan(80)
     expect(d.allInCostUsd).toBeGreaterThan(d.optionCostUsd)

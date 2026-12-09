@@ -15,6 +15,7 @@ import {
   mergeUsdcSwap,
   needsClaim,
   needsRefund,
+  removeUnfundedUsdcSwap,
   satoraWipeCount,
   saveUsdcSwap,
   storedSatoraSwapIds,
@@ -576,5 +577,113 @@ describe('advancing a USD swap', () => {
       }),
     ).rejects.toThrow(UsdcStoreWiped)
     expect(client.continueRefundedEvmSwap).not.toHaveBeenCalled()
+  })
+
+  it('removes unfunded swaps via removeUnfundedUsdcSwap while refusing to remove funded ones', () => {
+    saveUsdcSwap(makeRecord({ id: 'unfunded-1', funded: false, fundingAttempted: true }))
+    saveUsdcSwap(makeRecord({ id: 'funded-1', funded: true }))
+
+    removeUnfundedUsdcSwap('unfunded-1')
+    removeUnfundedUsdcSwap('funded-1')
+
+    expect(loadUsdcSwaps().map((swap) => swap.id)).toEqual(['funded-1'])
+  })
+
+  it('does not stamp continuation: needed when an unfunded toArkade blind-refund probe fails', async () => {
+    const recentCreatedAt = Date.now() - 10 * 60_000
+    const client = {
+      getSwap: vi.fn(async () =>
+        swapResponse({
+          direction: 'evm_to_arkade',
+          status: 'expired',
+          created_at: new Date(recentCreatedAt).toISOString(),
+        }),
+      ),
+      collabRefundEvmSwap: vi.fn(async () => {
+        throw new Error('Failed to fetch collab refund params: swap is expired')
+      }),
+    } as unknown as Client
+    const attempted = makeFundedArkadeRecord({
+      direction: 'toArkade',
+      status: 'pending',
+      funded: false,
+      fundingAttempted: true,
+      createdAt: recentCreatedAt,
+    })
+
+    await expect(advanceUsdcSwap(client, attempted, advanceOptions)).rejects.toThrow(/collab refund params/i)
+    const saved = loadUsdcSwaps()[0]
+    expect(saved.funded).toBe(false)
+    expect(saved.continuation).toBeUndefined()
+    expect(saved.refundAttempts).toBe(1)
+  })
+
+  it('immediately finalizes an expired unfunded toArkade swap past the Permit2 deadline when Satora confirms no EVM lock', async () => {
+    const oldCreatedAt = Date.now() - 45 * 60_000
+    const client = {
+      getSwap: vi.fn(async () =>
+        swapResponse({
+          direction: 'evm_to_arkade',
+          status: 'expired',
+          created_at: new Date(oldCreatedAt).toISOString(),
+        }),
+      ),
+      collabRefundEvmSwap: vi.fn(async () => {
+        throw new Error('Failed to fetch collab refund params: Swap cannot be refunded in status expired')
+      }),
+    } as unknown as Client
+    // Mirrors a pre-fix stranded record: backed off on attempt 1 with stale continuation: 'needed'.
+    const stranded = makeFundedArkadeRecord({
+      direction: 'toArkade',
+      status: 'expired',
+      funded: false,
+      fundingAttempted: true,
+      refundAttempts: 1,
+      refundAttemptAt: Date.now() - 5_000,
+      continuation: 'needed',
+      createdAt: oldCreatedAt,
+      error: 'Failed to fetch collab refund params: Swap cannot be refunded in status expired',
+    })
+
+    const { record: healed } = await advanceUsdcSwap(client, stranded, advanceOptions)
+    expect(client.collabRefundEvmSwap).toHaveBeenCalledTimes(1)
+    expect(healed.funded).toBe(false)
+    expect(healed.refundAttempts).toBe(MAX_BLIND_REFUND_ATTEMPTS)
+    expect(healed.error).toBeUndefined()
+    expect(swapPhase(healed)).toBe('failed')
+  })
+
+  it('immediately finalizes an expired unfunded HTLC v7 toArkade swap when Satora reports No active lock on erc20', async () => {
+    const oldCreatedAt = Date.now() - 45 * 60_000
+    const client = {
+      getSwap: vi.fn(async () =>
+        swapResponse({
+          direction: 'evm_to_arkade',
+          status: 'expired',
+          created_at: new Date(oldCreatedAt).toISOString(),
+        }),
+      ),
+      collabRefundEvmSwap: vi.fn(async () => {
+        throw new Error(
+          'Failed to fetch the collab refund signature: No active lock on erc20 0x6c38bf44a327bf36bfbefcedc514c0fb3fec6748 with sender 0x1db7fcfb9dc59042295e39a55853e609054bf5c2',
+        )
+      }),
+    } as unknown as Client
+    const stranded = makeFundedArkadeRecord({
+      direction: 'toArkade',
+      status: 'expired',
+      funded: false,
+      fundingAttempted: true,
+      refundAttempts: 1,
+      refundAttemptAt: Date.now() - 5_000,
+      createdAt: oldCreatedAt,
+    })
+
+    const { record: healed } = await advanceUsdcSwap(client, stranded, advanceOptions)
+    expect(client.collabRefundEvmSwap).toHaveBeenCalledTimes(1)
+    expect(healed.funded).toBe(false)
+    expect(healed.refundAttempts).toBe(MAX_BLIND_REFUND_ATTEMPTS)
+    expect(healed.error).toBeUndefined()
+    expect(swapPhase(healed)).toBe('failed')
   })
 })
