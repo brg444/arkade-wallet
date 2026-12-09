@@ -320,7 +320,9 @@ describe('UsdcAdvance screen', () => {
     expect(screen.getByTestId('collateral-advance-ltv').textContent).toMatch(/LTV.*50%/)
     expect(screen.getByTestId('collateral-advance-rate-uncapped').getAttribute('aria-checked')).toBe('true')
     expect(screen.getByTestId('collateral-advance-rate-uncapped').textContent).toMatch(/All upside[\d.]+%/)
-    expect(screen.getByTestId('collateral-advance-rate-note').textContent).toMatch(/You keep every dollar of gain/)
+    expect(screen.getByTestId('collateral-advance-rate-note').textContent).toMatch(
+      /above the settled amount comes back to you/,
+    )
     expect(screen.getByTestId('collateral-advance-lock').textContent).toMatch(/^[\d.]+ BTC\$[\d,]+\.\d{2} today$/)
     expect(screen.getByTestId('collateral-advance-settled').textContent).toMatch(
       /^\$[\d,]+\.\d{2}taken from your Bitcoin$/,
@@ -649,7 +651,7 @@ describe('UsdcAdvance screen', () => {
     expect(ltvField.textContent).toMatch(/50%/)
     fireEvent.click(ltvField)
     const sixty = await screen.findByRole('radio', { name: /60%/ })
-    expect(sixty.textContent).toMatch(/strike \$28,800/)
+    expect(sixty.textContent).toMatch(/about [\d.]+ BTC · \$[\d,]+\.\d{2}/)
     fireEvent.click(sixty)
 
     await waitFor(() => expect(screen.getByTestId('collateral-advance-ltv').textContent).toMatch(/60%/))

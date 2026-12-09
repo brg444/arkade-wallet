@@ -24,12 +24,12 @@ const copy = {
   amountLabel: 'How much do you need?',
   amountHint: 'Up to ${max} per position for now',
   ltv: 'LTV',
-  strikeAt: 'strike',
+  aboutLock: 'about {btc} · {usd}',
   term: 'Term',
   days: 'days',
   rateHeading: 'Want a lower rate? Cap your upside.',
   keepAllShort: 'All upside',
-  keepAllSub: 'You keep every dollar of gain above your strike.',
+  keepAllSub: 'Whatever your Bitcoin is worth above the settled amount comes back to you.',
   capShort: 'Cap +60%',
   capSub: 'You give up gains above',
   andLock: 'and lock',
@@ -51,7 +51,7 @@ const copy = {
   capHelpAria: 'What does capping your upside mean?',
   capHelpTitle: 'Capping your upside',
   capHelpBody:
-    'On the maturity date, every dollar Bitcoin’s price is above your strike comes back to you. A cap puts a ceiling on that: gains above the cap go to the desk, and in return you pay a lower rate and lock less Bitcoin.',
+    'At the end of the term, whatever your locked Bitcoin is worth above the amount settled at maturity comes back to you. A cap puts a ceiling on that: gains above the cap go to the desk, and in return you pay a lower rate.',
   capHelpLegendAll: 'All upside',
   capHelpLegendCap: 'Capped',
   capHelpLegendGiven: 'Given up',
@@ -60,7 +60,7 @@ const copy = {
   capHelpToday: 'today',
   capHelpAtCap: 'the cap',
   capHelpFit:
-    'A cap suits you if you don’t expect Bitcoin to rise more than 60% before maturity. Below your strike nothing comes back either way, and you keep the dollars.',
+    'A cap suits you if you don’t expect Bitcoin to rise more than 60% before maturity. If your Bitcoin ends up worth less than the settled amount, nothing comes back either way, and you keep the dollars.',
   capHelpDone: 'Got it',
 }
 
@@ -106,10 +106,23 @@ export default function Choose({ a, foot }: { a: Advance; foot: ReactNode }) {
   const receiveLabel = (mode: 'usdc' | 'btc') =>
     mode === 'usdc' ? translate(language, 'usdc.advanceDeliveryUsd') : translate(language, 'usdc.advanceDeliveryBtc')
 
+  // What each LTV would ask you to lock, scaled from the quoted amount (or from the plain dollar value
+  // before the first quote): an estimate until that LTV is quoted.
+  const lockAt = (pct: number) => {
+    const sats = requestParams
+      ? (Number(requestParams.collateralSats) * a.ltvPct) / pct
+      : a.usableTargetUsd && spot
+        ? (a.usableTargetUsd / spot / (pct / 100)) * 1e8
+        : 0
+    return sats > 0 && spot
+      ? copy.aboutLock.replace('{btc}', btc(Math.round(sats))).replace('{usd}', cents((sats / 1e8) * spot))
+      : undefined
+  }
+
   const pickerOptions: Record<Picker, { label: string; detail?: string; on: boolean; pick: () => void }[]> = {
     ltv: LTV_PRESETS.map((pct) => ({
       label: `${pct}%`,
-      detail: spot ? `${copy.strikeAt} ${whole((spot * pct) / 100)}` : undefined,
+      detail: lockAt(pct),
       on: a.ltvPct === pct,
       pick: () => a.setLtvPct(pct),
     })),
