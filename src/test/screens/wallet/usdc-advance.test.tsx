@@ -295,7 +295,7 @@ describe('UsdcAdvance screen', () => {
       },
     })
     const intro = await screen.findByTestId('dollars-intro')
-    expect(intro).toHaveTextContent('Dollars today, Bitcoin kept')
+    expect(intro).toHaveTextContent('Get dollars against your Bitcoin')
     expect(intro.textContent).not.toMatch(FORBIDDEN)
     fireEvent.click(screen.getByTestId('dollars-intro-start'))
     expect(localStorage.getItem('arkade-dollars-intro-v1')).toBe('1')
