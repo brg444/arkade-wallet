@@ -295,6 +295,16 @@ export class SatoraSwapRejected extends Error {
   }
 }
 
+/** Swap funding failed before any signature or relay submission left this wallet. Nothing was funded. */
+export class SatoraFundingNotSubmitted extends Error {
+  readonly cause?: unknown
+  constructor(message: string, cause?: unknown) {
+    super(message)
+    this.name = 'SatoraFundingNotSubmitted'
+    this.cause = cause
+  }
+}
+
 /** Empties and deletes Satora's own database. Never throws: a reset must finish. */
 export const wipeSatoraData = async (): Promise<void> => {
   wipes += 1

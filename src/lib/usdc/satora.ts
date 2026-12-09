@@ -485,7 +485,8 @@ const refundEvmSide = async (client: Client, swapId: string, swap: AnySwap): Pro
 const PERMIT2_EXPIRY_SETTLE_MS = 35 * 60_000
 
 const isDefiniteUnfundedEvmRefundError = (err: unknown): boolean =>
-  err instanceof Error && /Failed to fetch collab refund params:|No secret key found for this swap/i.test(err.message)
+  err instanceof Error &&
+  /Failed to fetch collab refund params:|No active lock on |No secret key found for this swap/i.test(err.message)
 
 /**
  * Moves one swap forward: refreshes its status, claims once Satora has locked

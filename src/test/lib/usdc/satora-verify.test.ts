@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ARKADE_HTLC_SCRIPT_VERSION_STRICT,
+  CLIENT_AGENT,
+  PROTOCOL_HEADERS,
   StrictVhtlcScript,
   bytesToHex,
   deriveEvmAddress,
@@ -13,6 +15,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { decodeFunctionData, encodeAbiParameters, encodeFunctionData, erc20Abi, keccak256, maxUint256 } from 'viem'
 import {
   ARBITRUM_CHAIN_ID,
+  KERNEL_V3_3_DELEGATE,
   SATORA_ARBITRUM_CALL_TARGETS,
   SATORA_ARBITRUM_DEPLOYMENTS,
   SATORA_ARBITRUM_LOCK_TOKENS,
@@ -29,7 +32,12 @@ import {
   verifyToUsdcVhtlc,
 } from '../../../lib/usdc/satoraVerify'
 import { createToArkadeSwap, createToUsdcSwap } from '../../../lib/usdc/satora'
-import { SatoraSwapRejected, type ToUsdcEvmTerms, type UsdcSwapRecord } from '../../../lib/usdc/swaps'
+import {
+  SatoraFundingNotSubmitted,
+  SatoraSwapRejected,
+  type ToUsdcEvmTerms,
+  type UsdcSwapRecord,
+} from '../../../lib/usdc/swaps'
 import type { UsdcSession } from '../../../lib/usdc/keys'
 
 const smartAccountMocks = vi.hoisted(() => ({
@@ -757,5 +765,116 @@ describe('Satora USD -> BTC Permit2 & creation-term pinning (#15)', () => {
     })
 
     expect(res.txHash).toBe('0xuniv3-tx')
+  })
+
+  it('sends Satora protocol headers and signs wrapped Kernel ERC-1271 signatures for EIP-7702 Kernel V3.3 accounts', async () => {
+    const nowSec = Math.floor(Date.now() / 1000)
+    const router = '0xE592427A0AEce92De3Edee1F18E0157C05861564' as const
+    const validCalls = [
+      {
+        target: USDC_ARBITRUM_ADDRESS as `0x${string}`,
+        value: BigInt(0),
+        call_data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [router, SOURCE_AMOUNT] }),
+      },
+      { target: router, value: BigInt(0), call_data: '0xc04b8d59' as `0x${string}` },
+    ]
+    const kernelBytecode = `0xef0100${KERNEL_V3_3_DELEGATE.slice(2).toLowerCase()}`
+    const seenHeaders: Record<string, Record<string, string>> = {}
+    let postedBody: Record<string, unknown> | undefined
+    const fetcher = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('swap-and-lock-calldata-permit2')) {
+        seenHeaders.permit2 = (init?.headers ?? {}) as Record<string, string>
+        return new Response(JSON.stringify(makeFundingPayload(validCalls, nowSec)), { status: 200 })
+      }
+      if (url.includes('arbitrum.io')) {
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: kernelBytecode }), { status: 200 })
+      }
+      if (url.includes('/fund-gasless')) {
+        seenHeaders.fund = (init?.headers ?? {}) as Record<string, string>
+        postedBody = JSON.parse(String(init?.body)) as Record<string, unknown>
+        return new Response(JSON.stringify({ id: 'swap-usdc-btc-1', message: 'ok', tx_hash: '0xkernel-tx' }), {
+          status: 200,
+        })
+      }
+      throw new Error(`unexpected fetch ${url}`)
+    })
+
+    const res = await fundVerifiedToArkadeSwap({
+      client: makeMockExpectationClient(nowSec),
+      session: SESSION,
+      swapId: 'swap-usdc-btc-1',
+      maxSourceAmount: SOURCE_AMOUNT,
+      fetcher: fetcher as unknown as typeof fetch,
+      nowSec,
+    })
+
+    expect(res.txHash).toBe('0xkernel-tx')
+    expect(seenHeaders.permit2).toMatchObject({ 'X-Lendaswap-Client': CLIENT_AGENT, ...PROTOCOL_HEADERS })
+    expect(seenHeaders.fund).toMatchObject({
+      'X-Lendaswap-Client': CLIENT_AGENT,
+      ...PROTOCOL_HEADERS,
+      'content-type': 'application/json',
+    })
+    // Kernel V3.3 ERC-1271 wrapped signatures are 66 bytes (0x00 sudo prefix + 65-byte ECDSA sig).
+    expect(postedBody?.permit2_signature).toMatch(/^0x00[0-9a-f]{130}$/)
+    const permit = postedBody?.eip2612_permit as { signature: string; value: string; nonce: number }
+    expect(permit.signature).toMatch(/^0x00[0-9a-f]{130}$/)
+    expect(permit.value).toBe(SOURCE_AMOUNT.toString())
+  })
+
+  it('rejects accounts delegated to an unexpected EIP-7702 contract', async () => {
+    const nowSec = Math.floor(Date.now() / 1000)
+    const router = '0xE592427A0AEce92De3Edee1F18E0157C05861564' as const
+    const validCalls = [
+      {
+        target: USDC_ARBITRUM_ADDRESS as `0x${string}`,
+        value: BigInt(0),
+        call_data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [router, SOURCE_AMOUNT] }),
+      },
+      { target: router, value: BigInt(0), call_data: '0xc04b8d59' as `0x${string}` },
+    ]
+    const fetcher = vi.fn(async (input: string | URL) => {
+      const url = String(input)
+      if (url.includes('swap-and-lock-calldata-permit2')) {
+        return new Response(JSON.stringify(makeFundingPayload(validCalls, nowSec)), { status: 200 })
+      }
+      if (url.includes('arbitrum.io')) {
+        return new Response(
+          JSON.stringify({ jsonrpc: '2.0', id: 1, result: `0xef0100${ATTACKER_ADDRESS.slice(2).toLowerCase()}` }),
+          { status: 200 },
+        )
+      }
+      throw new Error(`unexpected fetch ${url}`)
+    })
+
+    await expect(
+      fundVerifiedToArkadeSwap({
+        client: makeMockExpectationClient(nowSec),
+        session: SESSION,
+        swapId: 'swap-usdc-btc-1',
+        maxSourceAmount: SOURCE_AMOUNT,
+        fetcher: fetcher as unknown as typeof fetch,
+        nowSec,
+      }),
+    ).rejects.toThrow(SatoraSwapRejected)
+    expect(fetcher.mock.calls.some(([url]) => String(url).includes('/fund-gasless'))).toBe(false)
+  })
+
+  it('throws SatoraFundingNotSubmitted when Permit2 calldata lookup fails before relay submission', async () => {
+    const nowSec = Math.floor(Date.now() / 1000)
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ error: 'bad request' }), { status: 400 }))
+
+    await expect(
+      fundVerifiedToArkadeSwap({
+        client: makeMockExpectationClient(nowSec),
+        session: SESSION,
+        swapId: 'swap-usdc-btc-1',
+        maxSourceAmount: SOURCE_AMOUNT,
+        fetcher: fetcher as unknown as typeof fetch,
+        nowSec,
+      }),
+    ).rejects.toThrow(SatoraFundingNotSubmitted)
+    expect(fetcher).toHaveBeenCalledTimes(1)
   })
 })

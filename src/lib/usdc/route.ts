@@ -10,6 +10,7 @@ import { ARBITRUM_CHAIN_ID, SATORA_DEFAULT_API_URL, USDC_ARBITRUM_ADDRESS, usdcC
 import type { UsdcSession } from './keys'
 import type { UsdcSwapQuote, ToUsdcSwap } from './satora'
 import {
+  SatoraFundingNotSubmitted,
   SatoraSwapRejected,
   beginCreatingSwap,
   beginFunding,
@@ -265,8 +266,8 @@ export const executeSatoraSwap = async ({
     if ('vhtlcAddress' in created) arkadeTxid = await sendOffChain(wallet, created.fundSats, created.vhtlcAddress)
     else await satora.fundToArkadeSwap(client, record.id, session, quote.sourceAmount)
   } catch (err) {
-    if (err instanceof SatoraSwapRejected) {
-      // Rejected locally before any Permit2 signature or relay broadcast went out:
+    if (err instanceof SatoraSwapRejected || err instanceof SatoraFundingNotSubmitted) {
+      // Failed before any Permit2 signature or relay broadcast went out:
       // nothing left the wallet, so clean up the unfunded record instead of stranding it pending.
       removeUnfundedUsdcSwap(record.id)
       await satora.forgetUnfundedSwap(client, record.id)
