@@ -161,7 +161,7 @@ describe('Wallet screen', () => {
     expect(navigate).not.toHaveBeenCalledWith(Pages.AppAssetDetail)
   })
 
-  it('shows Earn and Protect tiles only when enabled, after Predict, each opening its own screen', async () => {
+  it('shows Earn and Protect only when enabled, after Predict, each row opening its own screen', async () => {
     const user = userEvent.setup()
     const navigate = vi.fn()
     const home = () => (
@@ -177,23 +177,23 @@ describe('Wallet screen', () => {
     )
 
     const { unmount } = render(home())
-    expect(screen.queryByTestId('home-tile-earn')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('home-tile-protect')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('home-action-earn')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('home-action-protect')).not.toBeInTheDocument()
+    expect(screen.queryByText('Do more with Bitcoin')).not.toBeInTheDocument()
     unmount()
 
     vi.stubEnv('VITE_SOVEREIGN_ENABLED', 'true')
     try {
       render(home())
-      expect(screen.getByText('Do more with Bitcoin')).toBeInTheDocument()
-      const predictTile = screen.getByTestId('home-tile-predict')
-      const earnTile = screen.getByTestId('home-tile-earn')
-      const protectTile = screen.getByTestId('home-tile-protect')
-      expect(predictTile.compareDocumentPosition(earnTile) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-      expect(earnTile.compareDocumentPosition(protectTile) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-      // an empty wallet shows each tile with what it does
-      expect(within(earnTile).getByText('Get paid today to lock Bitcoin')).toBeInTheDocument()
+      const predictRow = screen.getByTestId('home-action-predict')
+      const earnRow = screen.getByTestId('home-action-earn')
+      const protectRow = screen.getByTestId('home-action-protect')
+      expect(predictRow.compareDocumentPosition(earnRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(earnRow.compareDocumentPosition(protectRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(screen.getByText('Earn and Protect')).toBeInTheDocument()
+      expect(within(protectRow).getByText('Cover a fall in price')).toBeInTheDocument()
 
-      await user.click(protectTile)
+      await user.click(protectRow)
       expect(navigate).toHaveBeenCalledWith(Pages.Sovereign)
       expect(getEarnProtectTab()).toBe('protect')
     } finally {
@@ -244,7 +244,7 @@ describe('Wallet screen', () => {
       takeRequestedContract()
     })
 
-    it('shows the phone contracts row, reacts to live storage writes, and opens a contract on its feature', async () => {
+    it('shows open contracts as a tag on their feature, reacts to live storage writes and opens the feature', async () => {
       const user = userEvent.setup()
       const navigate = vi.fn()
       writePredictPositions('bitcoin', signer, [samplePredict({ id: 'p-action', phase: 'expired', refundable: true })])
@@ -268,9 +268,8 @@ describe('Wallet screen', () => {
         </NavigationContext.Provider>,
       )
 
-      const row = screen.getByTestId('home-contracts-row')
-      expect(row).toHaveTextContent('1 open, 1 needs you')
-      expect(row).toHaveTextContent('Action needed')
+      expect(screen.queryByTestId('home-contracts-row')).not.toBeInTheDocument()
+      expect(screen.getByTestId('home-predict-active')).toHaveTextContent('1 open')
 
       // Writing another contract updates Home live via storage subscription
       act(() => {
@@ -279,12 +278,10 @@ describe('Wallet screen', () => {
           samplePredict({ id: 'p-open' }),
         ])
       })
-      expect(screen.getByTestId('home-contracts-row')).toHaveTextContent('2 open, 1 needs you')
+      expect(screen.getByTestId('home-predict-active')).toHaveTextContent('2 open')
 
-      await user.click(screen.getByTestId('home-contracts-row'))
-      fireEvent.click(await screen.findByTestId('contract-row-predict:p-open'))
+      await user.click(screen.getByTestId('home-action-predict'))
       expect(navigate).toHaveBeenCalledWith(Pages.Predict)
-      expect(takeRequestedContract('predict')).toBe('p-open')
     })
 
     it('shows and toggles the contracts pane on desktop Home with aria-expanded', async () => {

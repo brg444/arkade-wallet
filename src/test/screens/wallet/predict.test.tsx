@@ -174,6 +174,7 @@ describe('Predict', () => {
   beforeEach(() => {
     mockDemoMode = true
     localStorage.clear()
+    localStorage.setItem('arkade-predict-intro-v1', '1')
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(openWindow * 1000)
   })
@@ -200,14 +201,26 @@ describe('Predict', () => {
     expect(navigate).toHaveBeenCalledWith(Pages.Predict)
   })
 
+  it('opens the intro on the first visit only', async () => {
+    localStorage.removeItem('arkade-predict-intro-v1')
+    const first = renderPredict()
+    expect(await screen.findByTestId('predict-intro')).toHaveTextContent('Predict Bitcoin’s next move')
+    fireEvent.click(screen.getByTestId('predict-intro-start'))
+    expect(localStorage.getItem('arkade-predict-intro-v1')).toBe('1')
+    first.unmount()
+    renderPredict()
+    expect(screen.queryByTestId('predict-intro')).not.toBeInTheDocument()
+  })
+
   it('renders Choose, the close picker and the firm price with the same figures', async () => {
     renderPredict()
     await marketLoaded()
 
     const higher = screen.getByTestId('predict-call-higher')
     expect(higher).toHaveAttribute('aria-checked', 'true')
-    const payout = higher.textContent!.match(/([\d,]+ sats) if right/)![1]!
-    expect(screen.getByTestId('predict-call-lower')).toHaveTextContent(/[\d,]+ sats if right/)
+    expect(higher).toHaveTextContent(/Higher[\d.]+×/)
+    expect(screen.getByTestId('predict-call-lower')).toHaveTextContent(/Lower[\d.]+×/)
+    const payout = screen.getByTestId('predict-call-note').textContent!.match(/([\d,]+ sats) if right/)![1]!
     expect(screen.getByTestId('predict-stake-field')).toHaveTextContent('You stake25,000 sats')
     expect(screen.getByTestId('predict-close-field')).toHaveTextContent(/Closes at\d\d:\d\d( [AP]M)? in \d:\d\d/)
     expect(screen.getByTestId('predict-lose-line')).toHaveTextContent('The 25,000 sats you stake. Never more.')
@@ -649,6 +662,7 @@ describe('Predict on a desktop window', () => {
   beforeEach(() => {
     mockDemoMode = true
     localStorage.clear()
+    localStorage.setItem('arkade-predict-intro-v1', '1')
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(openWindow * 1000)
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({

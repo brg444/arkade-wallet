@@ -1,0 +1,100 @@
+/* Phone Home: one section per feature, a live row each (as before the shared contract flow) */
+.feature-home__heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  color: var(--ink-3);
+  -webkit-tap-highlight-color: transparent;
+}
+.feature-home__heading:active {
+  opacity: 0.6;
+}
+.feature-home__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+.feature-home {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: 18px;
+  background: var(--surface);
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+.feature-home:active {
+  opacity: 0.7;
+}
+.feature-home__coin,
+.feature-home__well {
+  display: inline-flex;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+}
+.feature-home__coin {
+  background: var(--account-chart-btc);
+  color: #fff;
+  font-size: 1.1875rem;
+  font-weight: 700;
+}
+.feature-home__well {
+  background: var(--brand-tint);
+  color: var(--brand-text);
+}
+.feature-home__text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+.feature-home__title {
+  font-size: 1rem;
+  font-weight: 600;
+}
+.feature-home__line {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.feature-home__line--rotate {
+  animation: feature-home-rotate 360ms var(--ease-out);
+}
+@keyframes feature-home-rotate {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.feature-home__count {
+  flex: none;
+  color: var(--ink-3);
+  font-family: var(--font-family-mono);
+  font-size: 0.875rem;
+}
+.feature-home__chev {
+  flex: none;
+  color: var(--ink-3);
+}
+.feature-home__tag {
+  flex: none;
+  padding: 0.1875rem 0.5rem;
+  border-radius: 7px;
+  background: var(--brand-tint);
+  color: var(--brand-text);
+  font-family: var(--font-family-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}

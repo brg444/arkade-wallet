@@ -523,3 +523,63 @@ button.predict-field:active {
     display: none;
   }
 }
+
+/* Review terms: a centred title, the figure as the hero, two chips, then the tabs */
+.advance-review__title {
+  text-align: center;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.5rem;
+}
+.advance-review__hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  margin: 1rem 0 0.75rem;
+  text-align: center;
+}
+.advance-review__label {
+  color: var(--ink-3);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+.advance-review__figure {
+  font-family: var(--font-family-heading);
+  font-size: 2.25rem;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+.advance-review__meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.375rem;
+  margin-top: 0.375rem;
+}
+.advance-review__chip {
+  padding: 0.25rem 0.625rem;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+}
+.advance-review__wait {
+  margin: 1.25rem 0;
+  color: var(--ink-3);
+  font-size: 0.9375rem;
+  text-align: center;
+}
+.advance-review__details {
+  margin-top: 0.5rem;
+  color: var(--ink-3);
+  font-size: 0.8125rem;
+}
+.advance-review__details summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.advance-review .predict-ack {
+  margin-top: 1rem;
+}

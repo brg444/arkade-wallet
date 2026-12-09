@@ -19,6 +19,7 @@ import {
   useContractPane,
 } from '../../../components/Contract'
 import Header from '../../../components/Header'
+import IntroSheet, { introSeen } from '../../../components/IntroSheet'
 import Keyboard, { type KeyboardInputMode } from '../../../components/Keyboard'
 import Padded from '../../../components/Padded'
 import Glyph from '../../../icons/Glyph'
@@ -39,6 +40,24 @@ const MAINNET_PRESETS = [25_000, 50_000, 75_000, 100_000]
 const TESTNET_PRESETS = [25_000, 50_000, 100_000, 250_000]
 
 type View = { name: 'choose' } | { name: 'list' } | { name: 'track'; id: string }
+
+const PREDICT_INTRO_KEY = 'arkade-predict-intro-v1'
+
+/** Predict's first-visit sketch: the price running up to the line before the close. */
+const predictIntroArt = (
+  <svg viewBox='0 0 320 112' aria-hidden='true'>
+    <rect className='predict-chart__win' x='0' y='0' width='320' height='58' />
+    <rect className='predict-chart__ahead' x='226' y='0' width='94' height='112' />
+    <line className='predict-chart__line' x1='0' x2='320' y1='58' y2='58' />
+    <line className='predict-chart__close' x1='319.5' x2='319.5' y1='0' y2='112' />
+    <path
+      className='predict-chart__price'
+      d='M0,74 L18,68 L34,80 L52,71 L70,76 L88,60 L106,66 L124,52 L142,58 L160,47 L178,55 L196,41 L214,46 L226,38'
+    />
+    <circle className='predict-chart__halo' cx='226' cy='38' r='9' />
+    <circle className='predict-chart__dot' cx='226' cy='38' r='4.5' />
+  </svg>
+)
 
 export default function Predict() {
   const { fromFiat } = useContext(FiatContext)
@@ -69,6 +88,7 @@ export default function Predict() {
   const presets = config.profile.isMainnet ? MAINNET_PRESETS : TESTNET_PRESETS
   const [view, setView] = useState<View>({ name: 'choose' })
   const [kind, setKind] = useState<PredictKind>(2)
+  const [introOpen, setIntroOpen] = useState(() => !introSeen(PREDICT_INTRO_KEY))
   const [stakeSats, setStakeSats] = useState<bigint>(BigInt(presets[0]!))
   const [stakeOpen, setStakeOpen] = useState(false)
   const [closeOpen, setCloseOpen] = useState(false)
@@ -254,27 +274,34 @@ export default function Predict() {
               />
             </div>
             {market ? (
-              <Choice
-                cards
-                label={t('predict.sideLabel')}
-                value={kind === 2 ? 'higher' : 'lower'}
-                onChange={(side) => setKind(side === 'higher' ? 2 : 3)}
-                testIdPrefix='predict-call'
-                options={[
-                  {
-                    id: 'higher',
-                    label: t('predict.higher'),
-                    icon: 'trendUp',
-                    sub: ifRight(stakeSats, higherMultiplier),
-                  },
-                  {
-                    id: 'lower',
-                    label: t('predict.lower'),
-                    icon: 'trendDown',
-                    sub: ifRight(stakeSats, lowerMultiplier),
-                  },
-                ]}
-              />
+              <>
+                <Choice
+                  calls
+                  label={t('predict.sideLabel')}
+                  value={kind === 2 ? 'higher' : 'lower'}
+                  onChange={(side) => setKind(side === 'higher' ? 2 : 3)}
+                  testIdPrefix='predict-call'
+                  options={[
+                    {
+                      id: 'higher',
+                      label: t('predict.higher'),
+                      icon: 'trendUp',
+                      badge: higherMultiplier != null ? `${higherMultiplier.toFixed(2)}×` : undefined,
+                    },
+                    {
+                      id: 'lower',
+                      label: t('predict.lower'),
+                      icon: 'trendDown',
+                      badge: lowerMultiplier != null ? `${lowerMultiplier.toFixed(2)}×` : undefined,
+                    },
+                  ]}
+                />
+                {ifRight(stakeSats, multiplier) ? (
+                  <p className='cx-note' data-testid='predict-call-note'>
+                    {ifRight(stakeSats, multiplier)}
+                  </p>
+                ) : null}
+              </>
             ) : (
               <>
                 <div className='cx-skeleton' aria-hidden='true' />
@@ -389,6 +416,22 @@ export default function Predict() {
           setFirmOpen(false)
           setView({ name: 'track', id: pos.id })
         }}
+      />
+      <IntroSheet
+        storageKey={PREDICT_INTRO_KEY}
+        isOpen={introOpen}
+        onClose={() => setIntroOpen(false)}
+        art={predictIntroArt}
+        title={t('predict.introTitle')}
+        body={t('predict.introBody')}
+        steps={[
+          { icon: 'trendUp', title: t('predict.introPickTitle'), body: t('predict.introPick') },
+          { icon: 'layers', title: t('predict.introStakeTitle'), body: t('predict.introStake') },
+          { icon: 'clock', title: t('predict.introPaidTitle'), body: t('predict.introPaid') },
+        ]}
+        note={t('predict.introCustodyNote')}
+        start={t('predict.introStart')}
+        testId='predict-intro'
       />
     </>
   )

@@ -1,0 +1,80 @@
+/* A feature's first-visit drawer (Predict, Get dollars) */
+.intro {
+  display: flex;
+  flex-direction: column;
+}
+.intro__art svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: 0.75rem 0.75rem 0.25rem;
+  border-radius: 18px;
+  background: var(--surface);
+}
+.intro__title {
+  margin-top: 1.25rem;
+  font-family: var(--font-family-heading);
+  font-size: var(--heading-md-size);
+  font-weight: 500;
+  letter-spacing: var(--heading-md-tracking);
+  line-height: var(--heading-md-line);
+}
+.intro__body {
+  margin-top: 0.5rem;
+  color: var(--ink-2);
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
+}
+.intro__steps {
+  margin-top: 0.5rem;
+}
+.intro__step {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.intro__step:last-child {
+  border-bottom: 0;
+}
+.intro__well {
+  display: inline-flex;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--brand-tint);
+  color: var(--brand-text);
+}
+.intro__text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+.intro__step-title {
+  font-size: 1rem;
+  font-weight: 600;
+}
+.intro__note {
+  color: var(--ink-3);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+.intro__note--after {
+  margin-top: 0.75rem;
+}
+.intro__start {
+  margin-top: 1rem;
+}
+/* the art is decoration: on short screens it gives its room to the steps, so the button stays on screen */
+@media (max-height: 640px) {
+  .intro__art {
+    display: none;
+  }
+  .intro__title {
+    margin-top: 0;
+  }
+}

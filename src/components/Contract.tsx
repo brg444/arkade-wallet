@@ -128,6 +128,8 @@ interface ChoiceOption<T extends string> {
   icon?: GlyphName
   /** Cards only: what the side pays, under its name. */
   sub?: string
+  /** Calls only: a short figure beside the name, such as a rate or a multiplier. */
+  badge?: string
 }
 
 function handleRadioKeys(event: KeyboardEvent<HTMLDivElement>, count: number, onMove?: (index: number) => void) {
@@ -146,13 +148,15 @@ function handleRadioKeys(event: KeyboardEvent<HTMLDivElement>, count: number, on
   onMove?.(next)
 }
 
-/** The contract's direction: a segmented radio group, or cards that carry their own outcome. */
+/** The contract's direction: a segmented radio group, cards that carry their own outcome,
+ *  or calls (icon, name and a badge), as Get dollars' upside choice. */
 export function Choice<T extends string>({
   label,
   options,
   value,
   onChange,
   cards,
+  calls,
   testIdPrefix,
 }: {
   label: string
@@ -160,6 +164,7 @@ export function Choice<T extends string>({
   value: T
   onChange: (value: T) => void
   cards?: boolean
+  calls?: boolean
   testIdPrefix?: string
 }) {
   const activeIndex = Math.max(
@@ -168,7 +173,7 @@ export function Choice<T extends string>({
   )
   return (
     <div
-      className={cards ? 'cx-choice cx-choice--cards' : 'cx-choice'}
+      className={cards ? 'cx-choice cx-choice--cards' : calls ? 'cx-choice cx-choice--calls' : 'cx-choice'}
       role='radiogroup'
       aria-label={label}
       onKeyDown={(event) =>
@@ -191,7 +196,13 @@ export function Choice<T extends string>({
             onChange(option.id)
           }}
         >
-          {cards ? (
+          {calls ? (
+            <>
+              {option.icon ? <Glyph name={option.icon} size={18} strokeWidth={2} /> : null}
+              {option.label}
+              {option.badge ? <span className='cx-choice__badge cx-num'>{option.badge}</span> : null}
+            </>
+          ) : cards ? (
             <>
               <span className='cx-choice__head'>
                 {option.icon ? <Glyph name={option.icon} size={20} strokeWidth={2} /> : null}

@@ -11,6 +11,7 @@ import {
   type FirmPrice,
 } from '../../../components/Contract'
 import Header from '../../../components/Header'
+import IntroSheet, { introSeen } from '../../../components/IntroSheet'
 import Padded from '../../../components/Padded'
 import { useIsDesktop } from '../../../hooks/useIsDesktop'
 import Glyph from '../../../icons/Glyph'
@@ -24,6 +25,16 @@ import { useAdvance, type UsdcAdvanceOverrides } from './Advance/useAdvance'
 export type { UsdcAdvanceOverrides } from './Advance/useAdvance'
 
 const REVIEW_LABEL = 'Review terms'
+const DOLLARS_INTRO_KEY = 'arkade-dollars-intro-v1'
+
+/** Get dollars' first-visit sketch: what comes back at the end, nothing below the price and more as Bitcoin rises. */
+const dollarsIntroArt = (
+  <svg viewBox='0 0 320 112' aria-hidden='true'>
+    <line className='predict-chart__close' x1='110' x2='110' y1='0' y2='112' />
+    <path className='advance-art__all' d='M0,104 L320,104' />
+    <path className='advance-art__cap' d='M0,104 L110,104 L320,14' />
+  </svg>
+)
 
 type View = { kind: 'choose' } | { kind: 'list' } | { kind: 'track'; id: string }
 
@@ -45,6 +56,7 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
   const pane = useContractPane()
   const [view, setView] = useState<View>({ kind: 'choose' })
   const [firmOpen, setFirmOpen] = useState(false)
+  const [introOpen, setIntroOpen] = useState(() => !introSeen(DOLLARS_INTRO_KEY))
   const a = useAdvance(overrides, (id) => {
     setFirmOpen(false)
     setView({ kind: 'track', id })
@@ -159,6 +171,22 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
         confirm={req ? t('dollars.lock', { btc: btc(req.collateralSats, true) }) : t('contract.getFirmPrice')}
         onConfirm={() => void a.handleConfirm()}
         onRetry={a.refreshPreview}
+      />
+      <IntroSheet
+        storageKey={DOLLARS_INTRO_KEY}
+        isOpen={introOpen}
+        onClose={() => setIntroOpen(false)}
+        art={dollarsIntroArt}
+        title={t('dollars.introTitle')}
+        body={t('dollars.introBody')}
+        steps={[
+          { icon: 'lock', title: t('dollars.introLockTitle'), body: t('dollars.introLock') },
+          { icon: 'dollar', title: t('dollars.introDollarsTitle'), body: t('dollars.introDollars') },
+          { icon: 'clock', title: t('dollars.introEndTitle'), body: t('dollars.introEnd') },
+        ]}
+        note={t('dollars.introNote')}
+        start={t('dollars.introStart')}
+        testId='dollars-intro'
       />
     </>
   )

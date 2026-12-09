@@ -3,7 +3,7 @@ import type { DiscoveredMarket } from '@arkade-os/solver-discovery'
 import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MUTINYNET_USDT_ASSET_ID } from '../../../lib/accountAssets'
 import { openContractOnArrival } from '../../../components/Contract'
 import {
@@ -282,6 +282,25 @@ const openFirmPrice = async () => {
 }
 
 describe('UsdcAdvance screen', () => {
+  beforeEach(() => localStorage.setItem('arkade-dollars-intro-v1', '1'))
+
+  it('explains Get dollars on the first visit only', async () => {
+    localStorage.removeItem('arkade-dollars-intro-v1')
+    renderAdvance({
+      overrides: {
+        config: sampleConfig,
+        fetchDeskInfo: async () => sampleDeskInfo,
+        fetchPreviewQuote: previewAt48,
+        fetchSwapQuote: swapQuote(),
+      },
+    })
+    const intro = await screen.findByTestId('dollars-intro')
+    expect(intro).toHaveTextContent('Dollars today, Bitcoin kept')
+    expect(intro.textContent).not.toMatch(FORBIDDEN)
+    fireEvent.click(screen.getByTestId('dollars-intro-start'))
+    expect(localStorage.getItem('arkade-dollars-intro-v1')).toBe('1')
+  })
+
   it('shows Choose from the live estimate: the amount, the cap-your-upside choice, the terms and what to lock', async () => {
     const { container } = renderAdvance({
       overrides: {
@@ -329,7 +348,7 @@ describe('UsdcAdvance screen', () => {
     const sheet = screen.getByTestId('contract-firm-sheet')
     expect(screen.getByTestId('contract-firm-disclosure').textContent).not.toMatch(/What can you lose/)
     expect(sheet.textContent).toMatch(
-      /I understand I receive at least \$1,000\.00, or my Bitcoin back, and I don’t send dollars back\..*below \$24,000 none of it comes back\./,
+      /I receive at least \$1,000\.00 or my Bitcoin back\. I don’t send dollars back, and none of my locked Bitcoin comes back if Bitcoin ends at or below \$24,000 on/,
     )
     expect(screen.getByTestId('contract-firm-confirm').textContent).toMatch(/^Lock [\d.]+ BTC$/)
     expect(sheet.textContent).not.toMatch(FORBIDDEN)

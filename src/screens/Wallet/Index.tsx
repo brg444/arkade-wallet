@@ -30,7 +30,8 @@ import { useIsDesktop } from '../../hooks/useIsDesktop'
 import { usePortfolioBalanceDisplay } from '../../hooks/usePortfolioBalanceDisplay'
 import { usePortfolioFiat } from '../../hooks/usePortfolioFiat'
 import { ContractDesk, ContractList, paneButton, useContractPane } from '../../components/Contract'
-import { FeatureTiles, HomeContractsRow, useHomeContracts } from './HomeContracts'
+import { useHomeContracts } from './HomeContracts'
+import { DollarsHome, EarnProtectHome, openCount, PredictHome } from './HomeFeatures'
 import ContactsSection from './ContactsSection'
 import { readContacts } from '../../lib/contacts'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
@@ -290,12 +291,26 @@ export default function Wallet() {
           <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
             <AssetsSection />
           </WalletStaggerChild>
-          <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
-            <HomeContractsRow contracts={contracts} />
-          </WalletStaggerChild>
-          <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
-            <FeatureTiles enabled={enabled} compact={funded || contracts.rows.length > 0} />
-          </WalletStaggerChild>
+          {enabled.predict ? (
+            <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
+              <PredictHome open={openCount(contracts, 'predict')} />
+            </WalletStaggerChild>
+          ) : null}
+          {enabled.earn || enabled.protect ? (
+            <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
+              <EarnProtectHome
+                earn={enabled.earn}
+                protect={enabled.protect}
+                openEarn={openCount(contracts, 'earn')}
+                openProtect={openCount(contracts, 'protect')}
+              />
+            </WalletStaggerChild>
+          ) : null}
+          {enabled.dollars ? (
+            <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
+              <DollarsHome open={openCount(contracts, 'dollars')} />
+            </WalletStaggerChild>
+          ) : null}
         </WalletStaggerContainer>
       </Padded>
       {picker}

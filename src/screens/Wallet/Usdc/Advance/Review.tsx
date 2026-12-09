@@ -4,7 +4,6 @@ import type { FirmPrice } from '../../../../components/Contract'
 import ErrorMessage from '../../../../components/Error'
 import Figure from '../../../../components/Figure'
 import SheetModal from '../../../../components/SheetModal'
-import Glyph from '../../../../icons/Glyph'
 import { prettyDate } from '../../../../lib/format'
 import { useTranslation } from '../../../../providers/language'
 import { backAtEnd, btc } from './rows'
@@ -13,37 +12,34 @@ import type { useAdvance } from './useAdvance'
 type Advance = ReturnType<typeof useAdvance>
 type Field = [string, string]
 
-// English-only copy, as in the review drawer before the shared contract flow.
+// English-only copy for the review drawer.
 const copy = {
-  reviewHeadline: 'Lock {btc} until {date}',
+  title: 'Review terms',
   receiveAtLeast: 'You receive at least',
   receiveAbout: 'You receive about',
   receiveBitcoin: 'You receive',
-  annualCost: 'Annual cost',
-  perYear: 'a year',
-  heldFor: 'Price held for',
+  lockUntil: 'Lock {btc} until {date}',
+  perYear: '{rate}% a year',
+  heldFor: 'Price held {clock}',
   fetching: 'Asking the desk for a firm price.',
   expired: 'This price is no longer held. Ask the desk again for a fresh one.',
   freshQuote: 'Get a fresh quote',
-  ltv: 'LTV',
-  matures: 'Matures',
-  days: 'days',
-  settlement: 'Settlement at maturity',
-  surplus: 'Expected surplus',
-  totalCost: 'Total cost',
-  upside: 'Upside',
-  capAt: 'Capped at',
-  allOfIt: 'All of it',
   termsTab: 'Terms',
   maturityTab: 'At maturity',
-  ifPrice: 'What comes back if Bitcoin’s price is',
-  at: 'At',
-  nothingBack: 'Nothing, you keep the dollars',
-  know: 'You do not send dollars back. At maturity the settlement amount is paid out of your locked Bitcoin at that day’s price and the rest returns to your wallet. Below your strike, the collateral covers it and you keep the dollars.',
-  noEarlyExit: 'No margin calls during the term. You can settle early anytime from Your contracts.',
-  ack: 'I understand I don’t send dollars back. At maturity {settlement} worth of my locked Bitcoin settles this, and below {strike} none of it comes back.',
-  ackGuaranteedFloor:
-    'I understand I receive at least {target}, or my Bitcoin back, and I don’t send dollars back. At maturity {settlement} worth of my locked Bitcoin settles this, and below {strike} none of it comes back.',
+  settlement: 'Settlement at maturity',
+  totalCost: 'Total cost',
+  upside: 'Upside',
+  capAt: 'Capped at {cap}',
+  allOfIt: 'All of it',
+  marginCalls: 'Margin calls',
+  none: 'None',
+  ifPrice: 'If Bitcoin ends at',
+  nothingBack: 'Nothing comes back',
+  know: 'You never send dollars back. Below your strike nothing comes back, and you keep the dollars.',
+  howCost: 'How the cost is worked out',
+  ack: 'I don’t send dollars back, and none of my locked Bitcoin comes back if Bitcoin ends at or below {strike} on {date}.',
+  ackFloor:
+    'I receive at least {target} or my Bitcoin back. I don’t send dollars back, and none of my locked Bitcoin comes back if Bitcoin ends at or below {strike} on {date}.',
   cancel: 'Cancel',
   stage: {
     quoting: 'Asking the desk…',
@@ -59,8 +55,10 @@ const cents = (value: number) =>
   `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const whole = (value: number) => `$${Math.round(value).toLocaleString('en-US')}`
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+const fill = (template: string, values: Record<string, string>) =>
+  Object.entries(values).reduce((out, [key, value]) => out.replace(`{${key}}`, value), template)
 
-/** The review drawer: what you receive, the terms and what comes back, then the acknowledgement. */
+/** Review terms: what you receive and what you lock up top, the terms in two short tabs, then the acknowledgement. */
 export default function Review({
   a,
   price,
@@ -93,18 +91,18 @@ export default function Review({
   const d = a.disclosure
   const busy = Boolean(held?.busy)
   const spot = a.spotCents ? a.spotCents / 100 : 0
+  const date = request ? prettyDate(request.expirySec, language) : ''
 
   const termFields: Field[] =
     request && d
       ? [
-          [copy.ltv, `${a.ltvPct}%`],
-          [copy.matures, `${prettyDate(request.expirySec, language)} · ${Math.round(d.tenorDays)} ${copy.days}`],
           [copy.settlement, cents(d.strikeUsd)],
-          ...(d.expectedUsdc !== null && a.usableTargetUsd && d.expectedUsdc > a.usableTargetUsd
-            ? [[copy.surplus, cents(d.expectedUsdc - a.usableTargetUsd)] as Field]
-            : []),
           [copy.totalCost, cents(d.allInCostUsd)],
-          [copy.upside, request.limitCents > 0 ? `${copy.capAt} ${whole(request.limitCents / 100)}` : copy.allOfIt],
+          [
+            copy.upside,
+            request.limitCents > 0 ? fill(copy.capAt, { cap: whole(request.limitCents / 100) }) : copy.allOfIt,
+          ],
+          [copy.marginCalls, copy.none],
         ]
       : []
 
@@ -113,7 +111,7 @@ export default function Review({
       ? [(request.strikeCents / 100) * 0.75, spot, spot * 1.5].map((priceUsd) => {
           const back = backAtEnd(request, priceUsd)
           return [
-            `${copy.at} ${whole(priceUsd)}`,
+            `${copy.ifPrice} ${whole(priceUsd)}`,
             back > 0 ? `${btc(back)} · ${whole((back / 1e8) * priceUsd)}` : copy.nothingBack,
           ] as Field
         })
@@ -134,13 +132,14 @@ export default function Review({
 
   const ack =
     request && d
-      ? (a.promisesExactFloor && a.usableTargetUsd ? copy.ackGuaranteedFloor : copy.ack)
-          .replace('{target}', cents(a.usableTargetUsd ?? 0))
-          .replace('{settlement}', cents(d.strikeUsd))
-          .replace('{strike}', whole(request.strikeCents / 100))
+      ? fill(a.promisesExactFloor && a.usableTargetUsd ? copy.ackFloor : copy.ack, {
+          target: cents(a.usableTargetUsd ?? 0),
+          strike: whole(request.strikeCents / 100),
+          date,
+        })
       : ''
 
-  const actions =
+  const action =
     price.state === 'refused' ? (
       <Button label={price.cta} onClick={price.onCta} testId='contract-firm-refused-cta' />
     ) : price.state === 'expired' ? (
@@ -157,19 +156,10 @@ export default function Review({
 
   return (
     <SheetModal isOpen={isOpen} onClose={onClose} dismissible={!busy} labelledBy='advance-review-title'>
-      <div className='review' data-testid='contract-firm-sheet'>
-        <div className='review__who'>
-          <span className='predict-well predict-well--lg'>
-            <Glyph name='lock' size={26} strokeWidth={2} />
-          </span>
-          <h2 id='advance-review-title' className='review__destination'>
-            {request
-              ? copy.reviewHeadline
-                  .replace('{btc}', btc(request.collateralSats, true))
-                  .replace('{date}', prettyDate(request.expirySec, language))
-              : copy.fetching}
-          </h2>
-        </div>
+      <div className='review advance-review' data-testid='contract-firm-sheet'>
+        <h2 id='advance-review-title' className='advance-review__title'>
+          {copy.title}
+        </h2>
 
         {price.state === 'refused' ? (
           <div data-testid='contract-firm-refused'>
@@ -183,19 +173,30 @@ export default function Review({
             {price.error ? <ErrorMessage error text={price.error} /> : null}
           </>
         ) : price.state === 'fetching' ? (
-          <p className='predict-note' role='status'>
+          <p className='advance-review__wait' role='status'>
             {copy.fetching}
           </p>
         ) : (
           <>
-            <section className='transaction-amount-summary' aria-label={receiveLabel}>
-              <span className='transaction-amount-summary__label'>{receiveLabel}</span>
-              <span className='transaction-amount-summary__value' data-testid='contract-firm-figure'>
+            <section className='advance-review__hero' aria-label={receiveLabel}>
+              <span className='advance-review__label'>{receiveLabel}</span>
+              <span className='advance-review__figure cx-num' data-testid='contract-firm-figure'>
                 <Figure value={price.number} />
               </span>
-              <span className='transaction-amount-summary__label'>
-                {d ? `${copy.annualCost} ${d.impliedAnnualizedRatePct.toFixed(1)}% ${copy.perYear} · ` : ''}
-                {copy.heldFor} <b className='cx-num'>{clock(Math.max(0, price.secondsLeft))}</b>
+              {request ? (
+                <span className='advance-review__label'>
+                  {fill(copy.lockUntil, { btc: btc(request.collateralSats, true), date })}
+                </span>
+              ) : null}
+              <span className='advance-review__meta'>
+                {d ? (
+                  <span className='advance-review__chip cx-num'>
+                    {fill(copy.perYear, { rate: d.impliedAnnualizedRatePct.toFixed(1) })}
+                  </span>
+                ) : null}
+                <span className='advance-review__chip cx-num'>
+                  {fill(copy.heldFor, { clock: clock(Math.max(0, price.secondsLeft)) })}
+                </span>
               </span>
             </section>
 
@@ -221,17 +222,17 @@ export default function Review({
               <div className='predict-rows'>{termFields.map(fieldRow)}</div>
             </div>
             <div className='advance-pane' data-active={tab === 'maturity'}>
-              <h3 className='advance-pane-title'>{copy.ifPrice}</h3>
               <div className='predict-rows'>{maturityFields.map(fieldRow)}</div>
               <p className='advance-know'>{copy.know}</p>
               {d ? (
-                <p className='advance-know' data-testid='collateral-advance-disclosure'>
-                  {d.disclosureText}
-                </p>
+                <details className='advance-review__details'>
+                  <summary>{copy.howCost}</summary>
+                  <p className='advance-know' data-testid='collateral-advance-disclosure'>
+                    {d.disclosureText}
+                  </p>
+                </details>
               ) : null}
             </div>
-
-            <p className='predict-note'>{copy.noEarlyExit}</p>
 
             <label className='predict-ack'>
               <input
@@ -247,7 +248,7 @@ export default function Review({
         )}
 
         <div className='review__actions'>
-          {actions}
+          {action}
           <Button onClick={onClose} label={copy.cancel} clear disabled={busy} />
         </div>
       </div>
