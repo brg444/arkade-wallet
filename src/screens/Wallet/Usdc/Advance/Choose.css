@@ -583,3 +583,43 @@ button.predict-field:active {
 .advance-review .predict-ack {
   margin-top: 1rem;
 }
+
+/* The figures the choices add up to, set apart from the rows you can change */
+.advance-summary {
+  display: flex;
+  flex-direction: column;
+  margin-top: 0.5rem;
+  padding: 0.25rem 1rem;
+  border-radius: 16px;
+  background: var(--surface);
+}
+.advance-summary__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.625rem 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.advance-summary__row:last-child {
+  border-bottom: 0;
+}
+.advance-summary__label {
+  color: var(--ink-3);
+  font-size: 0.9375rem;
+}
+.advance-summary__value {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  color: var(--fg);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.advance-summary__value small {
+  color: var(--ink-3);
+  font-size: 0.8125rem;
+  font-weight: 400;
+}

@@ -321,6 +321,11 @@ describe('UsdcAdvance screen', () => {
     expect(screen.getByTestId('collateral-advance-rate-uncapped').getAttribute('aria-checked')).toBe('true')
     expect(screen.getByTestId('collateral-advance-rate-uncapped').textContent).toMatch(/All upside[\d.]+%/)
     expect(screen.getByTestId('collateral-advance-rate-note').textContent).toMatch(/You keep every dollar of gain/)
+    expect(screen.getByTestId('collateral-advance-lock').textContent).toMatch(/^[\d.]+ BTC\$[\d,]+\.\d{2} today$/)
+    expect(screen.getByTestId('collateral-advance-settled').textContent).toMatch(
+      /^\$[\d,]+\.\d{2}taken from your Bitcoin$/,
+    )
+    expect(screen.getByTestId('collateral-advance-cap').textContent).toBe('No capevery rise is yours')
     expect(container.textContent).not.toMatch(FORBIDDEN)
   })
 
@@ -588,6 +593,9 @@ describe('UsdcAdvance screen', () => {
     await waitFor(() => expect(capped.getAttribute('aria-checked')).toBe('true'))
     expect(screen.getByTestId('collateral-advance-rate-note').textContent).toMatch(
       /You give up gains above \$76,800 and lock [\d.]+ BTC less\./,
+    )
+    expect(screen.getByTestId('collateral-advance-cap').textContent).toMatch(
+      /^\$[\d,]+\.\d{2}rises past that go to the desk$/,
     )
     fireEvent.click(screen.getByTestId('collateral-advance-cap-help'))
     expect((await screen.findByTestId('collateral-advance-cap-help-sheet')).textContent).toMatch(/Capping your upside/)

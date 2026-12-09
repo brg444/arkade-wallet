@@ -37,6 +37,13 @@ const copy = {
   capUnavailable: 'The capped option is not available at this LTV.',
   receiveAs: 'Receive as',
   lock: 'Bitcoin to lock',
+  lockToday: '{usd} today',
+  settled: 'Settled at maturity',
+  settledSub: 'taken from your Bitcoin',
+  capAt: 'Upside capped at',
+  noCap: 'No cap',
+  summaryCapSub: 'rises past that go to the desk',
+  noCapSub: 'every rise is yours',
   lockVerb: 'Lock',
   receiveAtLeast: 'receive at least',
   receiveAbout: 'receive about',
@@ -57,6 +64,8 @@ const copy = {
   capHelpDone: 'Got it',
 }
 
+const cents = (value: number) =>
+  `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const whole = (value: number) => `${value < 0 ? '-' : ''}$${Math.round(Math.abs(value)).toLocaleString('en-US')}`
 const rate = (pct: number) => `${pct.toFixed(1)}%`
 
@@ -268,10 +277,37 @@ export default function Choose({ a, foot }: { a: Advance; foot: ReactNode }) {
                     'collateral-advance-term',
                   )}
                   {pickerRow('receive', copy.receiveAs, receiveLabel(a.payoutMode), 'collateral-advance-receive')}
-                  <div className='predict-field'>
-                    <span className='predict-field__label'>{copy.lock}</span>
-                    <span className='predict-field__value'>
+                </div>
+                {/* What the choices above add up to: the Bitcoin locked in dollars, what is settled
+                    from it at maturity, and the most it can be worth to you */}
+                <div className='advance-summary' data-testid='collateral-advance-summary'>
+                  <div className='advance-summary__row'>
+                    <span className='advance-summary__label'>{copy.lock}</span>
+                    <span className='advance-summary__value' data-testid='collateral-advance-lock'>
                       {requestParams ? btc(requestParams.collateralSats) : '—'}
+                      {requestParams && spot ? (
+                        <small>{copy.lockToday.replace('{usd}', cents(collateralUsd(requestParams)))}</small>
+                      ) : null}
+                    </span>
+                  </div>
+                  <div className='advance-summary__row'>
+                    <span className='advance-summary__label'>{copy.settled}</span>
+                    <span className='advance-summary__value' data-testid='collateral-advance-settled'>
+                      {disclosure ? cents(disclosure.strikeUsd) : '—'}
+                      {disclosure ? <small>{copy.settledSub}</small> : null}
+                    </span>
+                  </div>
+                  <div className='advance-summary__row'>
+                    <span className='advance-summary__label'>{copy.capAt}</span>
+                    <span className='advance-summary__value' data-testid='collateral-advance-cap'>
+                      {requestParams
+                        ? requestParams.limitCents > 0 && spot
+                          ? cents((collateralUsd(requestParams) * requestParams.limitCents) / 100 / spot)
+                          : copy.noCap
+                        : '—'}
+                      {requestParams ? (
+                        <small>{requestParams.limitCents > 0 ? copy.summaryCapSub : copy.noCapSub}</small>
+                      ) : null}
                     </span>
                   </div>
                 </div>
