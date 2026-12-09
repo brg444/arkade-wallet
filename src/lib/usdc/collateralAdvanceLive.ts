@@ -410,18 +410,105 @@ export const inspectCollateralAdvanceChainState = async (
   position: Pick<
     CollateralAdvancePositionRecord,
     'intentPkScriptHex' | 'vaultPkScriptHex' | 'userPkScriptHex' | 'collateralSats'
-  >,
+  > & { writerPkScriptHex?: string },
   indexer: CollateralIndexerLike,
 ): Promise<CollateralAdvanceChainState> => {
   const collateral = BigInt(position.collateralSats)
   const vaultScript = position.vaultPkScriptHex.toLowerCase()
   const intentScript = position.intentPkScriptHex.toLowerCase()
   const userScript = position.userPkScriptHex.toLowerCase()
+  const writerScript = position.writerPkScriptHex?.toLowerCase()
 
   const vaultVtxos = await getAllScriptVtxos(indexer, vaultScript)
-  const vaultMatch = vaultVtxos.find((c) => BigInt(c.value) >= collateral && cleanTxid(c.txid))
-  if (vaultMatch) {
-    return { state: 'filled', fillTxid: cleanTxid(vaultMatch.txid) }
+  const matchingVaults = vaultVtxos.filter((c) => BigInt(c.value) >= collateral && Boolean(cleanTxid(c.txid)))
+
+  // Any live unspent vault coin means the vault is still open (covers reboarded vaults).
+  const liveVault = matchingVaults.find((c) => !isCoinSpentLike(c) && !c.isSwept && !c.isUnrolled)
+  if (liveVault) {
+    return { state: 'filled', fillTxid: cleanTxid(liveVault.txid) }
+  }
+
+  const spentVaults = matchingVaults.filter((c) => isCoinSpentLike(c))
+  if (spentVaults.length > 0) {
+    const spentVaultTxids = new Set(spentVaults.map((c) => cleanTxid(c.txid)))
+    const fillTxid = cleanTxid(spentVaults[0]!.txid)
+    const virtualIds: string[] = []
+    const settledByIds: string[] = []
+    const seen = new Set<string>()
+    const pushId = (list: string[], raw: string | undefined) => {
+      const id = cleanTxid(raw)
+      if (!id || seen.has(id)) return
+      seen.add(id)
+      list.push(id)
+    }
+    for (const c of spentVaults) pushId(virtualIds, c.arkTxId)
+    for (const c of spentVaults) pushId(virtualIds, c.spentBy)
+    for (const c of spentVaults) pushId(settledByIds, c.settledBy)
+
+    if (virtualIds.length > 0) {
+      const txPage = await indexer.getVirtualTxs(virtualIds).catch(() => ({ txs: [] }))
+      let settledTxid = ''
+      let settledUserPayout: bigint | undefined
+      for (const raw of txPage.txs ?? []) {
+        let tx: Transaction
+        try {
+          tx = Transaction.fromPSBT(base64.decode(raw))
+        } catch {
+          continue
+        }
+        const txid = tx.id.toLowerCase()
+        let toVault = BigInt(0)
+        let toUser = BigInt(0)
+        let toWriter = BigInt(0)
+        let hasNonZeroOutput = false
+        for (let i = 0; i < tx.outputsLength; i++) {
+          const out = tx.getOutput(i)
+          if (!out.script || out.amount === undefined) continue
+          if (out.amount > BigInt(0)) hasNonZeroOutput = true
+          const outScript = bytesToHex(out.script).toLowerCase()
+          if (outScript === vaultScript) toVault += out.amount
+          if (outScript === userScript) toUser += out.amount
+          if (writerScript && outScript === writerScript) toWriter += out.amount
+        }
+        // A spend that recreates the vault coin is a reboard/renewal unless that renewed coin was also spent.
+        if (toVault >= collateral) {
+          if (!spentVaultTxids.has(txid)) {
+            return { state: 'filled', fillTxid: txid }
+          }
+          continue
+        }
+        const verifiedRecipient = writerScript
+          ? toUser > BigInt(0) || toWriter > BigInt(0)
+          : toUser > BigInt(0) || hasNonZeroOutput
+        if (!settledTxid && verifiedRecipient) {
+          settledTxid = txid
+          if (toUser > BigInt(0) || Boolean(writerScript)) {
+            settledUserPayout = toUser
+          }
+        }
+      }
+      if (settledTxid) {
+        return {
+          state: 'settled',
+          fillTxid,
+          settleTxid: settledTxid,
+          ...(settledUserPayout !== undefined ? { settlePayoutSats: settledUserPayout.toString() } : {}),
+        }
+      }
+    }
+
+    const allSpendIds = [...virtualIds, ...settledByIds]
+    const fallbackSettleTxid = allSpendIds.find((id) => !spentVaultTxids.has(id)) ?? allSpendIds[0] ?? ''
+    return {
+      state: 'settled',
+      fillTxid,
+      settleTxid: fallbackSettleTxid,
+    }
+  }
+
+  // Vault coin exists (e.g. swept or unrolled) without a spend tx — keep filled rather than falling through to intent.
+  if (matchingVaults.length > 0) {
+    return { state: 'filled', fillTxid: cleanTxid(matchingVaults[0]!.txid) }
   }
 
   const allIntentVtxos = await getAllScriptVtxos(indexer, intentScript)
@@ -514,17 +601,20 @@ export const waitForCollateralAdvanceFillLive = async (
     intentPkScriptHex: verified.intentPkScriptHex,
     vaultPkScriptHex: verified.vaultPkScriptHex,
     userPkScriptHex: verified.userPkScriptHex,
+    writerPkScriptHex: verified.writerPkScriptHex,
     collateralSats: verified.collateralSats.toString(),
   }
 
   for (;;) {
     const chain = await inspectCollateralAdvanceChainState(probe, indexer)
-    if (chain.state === 'filled') return { status: 'filled', fillTxid: chain.fillTxid }
+    if (chain.state === 'filled' || chain.state === 'settled') return { status: 'filled', fillTxid: chain.fillTxid }
     if (chain.state === 'intent_cancelled') return { status: 'expired' }
     if (nowSec() >= verified.quote.deadline + FILL_DEADLINE_GRACE_S) {
       // One final check past deadline before declaring expired.
       const finalChain = await inspectCollateralAdvanceChainState(probe, indexer)
-      if (finalChain.state === 'filled') return { status: 'filled', fillTxid: finalChain.fillTxid }
+      if (finalChain.state === 'filled' || finalChain.state === 'settled') {
+        return { status: 'filled', fillTxid: finalChain.fillTxid }
+      }
       return { status: 'expired' }
     }
     await sleep(pollMs)
@@ -628,7 +718,7 @@ export const cancelCollateralAdvanceIntentLive = async (
   if (coins.length === 0) {
     const chain = await inspectCollateralAdvanceChainState(position, indexer)
     if (chain.state === 'intent_cancelled') return chain.cancelTxid
-    if (chain.state === 'filled') {
+    if (chain.state === 'filled' || chain.state === 'settled') {
       throw new Error(`Intent already filled by desk (${chain.fillTxid}); reconcile instead of cancelling`)
     }
     throw new Error('No refundable intent coin found to cancel')
@@ -894,7 +984,7 @@ export const runLiveCollateralAdvance = async (input: {
     input.deps?.indexer ?? (new RestIndexerProvider(input.arkServerUrl) as unknown as CollateralIndexerLike)
   const nowSec = input.deps?.nowSec ?? (() => Math.floor(Date.now() / 1000))
   const persistPosition = (record: CollateralAdvancePositionRecord) => {
-    saveCollateralAdvancePosition(record)
+    saveCollateralAdvancePosition(record, nowSec())
     input.recordPosition?.(record)
   }
 
@@ -1046,7 +1136,7 @@ export const reconcileLiveCollateralAdvance = async (input: {
     input.deps?.indexer ?? (new RestIndexerProvider(input.arkServerUrl) as unknown as CollateralIndexerLike)
 
   const persistPosition = (record: CollateralAdvancePositionRecord) => {
-    saveCollateralAdvancePosition(record)
+    saveCollateralAdvancePosition(record, nowSec)
     input.recordPosition?.(record)
   }
 

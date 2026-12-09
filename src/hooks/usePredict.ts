@@ -505,6 +505,10 @@ export function usePredict(): UsePredictResult {
 
   const cancelPosition = useCallback(
     async (pos: PredictPosition) => {
+      const latest = positionsRef.current.find((p) => p.id === pos.id)
+      if (pos.phase !== 'expired' || (latest && latest.phase !== 'expired')) {
+        throw new Error('Only expired predictions can be cancelled')
+      }
       const { txid } = await engine.cancelPosition(pos)
       const next: PredictPosition = { ...pos, phase: 'refunded', refundable: false, closeTxid: txid }
       savePosition(next)

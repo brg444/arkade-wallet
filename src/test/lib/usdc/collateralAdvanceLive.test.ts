@@ -44,6 +44,7 @@ import {
   MAX_STORED_POSITIONS,
   clearCollateralAdvancePositions,
   loadCollateralAdvancePositions,
+  needsCollateralAdvanceReconcile,
   saveCollateralAdvancePosition,
 } from '../../../lib/usdc/collateralAdvanceStorage'
 import {
@@ -846,5 +847,224 @@ describe('collateralAdvanceLive adapters', () => {
       },
     })
     expect(sentIndicative).toBe(true)
+  })
+
+  it('inspects maturity-settled vaults (split payout, zero user payout, reboards, and batch settledBy)', async () => {
+    const f = buildLiveFixture()
+    const vaultTxid1 = '77'.repeat(32)
+
+    // 1. Maturity settlement paying user 40% and writer 60%
+    const splitTx = new Transaction({ version: 3 })
+    splitTx.addOutput({ script: hexToBytes(f.userPkScriptHex), amount: BigInt(40_000_000) })
+    splitTx.addOutput({ script: hexToBytes(f.position.writerPkScriptHex), amount: BigInt(60_000_000) })
+    const splitPsbtB64 = base64.encode(splitTx.toPSBT())
+    const splitIndexer: CollateralIndexerLike = {
+      getVtxos: async ({ scripts }) =>
+        scripts[0] === f.vaultPkScriptHex
+          ? {
+              vtxos: [
+                {
+                  txid: vaultTxid1,
+                  vout: 0,
+                  value: Number(f.collateralSats),
+                  isSpent: true,
+                  arkTxId: splitTx.id,
+                },
+              ],
+            }
+          : { vtxos: [] },
+      getVirtualTxs: async () => ({ txs: [splitPsbtB64] }),
+    }
+    expect(await inspectCollateralAdvanceChainState(f.position, splitIndexer)).toEqual({
+      state: 'settled',
+      fillTxid: vaultTxid1,
+      settleTxid: splitTx.id.toLowerCase(),
+      settlePayoutSats: '40000000',
+    })
+
+    // 2. Maturity settlement at/below strike: 100% to writer, 0 sats to user
+    const writerOnlyTx = new Transaction({ version: 3 })
+    writerOnlyTx.addOutput({ script: hexToBytes(f.position.writerPkScriptHex), amount: f.collateralSats })
+    const writerOnlyIndexer: CollateralIndexerLike = {
+      getVtxos: async ({ scripts }) =>
+        scripts[0] === f.vaultPkScriptHex
+          ? {
+              vtxos: [
+                {
+                  txid: vaultTxid1,
+                  vout: 0,
+                  value: Number(f.collateralSats),
+                  isSpent: true,
+                  spentBy: writerOnlyTx.id,
+                },
+              ],
+            }
+          : { vtxos: [] },
+      getVirtualTxs: async () => ({ txs: [base64.encode(writerOnlyTx.toPSBT())] }),
+    }
+    expect(await inspectCollateralAdvanceChainState(f.position, writerOnlyIndexer)).toEqual({
+      state: 'settled',
+      fillTxid: vaultTxid1,
+      settleTxid: writerOnlyTx.id.toLowerCase(),
+      settlePayoutSats: '0',
+    })
+
+    // 3. Reboarded vault: live renewed coin stays filled even though original vault coin is spent
+    const reboardTx = new Transaction({ version: 3 })
+    reboardTx.addOutput({ script: hexToBytes(f.vaultPkScriptHex), amount: f.collateralSats })
+    const reboardTxid = reboardTx.id.toLowerCase()
+    const liveReboardIndexer: CollateralIndexerLike = {
+      getVtxos: async ({ scripts }) =>
+        scripts[0] === f.vaultPkScriptHex
+          ? {
+              vtxos: [
+                { txid: vaultTxid1, vout: 0, value: Number(f.collateralSats), isSpent: true, spentBy: reboardTxid },
+                { txid: reboardTxid, vout: 0, value: Number(f.collateralSats), isSpent: false },
+              ],
+            }
+          : { vtxos: [] },
+      getVirtualTxs: async () => ({ txs: [] }),
+    }
+    expect(await inspectCollateralAdvanceChainState(f.position, liveReboardIndexer)).toEqual({
+      state: 'filled',
+      fillTxid: reboardTxid,
+    })
+
+    // 4. Reboard in flight (new coin not yet listed in getVtxos, but spending PSBT pays vaultPkScriptHex)
+    const lagReboardIndexer: CollateralIndexerLike = {
+      getVtxos: async ({ scripts }) =>
+        scripts[0] === f.vaultPkScriptHex
+          ? {
+              vtxos: [
+                { txid: vaultTxid1, vout: 0, value: Number(f.collateralSats), isSpent: true, spentBy: reboardTxid },
+              ],
+            }
+          : { vtxos: [] },
+      getVirtualTxs: async () => ({ txs: [base64.encode(reboardTx.toPSBT())] }),
+    }
+    expect(await inspectCollateralAdvanceChainState(f.position, lagReboardIndexer)).toEqual({
+      state: 'filled',
+      fillTxid: reboardTxid,
+    })
+
+    // 5. Reboarded-then-settled vault chain (tx1 -> reboardTx -> splitTx) resolves settled
+    const reboardThenSettledIndexer: CollateralIndexerLike = {
+      getVtxos: async ({ scripts }) =>
+        scripts[0] === f.vaultPkScriptHex
+          ? {
+              vtxos: [
+                { txid: vaultTxid1, vout: 0, value: Number(f.collateralSats), isSpent: true, spentBy: reboardTxid },
+                { txid: reboardTxid, vout: 0, value: Number(f.collateralSats), isSpent: true, arkTxId: splitTx.id },
+              ],
+            }
+          : { vtxos: [] },
+      getVirtualTxs: async () => ({ txs: [base64.encode(reboardTx.toPSBT()), splitPsbtB64] }),
+    }
+    expect(await inspectCollateralAdvanceChainState(f.position, reboardThenSettledIndexer)).toEqual({
+      state: 'settled',
+      fillTxid: vaultTxid1,
+      settleTxid: splitTx.id.toLowerCase(),
+      settlePayoutSats: '40000000',
+    })
+
+    // 6. Batch commitment settledBy fallback without virtual tx details omits settlePayoutSats instead of faking 0
+    const batchCommitTxid = '88'.repeat(32)
+    const batchSettledIndexer: CollateralIndexerLike = {
+      getVtxos: async ({ scripts }) =>
+        scripts[0] === f.vaultPkScriptHex
+          ? {
+              vtxos: [
+                {
+                  txid: vaultTxid1,
+                  vout: 0,
+                  value: Number(f.collateralSats),
+                  isSpent: true,
+                  settledBy: batchCommitTxid,
+                },
+              ],
+            }
+          : { vtxos: [] },
+      getVirtualTxs: async () => ({ txs: [] }),
+    }
+    expect(await inspectCollateralAdvanceChainState(f.position, batchSettledIndexer)).toEqual({
+      state: 'settled',
+      fillTxid: vaultTxid1,
+      settleTxid: batchCommitTxid,
+    })
+  })
+
+  it('reconciles mature filled positions live and enforces terminal storage rules for settled records', async () => {
+    const f = buildLiveFixture()
+    const fillTxid = '77'.repeat(32)
+    const filledPos: CollateralAdvancePositionRecord = {
+      ...f.position,
+      status: 'filled',
+      fillTxid,
+    }
+    saveCollateralAdvancePosition(filledPos, f.nowSec)
+
+    // Before expiry: does not need reconcile; at/after expiry: needs reconcile
+    expect(needsCollateralAdvanceReconcile(filledPos, filledPos.expiry - 1)).toBe(false)
+    expect(needsCollateralAdvanceReconcile(filledPos, filledPos.expiry)).toBe(true)
+
+    const settleTx = new Transaction({ version: 3 })
+    settleTx.addOutput({ script: hexToBytes(f.userPkScriptHex), amount: BigInt(35_000_000) })
+    settleTx.addOutput({ script: hexToBytes(f.position.writerPkScriptHex), amount: BigInt(65_000_000) })
+    const indexer: CollateralIndexerLike = {
+      getVtxos: async ({ scripts }) =>
+        scripts[0] === f.vaultPkScriptHex
+          ? {
+              vtxos: [
+                { txid: fillTxid, vout: 0, value: Number(f.collateralSats), isSpent: true, arkTxId: settleTx.id },
+              ],
+            }
+          : { vtxos: [] },
+      getVirtualTxs: async () => ({ txs: [base64.encode(settleTx.toPSBT())] }),
+    }
+
+    const settleNow = filledPos.expiry + 300
+    const recorded: CollateralAdvancePositionRecord[] = []
+    const res = await reconcileLiveCollateralAdvance({
+      position: filledPos,
+      arkServerUrl: 'https://ark.example',
+      emulatorUrl: f.config.emulatorUrl,
+      network: 'mutinynet',
+      nowSec: settleNow,
+      recordPosition: (p) => recorded.push(p),
+      deps: { indexer },
+    })
+    expect(res.status).toBe('settled')
+    expect(recorded).toHaveLength(1)
+
+    const stored = loadCollateralAdvancePositions().find((p) => p.rfqId === filledPos.rfqId)
+    expect(stored).toMatchObject({
+      status: 'settled',
+      fillTxid,
+      settleTxid: settleTx.id.toLowerCase(),
+      settlePayoutSats: '35000000',
+      settledAt: settleNow * 1000,
+    })
+    expect(needsCollateralAdvanceReconcile(stored!, settleNow)).toBe(false)
+
+    // Terminal protection: settled never regresses to filled, cancelled, or closed
+    saveCollateralAdvancePosition({ ...stored!, status: 'filled', settleTxid: undefined }, settleNow + 10)
+    saveCollateralAdvancePosition({ ...stored!, status: 'closed', closeTxid: 'aa'.repeat(32) }, settleNow + 20)
+    const afterAttempts = loadCollateralAdvancePositions().find((p) => p.rfqId === filledPos.rfqId)
+    expect(afterAttempts?.status).toBe('settled')
+    expect(afterAttempts?.settleTxid).toBe(settleTx.id.toLowerCase())
+    expect(afterAttempts?.settlePayoutSats).toBe('35000000')
+
+    // Closed never gets overwritten to settled
+    const closedPos: CollateralAdvancePositionRecord = {
+      ...f.position,
+      rfqId: 'dd'.repeat(32),
+      status: 'closed',
+      closeTxid: 'ee'.repeat(32),
+      closePayoutSats: '30000000',
+      closedAt: f.nowSec * 1000,
+    }
+    saveCollateralAdvancePosition(closedPos, f.nowSec)
+    saveCollateralAdvancePosition({ ...closedPos, status: 'settled', settleTxid: 'ff'.repeat(32) }, settleNow)
+    expect(loadCollateralAdvancePositions().find((p) => p.rfqId === closedPos.rfqId)?.status).toBe('closed')
   })
 })

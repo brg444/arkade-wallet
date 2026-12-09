@@ -64,6 +64,7 @@ export class CollateralAdvanceRejected extends Error {
 export type CollateralAdvancePositionStatus =
   | 'funding_attempted'
   | 'filled'
+  | 'settled'
   | 'closed'
   | 'cancelling'
   | 'cancelled'
@@ -100,6 +101,9 @@ export interface CollateralAdvancePositionRecord {
   swapId?: string
   fundingTxid?: string
   fillTxid?: string
+  settleTxid?: string
+  settlePayoutSats?: string
+  settledAt?: number
   closeTxid?: string
   closePayoutSats?: string
   closedAt?: number
@@ -1245,18 +1249,21 @@ export const executeCollateralAdvance = async (input: {
 
 export type CollateralAdvanceChainState =
   | { state: 'filled'; fillTxid: string }
+  | { state: 'settled'; fillTxid: string; settleTxid: string; settlePayoutSats?: string }
   | { state: 'intent_open' }
   | { state: 'intent_cancelled'; cancelTxid: string }
   | { state: 'unfunded' }
 
 export type ReconcileCollateralAdvanceResult =
   | { status: 'filled'; position: CollateralAdvancePositionRecord }
+  | { status: 'settled'; position: CollateralAdvancePositionRecord }
+  | { status: 'closed'; position: CollateralAdvancePositionRecord }
   | { status: 'cancelled'; position: CollateralAdvancePositionRecord; swapForgotten: boolean }
   | { status: 'pending'; position: CollateralAdvancePositionRecord }
 
 /**
  * Crash-recovery / resume path for any persisted {@link CollateralAdvancePositionRecord}
- * left in `'funding_attempted'`, `'cancelling'`, or `'recovery_needed'`.
+ * left in `'funding_attempted'`, `'cancelling'`, `'recovery_needed'`, or mature `'filled'`.
  *
  * Strictly enforces the cancel-before-forget ordering invariant: a linked Satora swap is
  * NEVER forgotten until either `OptionIntentV2` cancel has finalized or the deadline has
@@ -1274,7 +1281,34 @@ export const reconcileCollateralAdvance = async (input: {
   }
 }): Promise<ReconcileCollateralAdvanceResult> => {
   let current = input.position
-  if (current.status === 'filled') return { status: 'filled', position: current }
+  if (current.status === 'settled') return { status: 'settled', position: current }
+  if (current.status === 'closed') return { status: 'closed', position: current }
+
+  const toSettledPosition = (
+    record: CollateralAdvancePositionRecord,
+    chain: Extract<CollateralAdvanceChainState, { state: 'settled' }>,
+  ): CollateralAdvancePositionRecord => ({
+    ...record,
+    status: 'settled',
+    fillTxid: record.fillTxid ?? chain.fillTxid,
+    settleTxid: chain.settleTxid || record.settleTxid,
+    ...(chain.settlePayoutSats !== undefined ? { settlePayoutSats: chain.settlePayoutSats } : {}),
+    settledAt: record.settledAt ?? input.nowSec * 1000,
+    swapForgetPending: false,
+    error: undefined,
+    updatedAt: input.nowSec * 1000,
+  })
+
+  if (current.status === 'filled') {
+    if (input.nowSec < current.expiry) return { status: 'filled', position: current }
+    const chain = await input.inspectChainState(current)
+    if (chain.state === 'settled') {
+      current = toSettledPosition(current, chain)
+      await input.recordPosition(current)
+      return { status: 'settled', position: current }
+    }
+    return { status: 'filled', position: current }
+  }
 
   const tryForgetSwap = async (
     record: CollateralAdvancePositionRecord,
@@ -1316,6 +1350,15 @@ export const reconcileCollateralAdvance = async (input: {
   }
 
   const chain = await input.inspectChainState(current)
+  if (chain.state === 'settled') {
+    if (current.swapId && input.satora) {
+      await input.satora.markSwapFunded(current.swapId, chain.fillTxid)
+    }
+    current = toSettledPosition(current, chain)
+    await input.recordPosition(current)
+    return { status: 'settled', position: current }
+  }
+
   if (chain.state === 'filled') {
     if (current.swapId && input.satora) {
       await input.satora.markSwapFunded(current.swapId, chain.fillTxid)

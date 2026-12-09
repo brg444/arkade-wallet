@@ -692,6 +692,17 @@ describe('predict live spenders (cancel, settle, refund, reboard)', () => {
     )
   })
 
+  it('cancelLivePredictIntent refuses non-expired positions before connecting to Arkade', async () => {
+    const connect = vi.fn()
+    for (const phase of ['open', 'funded', 'filled', 'refunded', 'settled'] as const) {
+      const { position } = makeFixture({ phase, refundable: true })
+      await expect(cancelLivePredictIntent(position, profile, { connect: connect as never }), phase).rejects.toThrow(
+        /only expired/i,
+      )
+    }
+    expect(connect).not.toHaveBeenCalled()
+  })
+
   it('settleLivePredictVault enforces oracle pin, timing, unfixed handling, and submits a signed settle cospend', async () => {
     const { bound, position, expiry } = makeFixture({ phase: 'filled' })
     const oracleHex = bytesToHex(ORACLE_KEY)

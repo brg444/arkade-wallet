@@ -6,7 +6,7 @@ export const COLLATERAL_ADVANCE_POSITIONS_KEY = 'usdcCollateralAdvances'
 export const MAX_STORED_POSITIONS = 100
 
 const terminalRank = (record: CollateralAdvancePositionRecord): number => {
-  if (record.status === 'closed') return 2
+  if (record.status === 'closed' || record.status === 'settled') return 2
   if (record.status === 'filled') return 1
   if (record.status === 'cancelled' && Boolean(record.cancelTxid)) return 2
   return 0
@@ -50,8 +50,8 @@ const mergePosition = (
   next: CollateralAdvancePositionRecord,
 ): CollateralAdvancePositionRecord => {
   if (!prev) return next
-  // Never regress a proven-terminal position (`filled` may advance to `closed`; `closed` and proven
-  // `cancelled` with on-chain `cancelTxid` never regress). A cancelled-without-cancelTxid record MAY upgrade.
+  // Never regress a proven-terminal position (`filled` may advance to `settled` or `closed`; `settled`,
+  // `closed`, and proven `cancelled` with on-chain `cancelTxid` never regress). A cancelled-without-cancelTxid record MAY upgrade.
   const prevRank = terminalRank(prev)
   const nextRank = terminalRank(next)
   const keepPrevStatus = prevRank > nextRank || (prevRank === 2 && nextRank === 2 && prev.status !== next.status)
@@ -62,6 +62,9 @@ const mergePosition = (
     createdAt: prev.createdAt,
     fundingTxid: next.fundingTxid ?? prev.fundingTxid,
     fillTxid: next.fillTxid ?? prev.fillTxid,
+    settleTxid: next.settleTxid ?? prev.settleTxid,
+    settlePayoutSats: next.settlePayoutSats ?? prev.settlePayoutSats,
+    settledAt: next.settledAt ?? prev.settledAt,
     closeTxid: next.closeTxid ?? prev.closeTxid,
     closePayoutSats: next.closePayoutSats ?? prev.closePayoutSats,
     closedAt: next.closedAt ?? prev.closedAt,
@@ -76,6 +79,9 @@ export const needsCollateralAdvanceReconcile = (
   nowSec = Math.floor(Date.now() / 1000),
 ): boolean => {
   if (record.status === 'funding_attempted' || record.status === 'cancelling' || record.status === 'recovery_needed') {
+    return true
+  }
+  if (record.status === 'filled' && nowSec >= record.expiry) {
     return true
   }
   if (record.swapForgetPending) return true
