@@ -485,7 +485,9 @@ export const computeAllInCostDisclosure = (input: {
   const effectiveReceivedUsd = expectedUsdc ?? advanceSpotUsd
   const allInCostUsd = strikeUsd - effectiveReceivedUsd
   const impliedAnnualizedRatePct =
-    effectiveReceivedUsd > 0 && strikeUsd > 0 ? ((strikeUsd / effectiveReceivedUsd) ** (1 / years) - 1) * 100 : 0
+    effectiveReceivedUsd > 0 && strikeUsd > 0
+      ? ((strikeUsd - effectiveReceivedUsd) / effectiveReceivedUsd / years) * 100
+      : 0
 
   const disclosureText = swapQuote
     ? usdRail === 'arkade'

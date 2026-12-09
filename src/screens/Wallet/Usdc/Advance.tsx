@@ -69,8 +69,8 @@ export const MAX_ADVANCE_USD = 5_000
 const MIN_ADVANCE_USD = 50
 /** Extra Bitcoin sent into the USD swap so the user receives at least the amount they asked for (clears Satora's 1% slippage tolerance). */
 export const USD_TARGET_BUFFER_BPS = 150
-/** Collateral headroom covering the 10 bps payout pin applied when the firm quote is requested. */
-const COLLATERAL_HEADROOM_BPS = 15
+/** Collateral headroom covering the 10 bps payout pin applied on the Satora USD route. */
+const COLLATERAL_HEADROOM_BPS = 10
 
 // English-only copy for this screen, kept beside it until the wording is signed off.
 const copy = {
@@ -192,9 +192,10 @@ const parseUsd = (raw: string): number | undefined => {
 }
 
 const formatUsdNumber = (value: number): string =>
-  `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  `${value < 0 ? '-' : ''}$${Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
-const formatUsdWhole = (value: number): string => `$${Math.round(value).toLocaleString('en-US')}`
+const formatUsdWhole = (value: number): string =>
+  `${value < 0 ? '-' : ''}$${Math.round(Math.abs(value)).toLocaleString('en-US')}`
 
 type OptionPreview =
   | { ok: true; request: CollateralAdvanceRequestParams; disclosure: AllInCostDisclosure }
@@ -498,7 +499,9 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
             const probeAdvance = BigInt(indicative.to_amount)
             if (probeAdvance <= BigInt(0)) throw new Error(copy.outOfRange)
             const scaled = (probeCollateral * payoutSats + probeAdvance - BigInt(1)) / probeAdvance
-            let collateralSats = (scaled * BigInt(10_000 + COLLATERAL_HEADROOM_BPS) + BigInt(9_999)) / BigInt(10_000)
+            const headroomBps = promisesExactFloor ? COLLATERAL_HEADROOM_BPS : 0
+            let collateralSats =
+              headroomBps > 0 ? (scaled * BigInt(10_000 + headroomBps) + BigInt(9_999)) / BigInt(10_000) : scaled
             // Keep BTC-mode headroom within the desk's maxAdvanceCents so requesting at the cap does not trip "advance cap".
             const maxDeskAdvanceSats = (BigInt(maxAdvanceCents) * BigInt(100_000_000)) / BigInt(spotCents)
             const maxCapCollateral = (probeCollateral * maxDeskAdvanceSats) / probeAdvance
@@ -509,9 +512,11 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
               return { ok: false, message: copy.outOfRange }
             }
             const request: CollateralAdvanceRequestParams = { ...probeRequest, collateralSats }
+            const disclosedPayoutSats =
+              swapQuote !== null ? payoutSats : (collateralSats * probeAdvance) / probeCollateral
             const disclosure = computeAllInCostDisclosure({
               collateralSats,
-              payoutSats,
+              payoutSats: disclosedPayoutSats,
               strikeCents: request.strikeCents,
               limitCents: request.limitCents,
               spotCents,
@@ -564,6 +569,7 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
     maxAdvanceCents,
     maxAdvanceUsd,
     overCapText,
+    promisesExactFloor,
     minTargetUsdc,
     t,
   ])
