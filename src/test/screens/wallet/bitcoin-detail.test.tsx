@@ -54,6 +54,10 @@ describe('Bitcoin detail screen', () => {
       </ConfigContext.Provider>,
     )
 
+    // the activity list sits behind the Activity tab, with the price chart shown first
+    expect(container.querySelectorAll('.activity-row')).toHaveLength(0)
+    fireEvent.click(screen.getByRole('tab', { name: 'Activity' }))
+
     expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
     expect(container.querySelectorAll('.activity-row')).toHaveLength(2)
 

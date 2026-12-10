@@ -7,6 +7,7 @@ import Content from '../../components/Content'
 import Header from '../../components/Header'
 import Padded from '../../components/Padded'
 import { PrivacyAmount } from '../../components/PrivacyAmount'
+import SegmentedControl from '../../components/SegmentedControl'
 import SwapComingSoonSheet from '../../components/SwapComingSoonSheet'
 import HomeQuickActions from './HomeQuickActions'
 import Glyph from '../../icons/Glyph'
@@ -42,6 +43,8 @@ import { WalletContext } from '../../providers/wallet'
 import { useTranslation } from '../../providers/language'
 import { UsdcContext } from '../../providers/usdc'
 import { sendInfoForRow } from './accountSend'
+
+type AssetPane = 'price' | 'activity'
 
 const CHART_WINDOWS = [
   { label: '1H', secs: 3_600 },
@@ -86,6 +89,7 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
   const [chartInteracting, setChartInteracting] = useState(false)
   const [activityFilter, setActivityFilter] = useState<ActivityFilterValue>('all')
   const [swapSheetOpen, setSwapSheetOpen] = useState(false)
+  const [pane, setPane] = useState<AssetPane>('price')
   const chartHapticState = useRef({ lastPointTime: 0, lastTriggerTime: 0 })
 
   const selectedRow = rows.find((candidate) => candidate.assetId === assetId)
@@ -251,7 +255,7 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
   return (
     <>
       <Header text='' back />
-      <Content>
+      <Content className='asset-detail-content'>
         <Padded>
           <motion.div
             className='asset-detail-page'
@@ -265,7 +269,7 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
                   {tokenLogoTicker ? (
                     <TokenLogo ticker={tokenLogoTicker} />
                   ) : (
-                    <AssetAvatar icon={row.icon} name={rowName} ticker={row.ticker} size={60} />
+                    <AssetAvatar icon={row.icon} name={rowName} ticker={row.ticker} size={40} />
                   )}
                 </span>
                 <div>
@@ -294,6 +298,132 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
                   <DeltaBadge value={chartDelta} />
                 ) : null}
               </motion.div>
+              <p className='asset-detail-holding-line'>
+                <span className='sr-only'>{t('common.balance')}</span>
+                <PrivacyAmount masked={maskedBalance}>
+                  <span className='asset-detail-holding-amount'>{formattedBalance}</span>
+                </PrivacyAmount>
+                <span className='asset-detail-holding-sep' aria-hidden='true'>
+                  ·
+                </span>
+                <span className='sr-only'>{t('common.value')}</span>
+                {formattedFiat === undefined || fiatValue === undefined ? (
+                  t('accounts.valueUnavailable')
+                ) : (
+                  <PrivacyAmount masked={prettyFiatHide(fiatValue, marketFiat, { bitcoinUnit })}>
+                    {formattedFiat}
+                  </PrivacyAmount>
+                )}
+              </p>
+            </motion.section>
+
+            <motion.section className='asset-detail-panel' variants={prefersReduced ? undefined : walletLoadInChild}>
+              <SegmentedControl
+                options={['price', 'activity']}
+                selected={pane}
+                onChange={(value) => {
+                  hapticSubtle()
+                  setPane(value as AssetPane)
+                }}
+                getLabel={(value) => (value === 'price' ? t('accounts.price') : t('wallet.activity'))}
+              />
+              {pane === 'price' ? (
+                <div className='asset-detail-chart-section'>
+                  <div
+                    className='asset-detail-chart'
+                    onPointerDown={() => {
+                      if (!canRenderChart) return
+                      setChartScrubbing(true)
+                      handleChartPress()
+                    }}
+                    onPointerEnter={() => {
+                      if (canRenderChart) setChartScrubbing(true)
+                    }}
+                    onPointerLeave={() => setChartScrubbing(false)}
+                    onPointerUp={() => setChartScrubbing(false)}
+                    onPointerCancel={() => setChartScrubbing(false)}
+                  >
+                    {canRenderChart ? (
+                      <Liveline
+                        data={chartDisplayData}
+                        value={chartDisplayData.at(-1)?.value ?? chartUnitPrice}
+                        color={chartColor}
+                        theme={chartTheme}
+                        window={livelineWindow}
+                        badge={false}
+                        badgeTail
+                        badgeVariant='minimal'
+                        formatValue={(value) => prettyFiatAmount(value, marketFiat, { bitcoinUnit })}
+                        formatTime={prettyChartDateTime}
+                        grid={false}
+                        paused={chartInteracting}
+                        pulse={false}
+                        scrub={!prefersReduced}
+                        momentum={false}
+                        fill={false}
+                        showValue={false}
+                        valueMomentumColor={false}
+                        degen={false}
+                        exaggerate={false}
+                        lineWidth={2}
+                        tooltipY={-18}
+                        padding={{ top: 28, right: 32, bottom: 8, left: 12 }}
+                        lerpSpeed={prefersReduced ? 1 : 0.1}
+                        onHover={(point) => {
+                          setChartScrubbing(Boolean(point))
+                          handleChartHover(point)
+                        }}
+                        cursor='default'
+                      />
+                    ) : (
+                      <div className='asset-detail-chart-fallback' role='status'>
+                        {marketChart.status === 'loading'
+                          ? t('accounts.loadingPriceHistory')
+                          : t('accounts.priceHistoryUnavailable')}
+                      </div>
+                    )}
+                  </div>
+                  <div className='asset-detail-range-tabs' role='tablist' aria-label={t('accounts.priceChartRange')}>
+                    {CHART_WINDOWS.map((option) => (
+                      <motion.button
+                        key={option.label}
+                        type='button'
+                        role='tab'
+                        aria-selected={chartWindow === option.secs}
+                        className='asset-detail-range-tab'
+                        onClick={() => {
+                          hapticSubtle()
+                          setChartWindow(option.secs)
+                        }}
+                        whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                        transition={{ duration: 0.14 }}
+                      >
+                        {option.label === 'All' ? t('common.all') : option.label}
+                      </motion.button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className='asset-detail-activity' role='tabpanel' aria-label={t('wallet.recentActivity')}>
+                  {hasAssetSwaps ? <ActivityFilter value={activityFilter} onChange={setActivityFilter} /> : null}
+                  <AnimatePresence mode='wait' initial={false}>
+                    <motion.div
+                      key={activeActivityFilter}
+                      initial={prefersReduced ? false : { opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={prefersReduced ? undefined : { opacity: 0, y: 2 }}
+                      transition={prefersReduced ? { duration: 0 } : { duration: 0.16, ease: EASE_OUT_QUINT_TUPLE }}
+                    >
+                      <TransactionsList
+                        mode='static'
+                        assetIdFilter={activityAssetFilter}
+                        typeFilter={activeActivityFilter === 'swaps' ? 'swap' : undefined}
+                        limit={5}
+                      />
+                    </motion.div>
+                  </AnimatePresence>
+                </div>
+              )}
             </motion.section>
 
             <motion.div className='asset-detail-actions' variants={prefersReduced ? undefined : walletLoadInChild}>
@@ -303,146 +433,24 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
                 receiveDisabled={!isBitcoin && !sourceAssetId}
                 sendDisabled={rawBalance === BigInt(0) || (!isBitcoin && !sendAccount && !sourceAssetId)}
               />
-              <button type='button' onClick={handleSwap} className='home-section-action asset-detail-swap'>
-                <Glyph name='swap' size={17} strokeWidth={2} />
-                {t('wallet.swap')}
-              </button>
-              {showAdvanceAction ? (
-                <button
-                  type='button'
-                  onClick={handleAdvance}
-                  className='home-section-action asset-detail-swap'
-                  data-testid='asset-detail-advance'
-                >
-                  {t('usdc.advanceTitle')}
+              <div className='asset-detail-more'>
+                <button type='button' onClick={handleSwap} className='home-section-action asset-detail-swap'>
+                  <Glyph name='swap' size={17} strokeWidth={2} />
+                  {t('wallet.swap')}
                 </button>
-              ) : null}
-            </motion.div>
-
-            <motion.section
-              className='asset-detail-chart-section'
-              variants={prefersReduced ? undefined : walletLoadInChild}
-            >
-              <div
-                className='asset-detail-chart'
-                onPointerDown={() => {
-                  if (!canRenderChart) return
-                  setChartScrubbing(true)
-                  handleChartPress()
-                }}
-                onPointerEnter={() => {
-                  if (canRenderChart) setChartScrubbing(true)
-                }}
-                onPointerLeave={() => setChartScrubbing(false)}
-                onPointerUp={() => setChartScrubbing(false)}
-                onPointerCancel={() => setChartScrubbing(false)}
-              >
-                {canRenderChart ? (
-                  <Liveline
-                    data={chartDisplayData}
-                    value={chartDisplayData.at(-1)?.value ?? chartUnitPrice}
-                    color={chartColor}
-                    theme={chartTheme}
-                    window={livelineWindow}
-                    badge={false}
-                    badgeTail
-                    badgeVariant='minimal'
-                    formatValue={(value) => prettyFiatAmount(value, marketFiat, { bitcoinUnit })}
-                    formatTime={prettyChartDateTime}
-                    grid={false}
-                    paused={chartInteracting}
-                    pulse={false}
-                    scrub={!prefersReduced}
-                    momentum={false}
-                    fill={false}
-                    showValue={false}
-                    valueMomentumColor={false}
-                    degen={false}
-                    exaggerate={false}
-                    lineWidth={2}
-                    tooltipY={-18}
-                    padding={{ top: 28, right: 32, bottom: 8, left: 12 }}
-                    lerpSpeed={prefersReduced ? 1 : 0.1}
-                    onHover={(point) => {
-                      setChartScrubbing(Boolean(point))
-                      handleChartHover(point)
-                    }}
-                    cursor='default'
-                  />
-                ) : (
-                  <div className='asset-detail-chart-fallback' role='status'>
-                    {marketChart.status === 'loading'
-                      ? t('accounts.loadingPriceHistory')
-                      : t('accounts.priceHistoryUnavailable')}
-                  </div>
-                )}
-              </div>
-              <div className='asset-detail-range-tabs' role='tablist' aria-label={t('accounts.priceChartRange')}>
-                {CHART_WINDOWS.map((option) => (
-                  <motion.button
-                    key={option.label}
+                {showAdvanceAction ? (
+                  <button
                     type='button'
-                    role='tab'
-                    aria-selected={chartWindow === option.secs}
-                    className='asset-detail-range-tab'
-                    onClick={() => {
-                      hapticSubtle()
-                      setChartWindow(option.secs)
-                    }}
-                    whileTap={prefersReduced ? undefined : { scale: 0.96 }}
-                    transition={{ duration: 0.14 }}
+                    onClick={handleAdvance}
+                    className='home-section-action asset-detail-swap'
+                    data-testid='asset-detail-advance'
                   >
-                    {option.label === 'All' ? t('common.all') : option.label}
-                  </motion.button>
-                ))}
+                    <Glyph name='dollar' size={17} strokeWidth={2} />
+                    {t('usdc.advanceTitle')}
+                  </button>
+                ) : null}
               </div>
-            </motion.section>
-
-            <motion.section className='asset-detail-holdings' variants={prefersReduced ? undefined : walletLoadInChild}>
-              <div className='asset-detail-holding'>
-                <span>{t('common.balance')}</span>
-                <strong>
-                  <PrivacyAmount masked={maskedBalance}>
-                    <span className='asset-detail-holding-amount'>{formattedBalance}</span>
-                  </PrivacyAmount>
-                </strong>
-              </div>
-              <div className='asset-detail-holding'>
-                <span>{t('common.value')}</span>
-                <strong>
-                  {formattedFiat === undefined || fiatValue === undefined ? (
-                    t('accounts.valueUnavailable')
-                  ) : (
-                    <PrivacyAmount masked={prettyFiatHide(fiatValue, marketFiat, { bitcoinUnit })}>
-                      {formattedFiat}
-                    </PrivacyAmount>
-                  )}
-                </strong>
-              </div>
-            </motion.section>
-
-            <motion.section className='asset-detail-activity' variants={prefersReduced ? undefined : walletLoadInChild}>
-              <div className='asset-detail-section-header'>
-                <strong>{t('wallet.recentActivity')}</strong>
-              </div>
-              {hasAssetSwaps ? <ActivityFilter value={activityFilter} onChange={setActivityFilter} /> : null}
-              <AnimatePresence mode='wait' initial={false}>
-                <motion.div
-                  key={activeActivityFilter}
-                  initial={prefersReduced ? false : { opacity: 0, y: 4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={prefersReduced ? undefined : { opacity: 0, y: 2 }}
-                  transition={prefersReduced ? { duration: 0 } : { duration: 0.16, ease: EASE_OUT_QUINT_TUPLE }}
-                >
-                  <TransactionsList
-                    mode='static'
-                    assetIdFilter={activityAssetFilter}
-                    typeFilter={activeActivityFilter === 'swaps' ? 'swap' : undefined}
-                    limit={5}
-                  />
-                </motion.div>
-              </AnimatePresence>
-            </motion.section>
+            </motion.div>
           </motion.div>
         </Padded>
       </Content>
