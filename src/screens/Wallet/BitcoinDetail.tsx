@@ -327,15 +327,6 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
             </motion.div>
 
             <motion.section className='asset-detail-panel' variants={prefersReduced ? undefined : walletLoadInChild}>
-              <SegmentedControl
-                options={['price', 'activity']}
-                selected={pane}
-                onChange={(value) => {
-                  hapticSubtle()
-                  setPane(value as AssetPane)
-                }}
-                getLabel={(value) => (value === 'price' ? t('accounts.price') : t('wallet.activity'))}
-              />
               {pane === 'price' ? (
                 <div className='asset-detail-chart-section'>
                   <div
@@ -392,6 +383,38 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
                       </div>
                     )}
                   </div>
+                </div>
+              ) : (
+                <div className='asset-detail-activity' role='tabpanel' aria-label={t('wallet.recentActivity')}>
+                  <AnimatePresence mode='wait' initial={false}>
+                    <motion.div
+                      key={activeActivityFilter}
+                      initial={prefersReduced ? false : { opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={prefersReduced ? undefined : { opacity: 0, y: 2 }}
+                      transition={prefersReduced ? { duration: 0 } : { duration: 0.16, ease: EASE_OUT_QUINT_TUPLE }}
+                    >
+                      <TransactionsList
+                        mode='static'
+                        assetIdFilter={activityAssetFilter}
+                        typeFilter={activeActivityFilter === 'swaps' ? 'swap' : undefined}
+                        limit={5}
+                      />
+                    </motion.div>
+                  </AnimatePresence>
+                </div>
+              )}
+              <SegmentedControl
+                options={['price', 'activity']}
+                selected={pane}
+                onChange={(value) => {
+                  hapticSubtle()
+                  setPane(value as AssetPane)
+                }}
+                getLabel={(value) => (value === 'price' ? t('accounts.price') : t('wallet.activity'))}
+              />
+              <div className='asset-detail-panel-controls'>
+                {pane === 'price' ? (
                   <div className='asset-detail-range-tabs' role='tablist' aria-label={t('accounts.priceChartRange')}>
                     {CHART_WINDOWS.map((option) => (
                       <motion.button
@@ -411,28 +434,10 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
                       </motion.button>
                     ))}
                   </div>
-                </div>
-              ) : (
-                <div className='asset-detail-activity' role='tabpanel' aria-label={t('wallet.recentActivity')}>
-                  {hasAssetSwaps ? <ActivityFilter value={activityFilter} onChange={setActivityFilter} /> : null}
-                  <AnimatePresence mode='wait' initial={false}>
-                    <motion.div
-                      key={activeActivityFilter}
-                      initial={prefersReduced ? false : { opacity: 0, y: 4 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={prefersReduced ? undefined : { opacity: 0, y: 2 }}
-                      transition={prefersReduced ? { duration: 0 } : { duration: 0.16, ease: EASE_OUT_QUINT_TUPLE }}
-                    >
-                      <TransactionsList
-                        mode='static'
-                        assetIdFilter={activityAssetFilter}
-                        typeFilter={activeActivityFilter === 'swaps' ? 'swap' : undefined}
-                        limit={5}
-                      />
-                    </motion.div>
-                  </AnimatePresence>
-                </div>
-              )}
+                ) : hasAssetSwaps ? (
+                  <ActivityFilter value={activityFilter} onChange={setActivityFilter} />
+                ) : null}
+              </div>
             </motion.section>
 
             <motion.div className='asset-detail-more' variants={prefersReduced ? undefined : walletLoadInChild}>
