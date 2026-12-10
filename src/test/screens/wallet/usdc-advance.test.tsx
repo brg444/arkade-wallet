@@ -352,7 +352,7 @@ describe('UsdcAdvance screen', () => {
     const sheet = screen.getByTestId('contract-firm-sheet')
     expect(screen.getByTestId('contract-firm-disclosure').textContent).not.toMatch(/What can you lose/)
     expect(sheet.textContent).toMatch(
-      /I get at least \$1,000\.00 or my Bitcoin back, and never send dollars back\. If Bitcoin ends at or below \$24,000 on [A-Z][a-z]{2} \d{1,2}, \d{4}, none of my locked Bitcoin comes back\./,
+      /I get at least \$979\.68 or my Bitcoin back, and never send dollars back\. If Bitcoin ends at or below \$24,000 on [A-Z][a-z]{2} \d{1,2}, \d{4}, none of my locked Bitcoin comes back\./,
     )
     expect(screen.getByTestId('contract-firm-confirm').textContent).toMatch(/^Lock [\d.]+ BTC$/)
     expect(sheet.textContent).not.toMatch(FORBIDDEN)
@@ -363,7 +363,7 @@ describe('UsdcAdvance screen', () => {
       expect.objectContaining({
         spotCents: 4_800_000,
         pinnedEmulatorKeyHex: sampleConfig.emulatorPubkey,
-        minTargetUsdc: BigInt(1_000_000_000),
+        minTargetUsdc: BigInt(979_680_000),
         request: expect.objectContaining({
           strikeCents: 2_400_000,
           payoutMode: 'usdc',
@@ -644,7 +644,7 @@ describe('UsdcAdvance screen', () => {
     expect(callArg?.reportedDeskEmulatorKeyHex).toBeUndefined()
   })
 
-  it('solves Bitcoin to lock for both gains options and promises at least the dollars asked for', async () => {
+  it('solves Bitcoin to lock for both gains options without grossing up past the requested dollar amount', async () => {
     const fetchPreviewQuote = vi.fn<NonNullable<UsdcAdvanceOverrides['fetchPreviewQuote']>>(async ({ request }) =>
       sampleQuote(
         request.collateralSats,
@@ -670,14 +670,34 @@ describe('UsdcAdvance screen', () => {
     fireEvent.click(screen.getByTestId('collateral-advance-cap-help-done'))
     expect(fetchPreviewQuote.mock.calls.map(([input]) => input.request.kind).sort()).toEqual([0, 7])
 
-    // The swap is quoted a second time at the grossed-up payout, which must clear the target plus buffer.
-    const finalSwapSats = fetchSwapQuote.mock.calls[fetchSwapQuote.mock.calls.length - 1]?.[0] ?? BigInt(0)
-    expect(Number(finalSwapSats * BigInt(475)) / 1e6).toBeGreaterThanOrEqual(1_010)
+    // Only one swap quote is fetched at the exact BTC advance for $1,000 (no gross-up).
+    expect(fetchSwapQuote).toHaveBeenCalledTimes(1)
+    expect(fetchSwapQuote).toHaveBeenCalledWith(BigInt(2_083_333))
 
     await openFirmPrice()
-    expect(screen.getByTestId('contract-firm-figure').textContent).toBe('$1,000.00')
-    expect(screen.getByTestId('contract-firm-sheet').textContent).toMatch(/You receive at least\$1,000\.00/)
+    expect(screen.getByTestId('contract-firm-figure').textContent).toBe('$989.58')
+    expect(screen.getByTestId('contract-firm-sheet').textContent).toMatch(/You receive about\$989\.58/)
     expect(document.body.textContent).not.toMatch(FORBIDDEN)
+  })
+
+  it('allows requesting right up to the desk advance cap in USD mode ($499 and $500)', async () => {
+    const fetchPreviewQuote = vi.fn(previewAt48)
+    renderAdvance({
+      overrides: {
+        config: { ...sampleConfig, minAdvanceUsd: 10 },
+        fetchDeskInfo: async () => ({ ...sampleDeskInfo, maxAdvanceCents: 50_000 }),
+        fetchPreviewQuote,
+        fetchSwapQuote: swapQuote(),
+      },
+    })
+
+    const input = screen.getByTestId('collateral-advance-amount')
+    fireEvent.change(input, { target: { value: '500' } })
+    const firmBtn = screen.getByTestId('collateral-advance-review')
+    await waitFor(() => expect(firmBtn).not.toBeDisabled())
+    expect(screen.queryByTestId('collateral-advance-error')).not.toBeInTheDocument()
+    await openFirmPrice()
+    expect(screen.getByTestId('contract-firm-figure').textContent).toBe('$494.79')
   })
 
   it('refuses amounts above the per-position cap before any quote is requested', async () => {
@@ -765,8 +785,8 @@ describe('UsdcAdvance screen', () => {
     expect(fetchPreviewQuote.mock.calls.every(([arg]) => arg.indicative === true)).toBe(true)
     // Compressed 66-hex wallet.pubkey must be normalized to 64-hex x-only in RFQ requests
     expect(fetchPreviewQuote.mock.calls.every(([arg]) => arg.request.userPubkey === bytesToHex(userPk))).toBe(true)
-    expect(screen.getByTestId('contract-firm-figure').textContent).toMatch(/^\$50\./)
-    expect(screen.getByTestId('contract-firm-sheet').textContent).toMatch(/You receive about\$50\./)
+    expect(screen.getByTestId('contract-firm-figure').textContent).toMatch(/^\$49\.9\d$/)
+    expect(screen.getByTestId('contract-firm-sheet').textContent).toMatch(/You receive about\$49\.9\d/)
     expect(document.body.textContent).not.toMatch(
       /\b(loan|borrow|borrowing|interest|repay|repayment|Satora|Arbitrum)\b/i,
     )
@@ -845,11 +865,11 @@ describe('UsdcAdvance screen', () => {
       },
     })
 
-    // 1. Satora confirmation passes minTargetUsdc = $1,000.00 (1_000_000_000)
+    // 1. Satora confirmation passes explicit 1%-slippage minTargetUsdc ($979.68 = 979_680_000)
     await openFirmPrice()
     fireEvent.click(screen.getByTestId('contract-firm-confirm'))
     await waitFor(() => expect(executeAdvance).toHaveBeenCalledTimes(1))
-    expect(executeAdvance.mock.calls[0]?.[0].minTargetUsdc).toBe(BigInt(1_000_000_000))
+    expect(executeAdvance.mock.calls[0]?.[0].minTargetUsdc).toBe(BigInt(979_680_000))
 
     // 2. Track opens on the filled position; settle early takes its own firm price
     fireEvent.click(await screen.findByTestId(`collateral-early-settle-${filledPos.rfqId}`))

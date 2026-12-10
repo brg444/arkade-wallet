@@ -984,7 +984,6 @@ export const translations = {
       filledBtc: 'Your Bitcoin is locked and the Bitcoin you get is in your wallet.',
       filledUsd: 'Your Bitcoin is locked. Your dollars are on their way.',
       firmAbout: 'expected today',
-      firmAtLeast: 'or more, to you today',
       lock: 'Lock {btc}',
       lose: 'The {btc} you lock. You keep {kept} and never send dollars back.',
       loseCapped: 'The {btc} you lock and any rise above {cap}. You keep {kept}.',

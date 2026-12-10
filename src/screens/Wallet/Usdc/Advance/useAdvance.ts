@@ -55,10 +55,8 @@ const MAX_SPOT_DIVERGENCE = 0.01 // 1% max drift between desk spot and wallet fi
 /** Largest dollar amount offered per position while the single-swap route is the only USD path. */
 const MAX_ADVANCE_USD = 5_000
 const MIN_ADVANCE_USD = 50
-/** Extra Bitcoin sent into the USD swap so the user receives at least the amount they asked for (clears Satora's 1% slippage tolerance). */
-const USD_TARGET_BUFFER_BPS = 150
-/** Collateral headroom covering the 10 bps payout pin applied on the Satora USD route. */
-const COLLATERAL_HEADROOM_BPS = 10
+/** Max slippage below the quoted USD output enforced on Satora swaps (100 bps = 1%). */
+const USD_SLIPPAGE_TOLERANCE_BPS = 100
 
 const checkDeskSpotAgainstWallet = (
   deskSpotCents: number | null,
@@ -117,7 +115,13 @@ export const deskRefusalMessage = (kind: DeskRefusalKind, amountUsd: number): st
 }
 
 type OptionPreview =
-  | { ok: true; request: CollateralAdvanceRequestParams; disclosure: AllInCostDisclosure; validUntil: number }
+  | {
+      ok: true
+      request: CollateralAdvanceRequestParams
+      disclosure: AllInCostDisclosure
+      validUntil: number
+      minTargetUsdc?: bigint
+    }
   | { ok: false; message: string; transient?: boolean }
 
 type PreviewState =
@@ -294,9 +298,7 @@ export function useAdvance(overrides: UsdcAdvanceOverrides | undefined, onPlaced
   const capLimitCents = spotCents ? Math.round((spotCents * CAP_MULTIPLIER) / 100) * 100 : 0
   const usableTargetUsd =
     targetUsd !== undefined && targetUsd >= minAdvanceUsd && targetUsd <= maxAdvanceUsd ? targetUsd : undefined
-  const promisesExactFloor = payoutMode === 'usdc' && usdRail === 'satora'
-  const minTargetUsdc =
-    promisesExactFloor && usableTargetUsd !== undefined ? BigInt(Math.round(usableTargetUsd * 1e6)) : undefined
+  const hasSwapFloor = payoutMode === 'usdc' && usdRail === 'satora'
 
   // Debounced solve: the dollar target fixes the Bitcoin payout, then one indicative desk quote per
   // upside option scales the collateral needed to fund it (desk pricing is proportional to collateral).
@@ -328,9 +330,10 @@ export function useAdvance(overrides: UsdcAdvanceOverrides | undefined, onPlaced
     const maxCollateral = deskInfo.collateralMaxSats
     const timer = setTimeout(async () => {
       try {
-        const baseSats = BigInt(Math.ceil((usableTargetUsd / (spotCents / 100)) * 1e8))
-        let payoutSats = baseSats
+        // Exact BTC advance for the requested dollar amount (never grosses up past the per-position cap).
+        const payoutSats = (BigInt(Math.round(usableTargetUsd * 100)) * BigInt(100_000_000)) / BigInt(spotCents)
         let swapQuote: UsdcSwapQuote | null = null
+        let previewMinTargetUsdc: bigint | undefined
         if (payoutMode === 'usdc') {
           const getSwap =
             overrideFetchSwapQuote ??
@@ -353,19 +356,21 @@ export function useAdvance(overrides: UsdcAdvanceOverrides | undefined, onPlaced
                   }
                 : null)
           if (getSwap) {
-            const probe = await getSwap(baseSats)
-            const probeUsd = Number(probe.targetAmount) / 1e6
-            if (!(probeUsd > 0)) throw new Error(t('dollars.swapUnavailable'))
-            const grossUp = (usableTargetUsd * (1 + USD_TARGET_BUFFER_BPS / 10_000)) / probeUsd
-            payoutSats = BigInt(Math.ceil(Number(baseSats) * grossUp))
             swapQuote = await getSwap(payoutSats)
+            if (!(Number(swapQuote.targetAmount) > 0)) throw new Error(t('dollars.swapUnavailable'))
+            if (hasSwapFloor) {
+              const rawFloor = (swapQuote.targetAmount * BigInt(10_000 - USD_SLIPPAGE_TOLERANCE_BPS)) / BigInt(10_000)
+              // Align down to whole cents so the displayed minimum matches the exact on-chain floor.
+              const alignedFloor = rawFloor - (rawFloor % BigInt(10_000))
+              previewMinTargetUsdc = alignedFloor > BigInt(0) ? alignedFloor : rawFloor
+            }
           }
         }
         if (cancelled) return
 
         const quoteFn = overrideFetchPreviewQuote ?? fetchDeskCollateralQuote
         const nowSec = Math.floor(Date.now() / 1000)
-        // Enforce the desk's advertised per-position advance cap on the actual BTC payout (including USD buffer).
+        // Enforce the desk's advertised per-position advance cap on the BTC payout.
         if ((payoutSats * BigInt(spotCents)) / BigInt(100_000_000) > BigInt(maxAdvanceCents)) {
           setPreview({ status: 'error', message: overCapText })
           return
@@ -402,13 +407,11 @@ export function useAdvance(overrides: UsdcAdvanceOverrides | undefined, onPlaced
             const probeAdvance = BigInt(indicative.to_amount)
             if (probeAdvance <= BigInt(0)) throw new Error(t('dollars.outOfRange'))
             const scaled = (probeCollateral * payoutSats + probeAdvance - BigInt(1)) / probeAdvance
-            const headroomBps = promisesExactFloor ? COLLATERAL_HEADROOM_BPS : 0
-            let collateralSats =
-              headroomBps > 0 ? (scaled * BigInt(10_000 + headroomBps) + BigInt(9_999)) / BigInt(10_000) : scaled
-            // Keep BTC-mode headroom within the desk's maxAdvanceCents so requesting at the cap does not trip "advance cap".
+            let collateralSats = scaled
+            // Keep collateral within the desk's maxAdvanceCents so requesting at the cap does not trip "advance cap".
             const maxDeskAdvanceSats = (BigInt(maxAdvanceCents) * BigInt(100_000_000)) / BigInt(spotCents)
             const maxCapCollateral = (probeCollateral * maxDeskAdvanceSats) / probeAdvance
-            if (payoutMode === 'btc' && maxCapCollateral >= scaled && collateralSats > maxCapCollateral) {
+            if (maxCapCollateral > BigInt(0) && collateralSats > maxCapCollateral) {
               collateralSats = maxCapCollateral
             }
             if (collateralSats < minCollateral || collateralSats > maxCollateral) {
@@ -426,10 +429,16 @@ export function useAdvance(overrides: UsdcAdvanceOverrides | undefined, onPlaced
               expirySec: request.expirySec,
               nowSec,
               swapQuote,
-              minTargetUsdc,
+              minTargetUsdc: previewMinTargetUsdc,
               usdRail: usdRail === 'arkade' ? 'arkade' : 'satora',
             })
-            return { ok: true, request, disclosure, validUntil: indicative.valid_until }
+            return {
+              ok: true,
+              request,
+              disclosure,
+              validUntil: indicative.valid_until,
+              minTargetUsdc: previewMinTargetUsdc,
+            }
           } catch (err) {
             // A desk reason is translated before it reaches the screen.
             if (err instanceof CollateralAdvanceDeskRefusal) {
@@ -483,8 +492,7 @@ export function useAdvance(overrides: UsdcAdvanceOverrides | undefined, onPlaced
     maxAdvanceCents,
     maxAdvanceUsd,
     overCapText,
-    promisesExactFloor,
-    minTargetUsdc,
+    hasSwapFloor,
   ])
 
   const uncappedOption = preview.status === 'ready' ? preview.uncapped : null
@@ -492,6 +500,7 @@ export function useAdvance(overrides: UsdcAdvanceOverrides | undefined, onPlaced
   const selectedOption = capped ? cappedOption : uncappedOption
   const requestParams = selectedOption?.ok ? selectedOption.request : null
   const disclosure = selectedOption?.ok ? selectedOption.disclosure : null
+  const minTargetUsdc = selectedOption?.ok ? selectedOption.minTargetUsdc : undefined
   const selectedError = selectedOption && !selectedOption.ok ? selectedOption.message : ''
   const selectedTransient = Boolean(selectedOption && !selectedOption.ok && selectedOption.transient)
 
@@ -874,7 +883,7 @@ export function useAdvance(overrides: UsdcAdvanceOverrides | undefined, onPlaced
     requestParams,
     disclosure,
     usableTargetUsd,
-    promisesExactFloor,
+    hasSwapFloor,
     blocker,
     needsBitcoin,
     previewTransientError,

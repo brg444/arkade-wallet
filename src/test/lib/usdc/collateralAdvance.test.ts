@@ -339,7 +339,7 @@ describe('computeAllInCostDisclosure', () => {
     expect(overCap.exceedsSwapCap).toBe(true)
   })
 
-  it('measures the cost and the rate against the promised dollars when there is a floor', () => {
+  it('measures cost and rate against expected received USD while exposing the enforced slippage floor', () => {
     const f = buildFixture()
     const base = {
       collateralSats: f.collateralSats,
@@ -354,9 +354,10 @@ describe('computeAllInCostDisclosure', () => {
     const free = computeAllInCostDisclosure(base)
     const floorUsd = Math.floor((free.expectedUsdc ?? 0) - 100)
     const floored = computeAllInCostDisclosure({ ...base, minTargetUsdc: BigInt(floorUsd * 1e6) })
-    expect(floored.allInCostUsd).toBeCloseTo(floored.strikeUsd - floorUsd, 6)
-    expect(floored.allInCostUsd).toBeGreaterThan(free.allInCostUsd)
-    expect(floored.impliedAnnualizedRatePct).toBeGreaterThan(free.impliedAnnualizedRatePct)
+    expect(floored.allInCostUsd).toBeCloseTo(floored.strikeUsd - (free.expectedUsdc ?? 0), 6)
+    expect(floored.allInCostUsd).toBeCloseTo(free.allInCostUsd, 6)
+    expect(floored.impliedAnnualizedRatePct).toBeCloseTo(free.impliedAnnualizedRatePct, 6)
+    expect(floored.minClaimFloorUsdc).toBe(floorUsd)
   })
 })
 

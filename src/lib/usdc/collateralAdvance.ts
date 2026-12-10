@@ -486,11 +486,9 @@ export const computeAllInCostDisclosure = (input: {
     swapAllInDragBps = advanceSpotUsd > 0 ? ((advanceSpotUsd - expectedUsdc) / advanceSpotUsd) * 10_000 : 0
   }
 
-  // Measured against what the holder is promised when there is a floor (the amount they asked for),
-  // so the cost and the rate match the sum they can check on screen: asked for $10, owes $10.64.
-  const floorUsd = minTargetUsdc !== undefined && minTargetUsdc > BigInt(0) ? Number(minTargetUsdc) / 1e6 : null
-  const effectiveReceivedUsd =
-    expectedUsdc !== null && floorUsd !== null ? Math.min(expectedUsdc, floorUsd) : (expectedUsdc ?? advanceSpotUsd)
+  // Measure expected cost and annualized rate against expected received USD (the Review hero figure),
+  // while `minClaimFloorUsdc` separately reports the enforced slippage abort floor.
+  const effectiveReceivedUsd = expectedUsdc ?? advanceSpotUsd
   const allInCostUsd = strikeUsd - effectiveReceivedUsd
   const impliedAnnualizedRatePct =
     effectiveReceivedUsd > 0 && strikeUsd > 0

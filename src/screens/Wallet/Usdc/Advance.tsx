@@ -89,7 +89,14 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
   const target = a.usableTargetUsd ?? 0
   const strikeUsd = req ? req.strikeCents / 100 : 0
   const kept = (exact: boolean) =>
-    t('dollars.the', { what: d && d.expectedUsdc === null ? btc(d.btcAdvanceSats, exact) : usd(target, exact) })
+    t('dollars.the', {
+      what:
+        d && d.expectedUsdc !== null
+          ? usd(d.expectedUsdc, exact)
+          : d
+            ? btc(d.btcAdvanceSats, exact)
+            : usd(target, exact),
+    })
   const terms = (exact: boolean) =>
     req
       ? disclose({
@@ -125,16 +132,8 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
           ? { state: 'expired', error: chooseError || undefined }
           : {
               state: 'held',
-              number: a.promisesExactFloor
-                ? usd(target, true)
-                : d.expectedUsdc !== null
-                  ? usd(d.expectedUsdc, true)
-                  : btc(d.btcAdvanceSats, true),
-              what: a.promisesExactFloor
-                ? t('dollars.firmAtLeast')
-                : d.expectedUsdc !== null
-                  ? t('dollars.firmAbout')
-                  : t('dollars.toYouToday'),
+              number: d.expectedUsdc !== null ? usd(d.expectedUsdc, true) : btc(d.btcAdvanceSats, true),
+              what: d.expectedUsdc !== null ? t('dollars.firmAbout') : t('dollars.toYouToday'),
               secondsLeft,
               secondsHeld: Math.max(1, a.validUntil - a.quotedAt),
               disclosure: terms(true)!,

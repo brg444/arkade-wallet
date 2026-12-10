@@ -13,7 +13,6 @@ type Field = [string, string]
 // English-only copy for the review drawer.
 const copy = {
   title: 'Review terms',
-  receiveAtLeast: 'You receive at least',
   receiveAbout: 'You receive about',
   receiveBitcoin: 'You receive',
   lockUntil: 'Lock {btc} until {date}',
@@ -121,16 +120,12 @@ export default function Review({
     </div>
   )
 
-  const receiveLabel = a.promisesExactFloor
-    ? copy.receiveAtLeast
-    : d && d.expectedUsdc !== null
-      ? copy.receiveAbout
-      : copy.receiveBitcoin
+  const receiveLabel = d && d.expectedUsdc !== null ? copy.receiveAbout : copy.receiveBitcoin
 
   const ack =
     request && d
-      ? fill(a.promisesExactFloor && a.usableTargetUsd ? copy.ackFloor : copy.ack, {
-          target: cents(a.usableTargetUsd ?? 0),
+      ? fill(a.hasSwapFloor && d.minClaimFloorUsdc ? copy.ackFloor : copy.ack, {
+          target: cents(d.minClaimFloorUsdc ?? 0),
           price: whole(request.strikeCents / 100),
           date,
         })
