@@ -157,7 +157,7 @@ export default function Wallet() {
   const notices = (
     <>
       {hasHomeNotices ? (
-        <WalletStaggerChild animate={shouldStagger}>
+        <WalletStaggerChild animate={shouldStagger} className='home-stack__notices'>
           <FlexCol gap='0.75rem'>
             {nudge}
             <DismissibleBanner

@@ -508,6 +508,14 @@ button {
   margin-top: 0.25rem;
 }
 
+/* The notices slot stays mounted while its banners are hidden or dismissed (the password nudge
+   is always a node), and an empty child still takes a gap in the stack, doubling the space above
+   Accounts. Collapse it once no banner is left in it; a banner leaving keeps it until its exit
+   animation ends. */
+.home-stack__notices:has(> div:empty) {
+  display: none;
+}
+
 @media (max-height: 700px) {
   .home-stack {
     gap: 1rem;
