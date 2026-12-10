@@ -97,6 +97,8 @@
   padding: 0.25rem;
   border-radius: 14px;
   background: var(--surface);
+  background-image: var(--finish-sheen);
+  box-shadow: var(--finish-raise);
 }
 
 .predict-call {
@@ -444,6 +446,7 @@ button.predict-field:active {
   border-radius: 999px;
   background: var(--surface);
   color: var(--fg);
+  box-shadow: var(--finish-recess);
 }
 
 .predict-well--tint,
@@ -468,6 +471,8 @@ button.predict-field:active {
   color: var(--ink-2);
   font-size: 0.875rem;
   line-height: 1.25rem;
+  background-image: var(--finish-sheen);
+  box-shadow: var(--finish-raise);
 }
 
 .predict-ack input {
@@ -592,6 +597,8 @@ button.predict-field:active {
   padding: 0.25rem 1rem;
   border-radius: 16px;
   background: var(--surface);
+  background-image: var(--finish-sheen);
+  box-shadow: var(--finish-raise);
 }
 .advance-summary__row {
   display: flex;

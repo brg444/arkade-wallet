@@ -24,6 +24,8 @@
   background: var(--surface);
   text-align: left;
   -webkit-tap-highlight-color: transparent;
+  background-image: var(--finish-sheen);
+  box-shadow: var(--finish-raise);
 }
 .feature-home:active {
   opacity: 0.7;
@@ -37,9 +39,19 @@
   align-items: center;
   justify-content: center;
   border-radius: 999px;
+  box-shadow: var(--finish-well);
 }
 .feature-home__coin {
+  position: relative;
   overflow: hidden;
+}
+.feature-home__coin::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: var(--finish-logo);
+  pointer-events: none;
 }
 .feature-home__coin svg {
   width: 100%;
