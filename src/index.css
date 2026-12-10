@@ -3311,6 +3311,7 @@ html.palette-dark .settings-row--danger .settings-row__chevron {
 .asset-detail-more {
   display: flex;
   min-height: 2.75rem;
+  flex: none;
   align-items: center;
   justify-content: center;
   gap: 1.75rem;

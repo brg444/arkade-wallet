@@ -324,23 +324,6 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
                 receiveDisabled={!isBitcoin && !sourceAssetId}
                 sendDisabled={rawBalance === BigInt(0) || (!isBitcoin && !sendAccount && !sourceAssetId)}
               />
-              <div className='asset-detail-more'>
-                <button type='button' onClick={handleSwap} className='home-section-action asset-detail-swap'>
-                  <Glyph name='swap' size={17} strokeWidth={2} />
-                  {t('wallet.swap')}
-                </button>
-                {showAdvanceAction ? (
-                  <button
-                    type='button'
-                    onClick={handleAdvance}
-                    className='home-section-action asset-detail-swap'
-                    data-testid='asset-detail-advance'
-                  >
-                    <Glyph name='dollar' size={17} strokeWidth={2} />
-                    {t('usdc.advanceTitle')}
-                  </button>
-                ) : null}
-              </div>
             </motion.div>
 
             <motion.section className='asset-detail-panel' variants={prefersReduced ? undefined : walletLoadInChild}>
@@ -451,6 +434,24 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
                 </div>
               )}
             </motion.section>
+
+            <motion.div className='asset-detail-more' variants={prefersReduced ? undefined : walletLoadInChild}>
+              <button type='button' onClick={handleSwap} className='home-section-action asset-detail-swap'>
+                <Glyph name='swap' size={17} strokeWidth={2} />
+                {t('wallet.swap')}
+              </button>
+              {showAdvanceAction ? (
+                <button
+                  type='button'
+                  onClick={handleAdvance}
+                  className='home-section-action asset-detail-swap'
+                  data-testid='asset-detail-advance'
+                >
+                  <Glyph name='dollar' size={17} strokeWidth={2} />
+                  {t('usdc.advanceTitle')}
+                </button>
+              ) : null}
+            </motion.div>
           </motion.div>
         </Padded>
       </Content>
