@@ -13,7 +13,11 @@
          home-indicator zone as a dead black band under the content. -->
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <!-- No apple-mobile-web-app-status-bar-style: with black-translucent the page runs under
+         the status bar, and iOS 26+ then keeps its soft "scroll pocket" blur over the top of
+         every screen whatever the page does. Without it, iOS fills the status bar with the
+         colour of .status-bar-fill (index.css) and drops the blur. The tag is read once at
+         install: an installed app picks this up only after it is added to the Home Screen again. -->
     <!--
       Theme bootstrap: MUST run as inline script before first paint to prevent
       a white flash on dark-mode page loads (React hasn't mounted yet).

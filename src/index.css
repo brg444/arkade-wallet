@@ -94,19 +94,25 @@ body,
   box-sizing: border-box;
 }
 
-/* Fixed strip behind the transparent iOS status bar, in the theme's colour.
-   A real, hit-testable element (index.html) rather than a pointer-events:none
-   body::before, so iOS 26 can sample a solid top edge instead of laying its soft
-   scroll-edge blur over the top of every screen. Covers only the status bar inset,
-   where nothing is tappable. */
+/* The top edge iOS 26+ looks for. An installed web app gets a soft "scroll pocket" blur over
+   the top of every screen unless WebKit finds, 4px below the middle of the top edge, a fixed box
+   at least 90% of the viewport wide and over 10px tall with a solid background-color and no
+   backdrop-filter; it then fills the status bar with that colour and hides the blur. It only
+   does so while the status bar covers the page, hence no black-translucent tag in index.html.
+   11px clears the size check; background-clip: text keeps the colour in background-color, where
+   WebKit reads it, while painting nothing over the page. A real element rather than body::before
+   so the hit test lands on it; pointer-events: none keeps the header's buttons tappable. */
 .status-bar-fill {
   display: block;
   position: fixed;
   top: 0;
   left: 0;
   right: 0;
-  height: env(safe-area-inset-top);
+  height: 11px;
   background-color: var(--background-color, #fff);
+  -webkit-background-clip: text;
+  background-clip: text;
+  pointer-events: none;
   z-index: 99999;
 }
 
