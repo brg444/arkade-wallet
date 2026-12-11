@@ -10,11 +10,23 @@ export const copy = {
   gains: 'Your gains',
   gainsHeading: 'Want a lower rate? Cap your upside.',
   allUpside: 'All upside',
+  upside: 'Upside',
+  done: 'Done',
+  collateralExplain:
+    'Your collateral repays the loan on the due date if you haven’t repaid it first. Each row shows how far Bitcoin can fall before all of it is needed: below that price none comes back, and you keep the dollars.',
+  collateralMore:
+    'Locking more covers a bigger fall and lowers your rate. You never owe more than the Bitcoin you lock.',
+  capEarlyNote: 'Repaying early with dollars always gets you all your Bitcoin back, cap or no cap.',
+  capExplain:
+    'On the due date, whatever your Bitcoin is worth above what you repay comes back to you. A cap stops that at {cap}: gains above it go to the desk, and your rate drops from {all} to {capped}.',
+  capExampleLabel: 'What comes back on the due date',
+  endsAt: 'If Bitcoin ends at',
+  capped: 'Capped',
+  givenToDesk: 'Goes to the desk',
   allUpsideNote: 'Keep full Bitcoin exposure.',
   capRise: 'Cap +{pct}%',
   capNote: 'You give up gains above {price}.',
   capAt: 'Cap at {price}',
-  capHelpAria: 'What does capping your gains mean?',
   lock: 'Collateral',
   covers: 'Covers a fall to {price}',
   coversDrop: 'Covers a fall to {price} (−{pct}%)',
@@ -69,18 +81,6 @@ export const copy = {
   safeStopsA:
     'After {days} days, two recovery keys can move the locked Bitcoin onchain together, to return it to everyone with a loan.',
   gotIt: 'Got it',
-
-  capHelpTitle: 'Capping your gains',
-  capHelpBody:
-    'On the due date, whatever your locked Bitcoin is worth above what you owe comes back to you. A cap sets a ceiling: if Bitcoin passes {cap}, the gains above it go to the desk, and in return your rate drops from {all} to {capped}.',
-  capHelpKeepAll: 'All upside',
-  capHelpCapped: 'Capped',
-  capHelpGiven: 'Goes to the desk',
-  capHelpEndsAt: 'If Bitcoin ends at',
-  capHelpToday: 'today',
-  capHelpTheCap: 'the cap',
-  capHelpApr: 'APR',
-  capHelpNote: 'Repaying early with dollars always gets you all your Bitcoin back, cap or no cap.',
 
   loanTitle: 'Your loan',
   toRepayBy: 'to repay by {date}',
@@ -142,8 +142,12 @@ export const copy = {
   dueOn: 'Due on {date}',
   saves: 'Repaying early saves',
   paidFrom: 'Paid from',
+  paidFromLocked: 'Taken from locked Bitcoin',
   usdAccount: 'Your USD account',
   repayAmount: 'Repay {usd}',
+  repayShortUsd:
+    'You have {have} in your USD account ({short} short). Add dollars, or repay from your locked Bitcoin — no wallet Bitcoin needed.',
+  useLockedBitcoin: 'Repay from locked Bitcoin',
   repayingFetch: 'Asking the desks for a repayment price.',
   repayExpired: 'This price is no longer held. Get a fresh one.',
   freshPrice: 'Get a fresh price',

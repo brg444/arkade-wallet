@@ -1,10 +1,11 @@
-import { useEffect } from 'react'
+import { useContext, useEffect } from 'react'
 import Button from '../../../../components/Button'
 import ErrorMessage from '../../../../components/Error'
 import Figure from '../../../../components/Figure'
 import SheetModal from '../../../../components/SheetModal'
 import { hapticLight, hapticSubtle } from '../../../../lib/haptics'
 import type { NclPositionRecord } from '../../../../lib/usdc/ncl'
+import { WalletContext } from '../../../../providers/wallet'
 import type { useNcl } from '../Advance/useNcl'
 import { copy } from './copy'
 import { bitcoin, dayShort, dollars, fill, loanTerms } from './model'
@@ -40,6 +41,7 @@ export default function Repay({
   isOpen: boolean
   onClose: () => void
 }) {
+  const { availableAssetBalances } = useContext(WalletContext)
   const activeOnSeries = ncl.positions.filter(
     (p) => p.seriesId === pos.seriesId && (p.status === 'open' || p.status === 'exiting'),
   ).length
@@ -75,6 +77,34 @@ export default function Repay({
           : 'fetching'
 
   const payCents = quote?.repayUsdCents ?? null
+  const usdEntry = ncl.entries.find((e) => e.series.seriesId === pos.seriesId)
+  const usdScale =
+    usdEntry?.usdDecimals != null
+      ? BigInt(10) ** BigInt(Math.max(0, usdEntry.usdDecimals - 2))
+      : quote?.repayUsdUnits != null &&
+          quote.repayUsdCents != null &&
+          quote.repayUsdCents > BigInt(0) &&
+          quote.repayUsdUnits >= quote.repayUsdCents
+        ? quote.repayUsdUnits / quote.repayUsdCents
+        : BigInt(1)
+  const spendableUsdUnits =
+    mode === 'usd_repay' && quote?.repayAssetId
+      ? (availableAssetBalances.find((a) => a.assetId.toLowerCase() === quote.repayAssetId!.toLowerCase())?.amount ??
+        BigInt(0))
+      : null
+  const insufficientUsd =
+    mode === 'usd_repay' &&
+    Boolean(quote?.repayAssetId) &&
+    quote?.repayUsdUnits != null &&
+    quote.repayUsdUnits > BigInt(0) &&
+    spendableUsdUnits !== null &&
+    spendableUsdUnits < quote.repayUsdUnits
+  const usdHaveCents = spendableUsdUnits !== null ? spendableUsdUnits / usdScale : BigInt(0)
+  const usdShortCents =
+    insufficientUsd && quote?.repayUsdUnits != null && spendableUsdUnits !== null
+      ? (quote.repayUsdUnits - spendableUsdUnits + usdScale - BigInt(1)) / usdScale
+      : BigInt(0)
+
   const rows: [string, string][] = !quote
     ? []
     : mode === 'usd_repay'
@@ -89,7 +119,7 @@ export default function Repay({
       : [
           [copy.bitcoinLocked, bitcoin(quote.btcNotionalSats, true)],
           [
-            copy.repaidFromBitcoin,
+            copy.paidFromLocked,
             `${bitcoin(quote.btcNotionalSats - quote.netBtcOutSats)}${
               spotUsd > 0
                 ? ` · ${dollars(Math.round((Number(quote.btcNotionalSats - quote.netBtcOutSats) / 1e8) * spotUsd * 100))}`
@@ -117,6 +147,15 @@ export default function Repay({
       <Button label={copy.tryAgain} onClick={retry} testId='borrow-repay-retry' />
     ) : state === 'expired' ? (
       <Button label={copy.freshPrice} onClick={retry} testId='borrow-repay-fresh' />
+    ) : state === 'held' && insufficientUsd ? (
+      <Button
+        label={copy.useLockedBitcoin}
+        onClick={() => {
+          hapticLight()
+          onMode('cashless')
+        }}
+        testId='borrow-repay-switch-btc'
+      />
     ) : (
       <Button
         label={
@@ -197,7 +236,16 @@ export default function Repay({
                 </div>
               ))}
             </div>
-            {ncl.actionError ? <ErrorMessage error text={ncl.actionError} /> : null}
+            {insufficientUsd ? (
+              <div data-testid='borrow-repay-short-usd'>
+                <ErrorMessage
+                  error
+                  text={fill(copy.repayShortUsd, { have: dollars(usdHaveCents), short: dollars(usdShortCents) })}
+                />
+              </div>
+            ) : ncl.actionError ? (
+              <ErrorMessage error text={ncl.actionError} />
+            ) : null}
           </>
         )}
 

@@ -5,15 +5,16 @@ import Content from '../../../../components/Content'
 import { AddBitcoinFoot, Choice, Notice } from '../../../../components/Contract'
 import ErrorMessage from '../../../../components/Error'
 import Padded from '../../../../components/Padded'
+import SheetModal from '../../../../components/SheetModal'
 import Glyph from '../../../../icons/Glyph'
 import { hapticLight, hapticSubtle } from '../../../../lib/haptics'
 import { WalletContext } from '../../../../providers/wallet'
 import type { useNcl } from '../Advance/useNcl'
 import '../Advance/Choose.css'
 import './Borrow.css'
-import { CapHelpSheet } from './Sheets'
 import { copy } from './copy'
 import {
+  backAt,
   bitcoin,
   capFor,
   dayShort,
@@ -44,9 +45,9 @@ const parseCents = (text: string): bigint | null => {
 }
 
 /**
- * Borrow dollars, Choose: the amount, for how long, keep all gains or cap them, and how much
- * Bitcoin to lock. Each choice is a standard series in the desks' catalog; the screen only
- * picks one and shows what it adds up to.
+ * Borrow dollars, Choose: the amount and the duration on the screen, and the terms in one card.
+ * Collateral and upside open a sheet each; the rate and what you repay update in place. Each
+ * choice is a standard series in the desks' catalog; the screen only picks one.
  */
 export default function BorrowChoose({
   ncl,
@@ -62,7 +63,7 @@ export default function BorrowChoose({
   const [expiry, setExpiry] = useState<number | null>(null)
   const [capped, setCapped] = useState(false)
   const [rank, setRank] = useState(0)
-  const [capHelpOpen, setCapHelpOpen] = useState(false)
+  const [sheet, setSheet] = useState<'collateral' | 'upside' | null>(null)
 
   const loanCents = parseCents(ncl.amountInput) ?? BigInt(0)
   const durations = useMemo(() => durationOptions(ncl.entries, now), [ncl.entries, now])
@@ -117,6 +118,9 @@ export default function BorrowChoose({
     const o = opts[Math.min(rank, opts.length - 1)]
     return o ? percent(o.apr) : ''
   }
+
+  // A closing price a quarter above the cap, rounded to $10,000, for the upside sheet's example
+  const exampleCents = strike2 !== null ? Math.round((Number(strike2) * 1.25) / 1_000_000) * 1_000_000 : 0
 
   const selection: BorrowSelection = {
     option,
@@ -211,160 +215,66 @@ export default function BorrowChoose({
                       />
                     </div>
 
-                    {canChooseGains || isCapped ? (
-                      <div>
-                        <div className='advance-title-row borrow-label'>
-                          <h2 id='borrow-gains' className='home-section-label'>
-                            {copy.gainsHeading}
-                          </h2>
-                          {canChooseGains ? (
-                            <button
-                              type='button'
-                              className='advance-help-btn'
-                              aria-label={copy.capHelpAria}
-                              data-testid='borrow-cap-help'
-                              onClick={() => {
-                                hapticLight()
-                                setCapHelpOpen(true)
-                              }}
-                            >
-                              <Glyph name='info' size={20} strokeWidth={2} />
-                            </button>
-                          ) : null}
-                        </div>
-                        {canChooseGains ? (
-                          // The deployed Get dollars upside choice, call for call
-                          <div className='predict-calls' role='radiogroup' aria-labelledby='borrow-gains'>
-                            {(
-                              [
-                                {
-                                  id: 'all',
-                                  on: !isCapped,
-                                  label: copy.allUpside,
-                                  glyph: 'trendUp',
-                                  apr: aprOf(uncappedOptions),
-                                },
-                                {
-                                  id: 'cap',
-                                  on: isCapped,
-                                  label:
-                                    capRise !== null
-                                      ? fill(copy.capRise, { pct: capRise })
-                                      : fill(copy.capAt, { price: shortPrice(strike2 ?? BigInt(0)) }),
-                                  glyph: 'lock',
-                                  apr: aprOf(cappedOptions),
-                                },
-                              ] as const
-                            ).map((call) => (
-                              <button
-                                key={call.id}
-                                type='button'
-                                role='radio'
-                                aria-checked={call.on}
-                                className='predict-call'
-                                disabled={ncl.busy}
-                                data-testid={`borrow-gains-${call.id}`}
-                                onClick={() => {
-                                  hapticLight()
-                                  setCapped(call.id === 'cap')
-                                }}
-                              >
-                                <Glyph name={call.glyph} size={18} strokeWidth={2} />
-                                {call.label}
-                                {call.apr ? <span className='predict-call__mult'>{call.apr}</span> : null}
-                              </button>
-                            ))}
-                          </div>
-                        ) : null}
-                        <p className='advance-call-note' data-testid='borrow-gains-note'>
-                          {isCapped && strike2 !== null
-                            ? fill(copy.capNote, { price: dollars(strike2, false) })
-                            : copy.allUpsideNote}
-                        </p>
-                      </div>
-                    ) : null}
-
-                    {options.length > 0 ? (
-                      <div>
-                        <h2 id='borrow-lock' className='home-section-label borrow-label'>
-                          {copy.lock}
-                        </h2>
-                        {/* Each amount says what it buys: the rate, and how far Bitcoin can fall
-                            before the locked Bitcoin all goes to repaying the loan (Strike 1) */}
-                        <div
-                          className='borrow-rows'
-                          role='radiogroup'
-                          aria-labelledby='borrow-lock'
-                          onKeyDown={(event) => {
-                            const step =
-                              event.key === 'ArrowDown' || event.key === 'ArrowRight'
-                                ? 1
-                                : event.key === 'ArrowUp' || event.key === 'ArrowLeft'
-                                  ? -1
-                                  : 0
-                            if (!step) return
-                            event.preventDefault()
-                            const next = (picked + step + options.length) % options.length
-                            hapticSubtle()
-                            setRank(next)
-                            event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus()
+                    {/* The terms in one card: the two you can change open a sheet, the rest are figures */}
+                    <div className='borrow-terms' data-testid='borrow-summary'>
+                      {option ? (
+                        <button
+                          type='button'
+                          className='borrow-terms__row'
+                          aria-haspopup='dialog'
+                          data-testid='borrow-terms-collateral'
+                          onClick={() => {
+                            hapticLight()
+                            setSheet('collateral')
                           }}
                         >
-                          {options.map((o, i) => {
-                            const on = i === picked
-                            const sats = on && lockSats ? lockSats : o.lockSats
-                            const strike1 = Number(o.entry.series.strike1)
-                            const spot = ncl.walletSpotCents
-                            const drop = spot > 0 ? Math.round((1 - strike1 / spot) * 100) : null
-                            return (
-                              <button
-                                key={o.entry.series.seriesId}
-                                type='button'
-                                role='radio'
-                                aria-checked={on}
-                                tabIndex={on ? 0 : -1}
-                                className='borrow-row'
-                                data-testid={`borrow-lock-${i}`}
-                                onClick={() => {
-                                  hapticSubtle()
-                                  setRank(i)
-                                }}
-                              >
-                                <span className='borrow-row__dot' aria-hidden='true' />
-                                <span className='borrow-row__main'>
-                                  <span className='borrow-row__title cx-num'>
-                                    {bitcoin(sats)}
-                                    {spot > 0 ? (
-                                      <span className='borrow-row__usd'>
-                                        {' '}
-                                        · {dollars(Math.round((Number(sats) / 1e8) * spot), false)}
-                                      </span>
-                                    ) : null}
-                                  </span>
-                                  <span className='borrow-row__sub cx-num'>
-                                    {fill(drop !== null && drop > 0 ? copy.coversDrop : copy.covers, {
-                                      price: dollars(strike1, false),
-                                      pct: drop ?? 0,
-                                    })}
-                                  </span>
-                                </span>
-                                <span className='borrow-row__rate'>
-                                  <span className='borrow-row__apr cx-num'>
-                                    {percent(on && preview ? preview.simpleApr : o.apr)}
-                                  </span>
-                                  <span className='borrow-row__sub'>{copy.apr}</span>
-                                </span>
-                              </button>
-                            )
-                          })}
-                        </div>
+                          <span className='borrow-terms__label'>{copy.lock}</span>
+                          <span className='borrow-terms__value cx-num'>
+                            {bitcoin(lockSats ?? option.lockSats)}
+                            {ncl.walletSpotCents > 0 ? (
+                              <span className='borrow-row__usd'>
+                                {' '}
+                                ·{' '}
+                                {dollars(
+                                  Math.round((Number(lockSats ?? option.lockSats) / 1e8) * ncl.walletSpotCents),
+                                  false,
+                                )}
+                              </span>
+                            ) : null}
+                            <Glyph name='chevronRight' size={18} strokeWidth={2} />
+                          </span>
+                        </button>
+                      ) : null}
+                      {canChooseGains || isCapped ? (
+                        <button
+                          type='button'
+                          className='borrow-terms__row'
+                          aria-haspopup='dialog'
+                          disabled={!canChooseGains}
+                          data-testid='borrow-terms-upside'
+                          onClick={() => {
+                            hapticLight()
+                            setSheet('upside')
+                          }}
+                        >
+                          <span className='borrow-terms__label'>{copy.upside}</span>
+                          <span className='borrow-terms__value'>
+                            {isCapped && strike2 !== null
+                              ? fill(copy.cappedAt, { price: dollars(strike2, false) })
+                              : copy.allUpside}
+                            {canChooseGains ? <Glyph name='chevronRight' size={18} strokeWidth={2} /> : null}
+                          </span>
+                        </button>
+                      ) : null}
+                      <div className='borrow-terms__row borrow-terms__row--figure'>
+                        <span className='borrow-terms__label'>{copy.apr}</span>
+                        <span className='borrow-terms__value cx-num' data-testid='borrow-apr'>
+                          {option ? percent(preview ? preview.simpleApr : option.apr) : '—'}
+                        </span>
                       </div>
-                    ) : null}
-
-                    <div className='advance-summary' data-testid='borrow-summary'>
-                      <div className='advance-summary__row'>
-                        <span className='advance-summary__label'>{copy.youRepay}</span>
-                        <span className='advance-summary__value' data-testid='borrow-repay'>
+                      <div className='borrow-terms__row borrow-terms__row--figure'>
+                        <span className='borrow-terms__label'>{copy.youRepay}</span>
+                        <span className='borrow-terms__value cx-num' data-testid='borrow-repay'>
                           {repayCents !== null && pickedExpiry !== null
                             ? fill(copy.repayBy, { usd: dollars(repayCents), date: dayShort(pickedExpiry) })
                             : '—'}
@@ -379,14 +289,201 @@ export default function BorrowChoose({
         </Padded>
       </Content>
       {foot ? <ButtonsOnBottom className='borrow-foot'>{foot}</ButtonsOnBottom> : null}
-      <CapHelpSheet
-        isOpen={capHelpOpen}
-        onClose={() => setCapHelpOpen(false)}
-        uncapped={selection.uncapped}
-        capped={selection.capped}
-        strike2={selection.strike2}
-        spotCents={ncl.walletSpotCents}
-      />
+      <SheetModal isOpen={sheet === 'collateral'} onClose={() => setSheet(null)} labelledBy='borrow-lock'>
+        <div className='borrow-sheet' data-testid='borrow-collateral-sheet'>
+          <h2 id='borrow-lock' className='advance-review__title'>
+            {copy.lock}
+          </h2>
+          {/* Each amount says what it buys: the rate, and how far Bitcoin can fall
+              before the locked Bitcoin all goes to repaying the loan (Strike 1) */}
+          <div
+            className='borrow-rows'
+            role='radiogroup'
+            aria-labelledby='borrow-lock'
+            onKeyDown={(event) => {
+              const step =
+                event.key === 'ArrowDown' || event.key === 'ArrowRight'
+                  ? 1
+                  : event.key === 'ArrowUp' || event.key === 'ArrowLeft'
+                    ? -1
+                    : 0
+              if (!step) return
+              event.preventDefault()
+              const next = (picked + step + options.length) % options.length
+              hapticSubtle()
+              setRank(next)
+              event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus()
+            }}
+          >
+            {options.map((o, i) => {
+              const on = i === picked
+              const sats = on && lockSats ? lockSats : o.lockSats
+              const strike1 = Number(o.entry.series.strike1)
+              const spot = ncl.walletSpotCents
+              const drop = spot > 0 ? Math.round((1 - strike1 / spot) * 100) : null
+              return (
+                <button
+                  key={o.entry.series.seriesId}
+                  type='button'
+                  role='radio'
+                  aria-checked={on}
+                  tabIndex={on ? 0 : -1}
+                  className='borrow-row'
+                  data-testid={`borrow-lock-${i}`}
+                  onClick={() => {
+                    hapticSubtle()
+                    setRank(i)
+                  }}
+                >
+                  <span className='borrow-row__dot' aria-hidden='true' />
+                  <span className='borrow-row__main'>
+                    <span className='borrow-row__title cx-num'>
+                      {bitcoin(sats)}
+                      {spot > 0 ? (
+                        <span className='borrow-row__usd'>
+                          {' '}
+                          · {dollars(Math.round((Number(sats) / 1e8) * spot), false)}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className='borrow-row__sub cx-num'>
+                      {fill(drop !== null && drop > 0 ? copy.coversDrop : copy.covers, {
+                        price: dollars(strike1, false),
+                        pct: drop ?? 0,
+                      })}
+                    </span>
+                  </span>
+                  <span className='borrow-row__rate'>
+                    <span className='borrow-row__apr cx-num'>{percent(on && preview ? preview.simpleApr : o.apr)}</span>
+                    <span className='borrow-row__sub'>{copy.apr}</span>
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+          <div className='borrow-explain' data-testid='borrow-collateral-explain'>
+            <p>{copy.collateralExplain}</p>
+            <p>{copy.collateralMore}</p>
+          </div>
+          <Button label={copy.done} onClick={() => setSheet(null)} testId='borrow-collateral-done' />
+        </div>
+      </SheetModal>
+      <SheetModal isOpen={sheet === 'upside'} onClose={() => setSheet(null)} labelledBy='borrow-gains'>
+        <div className='borrow-sheet' data-testid='borrow-upside-sheet'>
+          <svg className='predict-intro__art' viewBox='0 0 320 112' aria-hidden='true'>
+            <polygon className='advance-art__given' points='200,54 320,8 320,54' />
+            <line className='predict-chart__close' x1='200' x2='200' y1='0' y2='112' />
+            <path className='advance-art__all' d='M0,104 L70,104 L320,8' />
+            <path className='advance-art__cap' d='M0,104 L70,104 L200,54 L320,54' />
+          </svg>
+          <p className='advance-art__legend'>
+            <span>
+              <i className='advance-art__key advance-art__key--all' />
+              {copy.allUpside}
+            </span>
+            <span>
+              <i className='advance-art__key' />
+              {copy.capped}
+            </span>
+            <span>
+              <i className='advance-art__key advance-art__key--given' />
+              {copy.givenToDesk}
+            </span>
+          </p>
+          <h2 id='borrow-gains' className='borrow-sheet__title'>
+            {copy.gainsHeading}
+          </h2>
+          {canChooseGains ? (
+            // The deployed Get dollars upside choice, call for call
+            <div className='predict-calls' role='radiogroup' aria-labelledby='borrow-gains'>
+              {(
+                [
+                  {
+                    id: 'all',
+                    on: !isCapped,
+                    label: copy.allUpside,
+                    glyph: 'trendUp',
+                    apr: aprOf(uncappedOptions),
+                  },
+                  {
+                    id: 'cap',
+                    on: isCapped,
+                    label:
+                      capRise !== null
+                        ? fill(copy.capRise, { pct: capRise })
+                        : fill(copy.capAt, { price: shortPrice(strike2 ?? BigInt(0)) }),
+                    glyph: 'lock',
+                    apr: aprOf(cappedOptions),
+                  },
+                ] as const
+              ).map((call) => (
+                <button
+                  key={call.id}
+                  type='button'
+                  role='radio'
+                  aria-checked={call.on}
+                  className='predict-call'
+                  disabled={ncl.busy}
+                  data-testid={`borrow-gains-${call.id}`}
+                  onClick={() => {
+                    hapticLight()
+                    setCapped(call.id === 'cap')
+                  }}
+                >
+                  <Glyph name={call.glyph} size={18} strokeWidth={2} />
+                  {call.label}
+                  {call.apr ? <span className='predict-call__mult'>{call.apr}</span> : null}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {strike2 !== null && selection.uncapped && selection.capped ? (
+            <div className='borrow-explain' data-testid='borrow-upside-explain'>
+              <p>
+                {fill(copy.capExplain, {
+                  cap: dollars(strike2, false),
+                  all: percent(selection.uncapped.apr),
+                  capped: percent(selection.capped.apr),
+                })}
+              </p>
+              {/* One closing price past the cap shows what the cap costs in dollars */}
+              <div className='advance-compare' role='table' aria-label={copy.capExampleLabel}>
+                <div className='advance-compare__row advance-compare__head' role='row'>
+                  <span role='columnheader'>{copy.endsAt}</span>
+                  <span role='columnheader'>{copy.allUpside}</span>
+                  <span role='columnheader'>{copy.capped}</span>
+                </div>
+                <div className='advance-compare__row' role='row'>
+                  <span role='cell'>{dollars(exampleCents, false)}</span>
+                  <span role='cell'>
+                    {dollars(
+                      Math.round(
+                        backAt(
+                          selection.uncapped.lockSats,
+                          selection.uncapped.entry.series.strike1,
+                          BigInt(0),
+                          exampleCents,
+                        ),
+                      ),
+                      false,
+                    )}
+                  </span>
+                  <span role='cell'>
+                    {dollars(
+                      Math.round(
+                        backAt(selection.capped.lockSats, selection.capped.entry.series.strike1, strike2, exampleCents),
+                      ),
+                      false,
+                    )}
+                  </span>
+                </div>
+              </div>
+              <p>{copy.capEarlyNote}</p>
+            </div>
+          ) : null}
+          <Button label={copy.done} onClick={() => setSheet(null)} testId='borrow-upside-done' />
+        </div>
+      </SheetModal>
     </>
   )
 }

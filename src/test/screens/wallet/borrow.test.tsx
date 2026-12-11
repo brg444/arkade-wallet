@@ -34,6 +34,8 @@ const SATS = BigInt(100_000_000)
 interface FakeOptions {
   entries?: NclCatalogEntry[]
   positions?: NclPositionRecord[]
+  availableAssetBalances?: { assetId: string; amount: bigint }[]
+  exitQuoteExtras?: Partial<VerifiedNclExitQuote>
   prepareError?: string
   /** Mainnet Satora leg: the net USDC that arrives, in cents. */
   satoraTargetCents?: bigint
@@ -43,6 +45,7 @@ interface FakeOptions {
 const makeFake = ({
   entries = sampleCatalog(NOW),
   positions = [],
+  exitQuoteExtras,
   prepareError,
   satoraTargetCents,
   calls = {},
@@ -147,6 +150,7 @@ const makeFake = ({
           repayUsdCents: mode === 'usd_repay' ? BigInt(100_940) : null,
           deadline: NOW + 120,
           validUntil: NOW + 60,
+          ...(mode === 'usd_repay' ? exitQuoteExtras : {}),
         } as unknown as VerifiedNclExitQuote)
       },
       confirmEarlyExit: async () => {
@@ -170,7 +174,13 @@ const renderBorrow = (options: FakeOptions = {}) => {
         >
           <ConfigContext.Provider value={mockConfigContextValue as never}>
             <FiatContext.Provider value={{ ...mockFiatContextValue, toFiatAmount: (sats) => (sats / 1e8) * 46_458 }}>
-              <WalletContext.Provider value={{ ...mockWalletContextValue, balance: 12_000_000 }}>
+              <WalletContext.Provider
+                value={{
+                  ...mockWalletContextValue,
+                  balance: 12_000_000,
+                  ...(options.availableAssetBalances ? { availableAssetBalances: options.availableAssetBalances } : {}),
+                }}
+              >
                 <UsdcContext.Provider
                   value={{
                     available: false,
@@ -196,6 +206,13 @@ const renderBorrow = (options: FakeOptions = {}) => {
   )
 }
 
+/** Choose keeps the terms in one card: the cap and the collateral are picked in a sheet each. */
+const pickCap = async () => {
+  fireEvent.click(await screen.findByTestId('borrow-terms-upside'))
+  fireEvent.click(await screen.findByTestId('borrow-gains-cap'))
+  fireEvent.click(screen.getByTestId('borrow-upside-done'))
+}
+
 describe('Borrow dollars', () => {
   beforeEach(() => localStorage.setItem('arkade-borrow-intro-v1', '1'))
 
@@ -208,16 +225,35 @@ describe('Borrow dollars', () => {
     expect(localStorage.getItem('arkade-borrow-intro-v1')).toBe('1')
   })
 
-  it('builds Choose from the catalog: durations, keep all or cap, and two amounts to lock', async () => {
+  it('keeps amount and duration on the screen and the terms in one card, each choice in its sheet', async () => {
     const select = vi.fn()
     renderBorrow({ calls: { select } })
     expect(await screen.findByTestId('borrow-duration-' + String(NOW + 30 * 86_400))).toHaveTextContent('1 month')
     expect(screen.getByText('3 months')).toBeInTheDocument()
     expect(screen.getByText('6 months')).toBeInTheDocument()
     await waitFor(() => expect(select).toHaveBeenLastCalledWith('u0-30'))
-    expect(screen.getByTestId('borrow-gains-all')).toHaveTextContent('All upside10.3%')
+    // Defaults: the least collateral and all upside, summed up in the card
+    const card = screen.getByTestId('borrow-summary')
+    expect(screen.getByTestId('borrow-terms-collateral')).toHaveTextContent('Collateral0.044 BTC · $2,044')
+    expect(screen.getByTestId('borrow-terms-upside')).toHaveTextContent('UpsideAll upside')
+    expect(screen.getByTestId('borrow-apr')).toHaveTextContent('10.3%')
+    expect(screen.getByTestId('borrow-repay')).toHaveTextContent(/^\$1,029\.60 by /)
+    expect(card).not.toHaveTextContent('Liquidation')
+    expect(screen.queryByTestId('borrow-gains-cap')).toBeNull()
+    expect(screen.queryByTestId('borrow-lock-0')).toBeNull()
+    expect(screen.queryByTestId('borrow-promise')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('borrow-terms-upside'))
+    expect(await screen.findByTestId('borrow-gains-all')).toHaveTextContent('All upside10.3%')
     expect(screen.getByTestId('borrow-gains-cap')).toHaveTextContent('Cap +72%8.1%')
-    const lockLess = screen.getByTestId('borrow-lock-0')
+    expect(screen.getByTestId('borrow-upside-explain')).toHaveTextContent('your rate drops from 10.3% to 8.1%')
+    fireEvent.click(screen.getByTestId('borrow-upside-done'))
+
+    fireEvent.click(screen.getByTestId('borrow-terms-collateral'))
+    const lockLess = await screen.findByTestId('borrow-lock-0')
+    expect(screen.getByTestId('borrow-collateral-explain')).toHaveTextContent(
+      'below that price none comes back, and you keep the dollars',
+    )
     expect(lockLess).toHaveAttribute('aria-checked', 'true')
     expect(lockLess).toHaveTextContent('0.044 BTC · $2,044')
     expect(lockLess).toHaveTextContent('Covers a fall to $23,400 (−50%)')
@@ -226,19 +262,25 @@ describe('Borrow dollars', () => {
     expect(lockMore).toHaveTextContent('0.055 BTC · $2,555')
     expect(lockMore).toHaveTextContent('Covers a fall to $18,500 (−60%)')
     expect(lockMore).toHaveTextContent('7.9%APR')
-    expect(screen.getByTestId('borrow-repay')).toHaveTextContent(/^\$1,029\.60 by /)
-    expect(screen.queryByTestId('borrow-most-back')).toBeNull()
-    expect(screen.getByTestId('borrow-gains-note')).toHaveTextContent('Keep full Bitcoin exposure.')
-    expect(screen.queryByTestId('borrow-promise')).toBeNull()
-    expect(screen.getByTestId('borrow-summary')).not.toHaveTextContent('Liquidation')
+    fireEvent.click(screen.getByTestId('borrow-collateral-done'))
 
     fireEvent.click(screen.getByTestId('borrow-duration-' + String(NOW + 105 * 86_400)))
-    fireEvent.click(screen.getByTestId('borrow-gains-cap'))
+    await pickCap()
     await waitFor(() => expect(select).toHaveBeenLastCalledWith('c0-105'))
+    expect(screen.getByTestId('borrow-terms-upside')).toHaveTextContent('Capped at $80,000')
     expect(screen.getByTestId('borrow-repay')).toHaveTextContent(/^\$1,023\.28 by /)
-    expect(screen.getByTestId('borrow-gains-note')).toHaveTextContent('You give up gains above $80,000.')
-    expect(screen.queryByTestId('borrow-most-back')).toBeNull()
-    fireEvent.click(screen.getByTestId('borrow-lock-1'))
+    fireEvent.click(screen.getByTestId('borrow-terms-upside'))
+    const upside = await screen.findByTestId('borrow-upside-explain')
+    expect(upside).toHaveTextContent('A cap stops that at $80,000: gains above it go to the desk')
+    expect(upside).toHaveTextContent('your rate drops from 10.3% to 8.1%')
+    // At $100,000 the 0.044 BTC keeps $3,370 of gains; capped, the 0.04373 BTC stops at $2,475
+    expect(upside).toHaveTextContent('If Bitcoin ends atAll upsideCapped$100,000$3,370$2,475')
+    expect(upside).toHaveTextContent(
+      'Repaying early with dollars always gets you all your Bitcoin back, cap or no cap.',
+    )
+    fireEvent.click(screen.getByTestId('borrow-upside-done'))
+    fireEvent.click(screen.getByTestId('borrow-terms-collateral'))
+    fireEvent.click(await screen.findByTestId('borrow-lock-1'))
     await waitFor(() => expect(select).toHaveBeenLastCalledWith('c1-105'))
   })
 
@@ -246,7 +288,7 @@ describe('Borrow dollars', () => {
     const prepare = vi.fn()
     const confirm = vi.fn()
     renderBorrow({ calls: { prepare, confirm } })
-    fireEvent.click(await screen.findByTestId('borrow-gains-cap'))
+    await pickCap()
     const review = screen.getByTestId('borrow-review')
     await waitFor(() => expect(review).not.toBeDisabled())
     fireEvent.click(review)
@@ -352,7 +394,7 @@ describe('Borrow dollars', () => {
 
   it('shows the USDC conversion fee and works the cost out on what actually arrives', async () => {
     renderBorrow({ satoraTargetCents: BigInt(98_420) })
-    fireEvent.click(await screen.findByTestId('borrow-gains-cap'))
+    await pickCap()
     const review = screen.getByTestId('borrow-review')
     await waitFor(() => expect(review).not.toBeDisabled())
     fireEvent.click(review)
@@ -372,5 +414,27 @@ describe('Borrow dollars', () => {
     fireEvent.change(screen.getByTestId('borrow-amount'), { target: { value: '400' } })
     await waitFor(() => expect(screen.queryByTestId('borrow-over-desk')).toBeNull())
     await waitFor(() => expect(screen.getByTestId('borrow-review')).not.toBeDisabled())
+  })
+
+  it('explains USD shortfall in Repay and switches to locked Bitcoin in one tap', async () => {
+    const pos = samplePosition({ seriesId: 'c0-105', expiry: NOW + 102 * 86_400, createdAt: NOW - 3 * 86_400 + 3_600 })
+    const exit = vi.fn()
+    const usdAssetId = 'f1'.repeat(32) + '0000'
+    openContractOnArrival(`ncl:${pos.id}`, 'dollars')
+    renderBorrow({
+      positions: [pos],
+      availableAssetBalances: [{ assetId: usdAssetId, amount: BigInt(1_000_000_000) }],
+      exitQuoteExtras: { repayAssetId: usdAssetId, repayUsdUnits: BigInt(1_009_400_000) },
+      calls: { exit },
+    })
+    fireEvent.click(await screen.findByTestId('borrow-repay-now'))
+    expect(await screen.findByTestId('borrow-repay-short-usd')).toHaveTextContent(
+      'You have $1,000.00 in your USD account ($9.40 short).',
+    )
+    expect(screen.queryByTestId('borrow-repay-confirm')).toBeNull()
+    fireEvent.click(screen.getByTestId('borrow-repay-switch-btc'))
+    await waitFor(() => expect(exit).toHaveBeenLastCalledWith(pos.id, 'cashless'))
+    expect(await screen.findByTestId('borrow-repay-confirm')).toHaveTextContent('Repay with Bitcoin')
+    expect(screen.getByTestId('borrow-repay-terms')).toHaveTextContent('Taken from locked Bitcoin')
   })
 })
