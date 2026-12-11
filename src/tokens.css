@@ -396,3 +396,14 @@ html.palette-dark {
 
   /* Opacity scale auto-derives from --fg-rgb */
 }
+
+/* Installed app: a fixed 20pt of room above the bottom edge for footers, sheets and bottom
+   buttons. With the solid status bar (no black-translucent tag, see index.html) iOS can report a
+   bottom inset of 0 while the home indicator still sits over the page, which put the bottom
+   buttons under it. Everywhere else in the installed app the inset is capped at this same 20pt
+   (--safe-bottom above), so the room is now the same on every install. */
+@media (display-mode: standalone) {
+  :root {
+    --safe-bottom: 1.25rem;
+  }
+}
