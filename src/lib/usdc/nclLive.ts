@@ -434,6 +434,8 @@ export const requestBestNclOpenQuote = async (opts: {
   pinnedPayoutAmount?: bigint
   /** Optional minimum coin expiry in Unix seconds required for chained Satora VHTLC funding. */
   minCoinExpiry?: number
+  /** Optional prior unfunded open quote IDs per desk URL to release before booking a replacement quote. */
+  replaceQuoteIdByDesk?: Readonly<Record<string, string>>
   /** REQUIRED for Rail B: wallet-pinned USD AssetId and decimals. */
   expectedUsdAssetId?: string
   expectedUsdDecimals?: number
@@ -454,6 +456,7 @@ export const requestBestNclOpenQuote = async (opts: {
   await Promise.all(
     opts.deskUrls.map(async (rawUrl) => {
       const deskUrl = rawUrl.replace(/\/+$/, '')
+      const replaceQuoteId = opts.replaceQuoteIdByDesk?.[deskUrl]
       try {
         const res = await fetchFn(`${deskUrl}/api/v1/ncl/quote`, {
           method: 'POST',
@@ -467,6 +470,7 @@ export const requestBestNclOpenQuote = async (opts: {
             payout_pk_script: opts.payoutPkScriptHex,
             ...(opts.pinnedPayoutAmount !== undefined ? { payout_amount: opts.pinnedPayoutAmount.toString() } : {}),
             ...(opts.minCoinExpiry !== undefined ? { min_coin_expiry: opts.minCoinExpiry } : {}),
+            ...(replaceQuoteId ? { replace_quote_id: replaceQuoteId } : {}),
             preview: false,
           }),
           signal: AbortSignal.timeout(10_000),
@@ -525,6 +529,8 @@ export const requestBestNclExitQuote = async (opts: {
   userPayoutKeyHex?: string
   serverKeyHex: string
   pinnedEmulatorKeyHex: string
+  /** Optional prior unfunded exit quote IDs per desk URL to release before booking a replacement quote. */
+  replaceQuoteIdByDesk?: Readonly<Record<string, string>>
   preview?: boolean
   nowSec?: number
   fetchFn?: FetchLike
@@ -543,6 +549,7 @@ export const requestBestNclExitQuote = async (opts: {
   await Promise.all(
     opts.deskUrls.map(async (rawUrl) => {
       const deskUrl = rawUrl.replace(/\/+$/, '')
+      const replaceQuoteId = opts.replaceQuoteIdByDesk?.[deskUrl]
       try {
         const res = await fetchFn(`${deskUrl}/api/v1/ncl/exit/quote`, {
           method: 'POST',
@@ -553,6 +560,7 @@ export const requestBestNclExitQuote = async (opts: {
             btc_notional_sats: opts.btcNotionalSats.toString(),
             user_pk: opts.userPkHex,
             ...(opts.userPayoutKeyHex ? { user_payout_key: opts.userPayoutKeyHex } : {}),
+            ...(replaceQuoteId && !opts.preview ? { replace_quote_id: replaceQuoteId } : {}),
             preview: Boolean(opts.preview),
           }),
           signal: AbortSignal.timeout(10_000),

@@ -87,8 +87,11 @@ export function useNcl(onOpened?: (id: string) => void) {
   const [exitQuote, setExitQuote] = useState<VerifiedNclExitQuote | null>(null)
   const [exitQuotingId, setExitQuotingId] = useState<string | null>(null)
   const previewSeq = useRef(0)
+  const exitQuoteSeq = useRef(0)
   const confirmingRef = useRef(false)
   const pendingSwapIdRef = useRef<string | null>(null)
+  const unfundedOpenQuoteRef = useRef<{ deskUrl: string; quoteId: string; seriesId: string } | null>(null)
+  const unfundedExitQuoteRef = useRef<{ deskUrl: string; quoteId: string; seriesId: string } | null>(null)
 
   const enabled = Boolean(network && serverKeyHex && pinnedEmulatorKeyHex && nclAvailable(network, cfg))
 
@@ -350,6 +353,11 @@ export function useNcl(onOpened?: (id: string) => void) {
       }
 
       const now = Math.floor(Date.now() / 1000)
+      const prevOpen = unfundedOpenQuoteRef.current
+      const replaceOpenByDesk =
+        prevOpen && prevOpen.seriesId === selectedEntry.series.seriesId
+          ? { [prevOpen.deskUrl.replace(/\/+$/, '')]: prevOpen.quoteId }
+          : undefined
       const { best, errors } = await requestBestNclOpenQuote({
         deskUrls: selectedEntry.deskUrls,
         series: selectedEntry.series,
@@ -362,6 +370,7 @@ export function useNcl(onOpened?: (id: string) => void) {
         ...(walletSpotCents > 0 ? { walletSpotCents, minOpeningLtv: NCL_MIN_OPENING_LTV } : {}),
         ...(pinnedPayoutAmount !== undefined ? { pinnedPayoutAmount } : {}),
         ...(minCoinExpiry !== undefined ? { minCoinExpiry } : {}),
+        ...(replaceOpenByDesk ? { replaceQuoteIdByDesk: replaceOpenByDesk } : {}),
         ...(payoutRail === 'usd'
           ? { expectedUsdAssetId: cfg.pinnedUsdAssetId!, expectedUsdDecimals: cfg.pinnedUsdDecimals }
           : {}),
@@ -376,6 +385,11 @@ export function useNcl(onOpened?: (id: string) => void) {
           ...satoraBindingCheck,
           nowSec: now,
         })
+      }
+      unfundedOpenQuoteRef.current = {
+        deskUrl: best.deskUrl,
+        quoteId: best.quoteId,
+        seriesId: selectedEntry.series.seriesId,
       }
       pendingSwapIdRef.current = createdSatoraSwapId
       createdSatoraSwapId = null
@@ -426,7 +440,8 @@ export function useNcl(onOpened?: (id: string) => void) {
     setBusy(true)
     setActionError('')
     const swap = firmOpen.satoraSwap
-    // Take ownership of the Satora swap so clearFirmOpen never forgets a funded/funding swap.
+    // Take ownership of the quote & Satora swap so neither is ever replaced or forgotten once funding starts.
+    unfundedOpenQuoteRef.current = null
     pendingSwapIdRef.current = null
     if (swap) recordSwap(swap.record)
     try {
@@ -477,6 +492,7 @@ export function useNcl(onOpened?: (id: string) => void) {
   const requestEarlyExit = useCallback(
     async (pos: NclPositionRecord, mode: 'cashless' | 'usd_repay') => {
       if (!svcWallet || !network) return
+      const seq = ++exitQuoteSeq.current
       const entry = entries.find((e) => e.series.seriesId === pos.seriesId)
       const deskUrls = entry?.deskUrls.length ? entry.deskUrls : [pos.deskUrl]
       setExitQuotingId(pos.id)
@@ -506,6 +522,11 @@ export function useNcl(onOpened?: (id: string) => void) {
         const liveBal = longBalances.get(pos.seriesId)
         const qty =
           activeOnSeries > 1 ? (liveBal !== undefined && liveBal < posQty ? liveBal : posQty) : (liveBal ?? posQty)
+        const prevExit = unfundedExitQuoteRef.current
+        const replaceExitByDesk =
+          prevExit && prevExit.seriesId === pos.seriesId
+            ? { [prevExit.deskUrl.replace(/\/+$/, '')]: prevExit.quoteId }
+            : undefined
         const { best, errors } = await requestBestNclExitQuote({
           deskUrls,
           series,
@@ -515,13 +536,17 @@ export function useNcl(onOpened?: (id: string) => void) {
           userPayoutKeyHex: pos.userPayoutKeyHex,
           serverKeyHex,
           pinnedEmulatorKeyHex,
+          ...(replaceExitByDesk ? { replaceQuoteIdByDesk: replaceExitByDesk } : {}),
         })
+        if (seq !== exitQuoteSeq.current) return
         if (!best) throw new Error(errors[0]?.error ?? 'No verified exit quote available')
+        unfundedExitQuoteRef.current = { deskUrl: best.deskUrl, quoteId: best.quoteId, seriesId: pos.seriesId }
         setExitQuote(best)
       } catch (err) {
+        if (seq !== exitQuoteSeq.current) return
         setActionError(err instanceof Error ? err.message : 'Early exit quote failed')
       } finally {
-        setExitQuotingId(null)
+        if (seq === exitQuoteSeq.current) setExitQuotingId(null)
       }
     },
     [
@@ -548,6 +573,7 @@ export function useNcl(onOpened?: (id: string) => void) {
         return false
       }
       confirmingRef.current = true
+      unfundedExitQuoteRef.current = null
       setBusy(true)
       setActionError('')
       try {

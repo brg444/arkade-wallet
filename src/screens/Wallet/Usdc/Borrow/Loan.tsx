@@ -160,6 +160,7 @@ export default function Loan({
             if (!ncl.busy) {
               setRepayOpen(false)
               ncl.clearExitQuote()
+              ncl.clearError()
             }
           }}
         />
