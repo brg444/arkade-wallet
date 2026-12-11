@@ -1,4 +1,5 @@
 import { ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { pinnedMutinynetUsdAssetId } from '../lib/accountAssets'
 import { readAssetRegistrySnapshot, saveAssetRegistrySnapshot } from '../lib/bootCache'
 import { consoleError } from '../lib/logs'
 import { AspContext } from './asp'
@@ -71,9 +72,14 @@ export const AssetsProvider = ({ children }: { children: ReactNode }) => {
 
   const isRegistered = useCallback(
     (assetId: string): boolean => {
-      return assetRegistry?.has(assetId) ?? false
+      if (assetRegistry?.has(assetId)) return true
+      if (aspInfo.network === 'mutinynet') {
+        const pinnedUsd = pinnedMutinynetUsdAssetId()
+        if (pinnedUsd && assetId.toLowerCase() === pinnedUsd) return true
+      }
+      return false
     },
-    [assetRegistry],
+    [aspInfo.network, assetRegistry],
   )
 
   const value = useMemo(() => ({ isRegistered }), [isRegistered])

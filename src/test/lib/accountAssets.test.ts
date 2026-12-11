@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   accountChartColorToken,
   designatedAccountCurrency,
@@ -83,5 +83,17 @@ describe('wallet account asset presentation', () => {
       ticker: 'BRL',
       icon: undefined,
     })
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('designates a pinned VITE_NCL_USD_ASSET_ID (e.g. USDT-W) as USD on mutinynet only', () => {
+    const usdtW = '2c8d2405312a3acaefcbd5d9a996cdb0baaeb6b8f9d4b7a3545dcefb7ced94200000'
+    expect(designatedAccountCurrency('mutinynet', usdtW)).toBeUndefined()
+    vi.stubEnv('VITE_NCL_USD_ASSET_ID', usdtW)
+    expect(designatedAccountCurrency('mutinynet', usdtW)).toBe('USD')
+    expect(designatedAccountCurrency('bitcoin', usdtW)).toBeUndefined()
   })
 })

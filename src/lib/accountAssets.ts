@@ -1,4 +1,5 @@
 import Decimal from 'decimal.js'
+import { fromRuntimeEnv } from './constants'
 import { reportingSatsForFiatAmount } from './fiat'
 import { Currencies } from './types'
 
@@ -7,6 +8,17 @@ export type WalletAccountTicker = 'BTC' | 'USD' | 'CHF' | 'BRL' | 'CNY' | 'EUR' 
 export const MUTINYNET_DEPIX_ASSET_ID = '47004bf4a5fbdb2221f708030528de68ea28f5980044e546b7bb5a352457d1f30000'
 export const MUTINYNET_USDT_ASSET_ID = 'f121ac9b7656797cc68d1e8fecacfbaa2069ec1461edf0bf2f3c37404cb9791a0000'
 export const MAINNET_DEPIX_ASSET_ID = '0abcbc23c60028511880807dfe42aa16de88bd56df210a0b9135262d5d3959510000'
+
+/**
+ * Optional wallet-pinned Mutinynet USD asset ID (e.g. `USDT-W` via `VITE_NCL_USD_ASSET_ID`).
+ * Strictly scoped to Mutinynet so Bitcoin mainnet currency designations remain registry-only.
+ */
+export const pinnedMutinynetUsdAssetId = (): string | undefined => {
+  const raw = fromRuntimeEnv(import.meta.env.VITE_NCL_USD_ASSET_ID)
+    ?.trim()
+    .toLowerCase()
+  return raw && /^[0-9a-f]{68}$/.test(raw) ? raw : undefined
+}
 
 // ponytail: hand-pinned designations; source them from
 // https://github.com/ArkLabsHQ/asset-registry once it publishes them
@@ -62,7 +74,14 @@ export function walletAccountTicker(ticker: string | undefined): WalletAccountTi
 }
 
 export function designatedAccountCurrency(network: string | undefined, assetId: string): Currencies | undefined {
-  return network ? DESIGNATED_ACCOUNT_ASSETS[network]?.[assetId] : undefined
+  if (!network) return undefined
+  const builtIn = DESIGNATED_ACCOUNT_ASSETS[network]?.[assetId]
+  if (builtIn) return builtIn
+  if (network === 'mutinynet') {
+    const pinnedUsd = pinnedMutinynetUsdAssetId()
+    if (pinnedUsd && assetId.toLowerCase() === pinnedUsd) return Currencies.USD
+  }
+  return undefined
 }
 
 /** A designated currency only applies once its asset id is verified —
