@@ -229,7 +229,7 @@ describe('Borrow dollars', () => {
     expect(screen.getByTestId('borrow-repay')).toHaveTextContent(/^\$1,029\.60 by /)
     expect(screen.queryByTestId('borrow-most-back')).toBeNull()
     expect(screen.getByTestId('borrow-gains-note')).toHaveTextContent('Keep full Bitcoin exposure.')
-    expect(screen.getByTestId('borrow-promise')).toHaveTextContent('No liquidations, no monthly payments')
+    expect(screen.queryByTestId('borrow-promise')).toBeNull()
     expect(screen.getByTestId('borrow-summary')).not.toHaveTextContent('Liquidation')
 
     fireEvent.click(screen.getByTestId('borrow-duration-' + String(NOW + 105 * 86_400)))

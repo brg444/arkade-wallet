@@ -179,10 +179,6 @@ export default function BorrowChoose({
                       ? ` · ${fill(copy.upTo, { usd: dollars(maxFromBalance, false), btc: bitcoin(spendableSats) })}`
                       : ''}
                 </p>
-                <p className='borrow-promise' data-testid='borrow-promise'>
-                  <Glyph name='check' size={16} strokeWidth={2.25} />
-                  {copy.promise}
-                </p>
                 {overDesk ? (
                   <div data-testid='borrow-over-desk'>
                     <ErrorMessage error text={fill(copy.overDesk, { usd: dollars(deskMaxCents!, false) })} />

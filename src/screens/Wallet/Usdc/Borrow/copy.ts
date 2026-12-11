@@ -3,7 +3,6 @@ export const copy = {
   title: 'Borrow dollars',
   amountLabel: 'How much do you want to borrow?',
   toBorrow: 'to borrow',
-  promise: 'No liquidations, no monthly payments',
   upTo: 'up to {usd} with your {btc}',
   upToDesk: 'up to {usd} per loan for now',
   overDesk: 'The most you can borrow right now is {usd}.',
