@@ -35,17 +35,28 @@ interface FakeOptions {
   entries?: NclCatalogEntry[]
   positions?: NclPositionRecord[]
   prepareError?: string
+  /** Mainnet Satora leg: the net USDC that arrives, in cents. */
+  satoraTargetCents?: bigint
   calls?: Record<string, (...args: unknown[]) => void>
 }
 
-const makeFake = ({ entries = sampleCatalog(NOW), positions = [], prepareError, calls = {} }: FakeOptions) =>
+const makeFake = ({
+  entries = sampleCatalog(NOW),
+  positions = [],
+  prepareError,
+  satoraTargetCents,
+  calls = {},
+}: FakeOptions) =>
   function useFakeNcl(onOpened?: (id: string) => void) {
     const [selectedSeriesId, setSelectedSeriesId] = useState('')
     const [amountInput, setAmountInput] = useState('1000')
     const [payoutRail, setPayoutRail] = useState<'btc' | 'usd'>('btc')
-    const [firmOpen, setFirmOpen] = useState<{ series: unknown; quote: VerifiedNclOpenQuote; quotedAt: number } | null>(
-      null,
-    )
+    const [firmOpen, setFirmOpen] = useState<{
+      series: unknown
+      quote: VerifiedNclOpenQuote
+      quotedAt: number
+      satoraSwap?: { record: unknown; targetUsdcCents: bigint }
+    } | null>(null)
     const [actionError, setActionError] = useState('')
     const [exitQuote, setExitQuote] = useState<VerifiedNclExitQuote | null>(null)
     const selectedEntry = entries.find((e) => e.series.seriesId === selectedSeriesId) ?? null
@@ -116,6 +127,9 @@ const makeFake = ({ entries = sampleCatalog(NOW), positions = [], prepareError, 
             deadline: NOW + 120,
             validUntil: NOW + 60,
           } as unknown as VerifiedNclOpenQuote,
+          ...(satoraTargetCents !== undefined
+            ? { satoraSwap: { record: {}, targetUsdcCents: satoraTargetCents } }
+            : {}),
         })
       },
       confirmFirmOpen: async () => {
@@ -325,7 +339,7 @@ describe('Borrow dollars', () => {
     await waitFor(() => expect(redeem).toHaveBeenCalledTimes(1))
   })
 
-  it('shows exact BTC payout on pure Rail A and wallet-computed LTV in Review', async () => {
+  it('shows the exact Bitcoin payout on pure Rail A, without lending jargon', async () => {
     const noUsdCatalog = sampleCatalog(NOW).map((e) => ({ ...e, usdAssetId: null }))
     renderBorrow({ entries: noUsdCatalog })
     const review = await screen.findByTestId('borrow-review')
@@ -333,6 +347,30 @@ describe('Borrow dollars', () => {
     fireEvent.click(review)
     const sheet = await screen.findByTestId('borrow-review-sheet')
     expect(sheet).toHaveTextContent('in Bitcoin to this wallet, right away')
-    expect(within(sheet).getByTestId('borrow-firm-terms')).toHaveTextContent(/LTV/)
+    expect(within(sheet).getByTestId('borrow-firm-terms')).not.toHaveTextContent(/LTV/)
+  })
+
+  it('shows the USDC conversion fee and works the cost out on what actually arrives', async () => {
+    renderBorrow({ satoraTargetCents: BigInt(98_420) })
+    fireEvent.click(await screen.findByTestId('borrow-gains-cap'))
+    const review = screen.getByTestId('borrow-review')
+    await waitFor(() => expect(review).not.toBeDisabled())
+    fireEvent.click(review)
+    const terms = await screen.findByTestId('borrow-firm-terms')
+    expect(terms).toHaveTextContent('Conversion to USDC$15.80')
+    // repay $1,023.28 on $984.20 received: $39.08 over the term
+    expect(terms).toHaveTextContent('$39.08 in total')
+    expect(terms).not.toHaveTextContent('LTV')
+    expect(screen.getByTestId('borrow-review-sheet')).toHaveTextContent('I keep the $984.20.')
+  })
+
+  it('never promises more than the desks can lend, and stops the review above it', async () => {
+    renderBorrow({ entries: sampleCatalog(NOW).map((e) => ({ ...e, maxLoanCents: BigInt(50_000) })) })
+    expect(await screen.findByTestId('borrow-hint')).toHaveTextContent('to borrow · up to $500 per loan for now')
+    expect(screen.getByTestId('borrow-over-desk')).toHaveTextContent('The most you can borrow right now is $500.')
+    expect(screen.getByTestId('borrow-review')).toBeDisabled()
+    fireEvent.change(screen.getByTestId('borrow-amount'), { target: { value: '400' } })
+    await waitFor(() => expect(screen.queryByTestId('borrow-over-desk')).toBeNull())
+    await waitFor(() => expect(screen.getByTestId('borrow-review')).not.toBeDisabled())
   })
 })

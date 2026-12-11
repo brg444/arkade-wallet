@@ -28,7 +28,8 @@ export const shortPrice = (cents: bigint | number) => {
   return value >= 1000 && value % 1000 === 0 ? `$${value / 1000}k` : dollars(cents, false)
 }
 
-export const percent = (ratio: number) => `${(ratio * 100).toFixed(1)}%`
+/** A rate as a percentage; a desk can price a capped loan at or below zero, shown as 0.0%. */
+export const percent = (ratio: number) => `${(Math.max(0, ratio) * 100).toFixed(1)}%`
 
 /** Bitcoin with up to four decimals for estimates, every sat once a figure is firm. */
 export const bitcoin = (sats: bigint | number, exact = false) => {

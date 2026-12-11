@@ -229,3 +229,30 @@
     padding-block: 0.125rem;
   }
 }
+@media (max-height: 700px) {
+  .borrow-ticket .home-section-label {
+    font-size: 0.9375rem;
+  }
+  .borrow-ticket .predict-call {
+    min-height: 2.5rem;
+  }
+}
+@media (max-height: 740px) {
+  .borrow-review .advance-review__hero {
+    margin: 0.25rem 0;
+    gap: 0.125rem;
+  }
+  .borrow-review .advance-review__figure {
+    font-size: 2rem;
+    line-height: 2.25rem;
+  }
+  .borrow-review .predict-field {
+    min-height: 2.25rem;
+  }
+  .borrow-review .predict-ack {
+    margin-top: 0.5rem;
+    padding: 0.625rem;
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
+  }
+}

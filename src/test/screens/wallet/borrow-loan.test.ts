@@ -10,6 +10,7 @@ import {
   loanRow,
   loanStatus,
   loanTerms,
+  percent,
   simpleApr,
 } from '../../../screens/Wallet/Usdc/Borrow/model'
 import { catalogEntry, DAY, in3m, NOW, sampleCatalog, samplePosition } from './borrowFixtures'
@@ -74,6 +75,8 @@ describe('Borrow loan maths', () => {
 
   it('states the rate as simple APR over the loan’s own term', () => {
     expect(simpleApr(BigInt(100_000), BigInt(102_328), 105)).toBeCloseTo(0.081, 3)
+    // A cap worth more than the interest prices the loan below zero; it reads as no interest
+    expect(percent(simpleApr(BigInt(100_000), BigInt(99_950), 196))).toBe('0.0%')
   })
 
   it('maps the record to the wallet’s six status words and a loan row', () => {

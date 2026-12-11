@@ -109,6 +109,10 @@ export default function BorrowChoose({
       ? (spendableSats * option.entry.bestIndicative.advanceCentsPerBtc) / BigInt(100_000_000)
       : null
   const overBalance = lockSats !== null && lockSats > spendableSats
+  // What the desks can fill now, when they say: the hint never promises more than that
+  const deskMaxCents = option?.entry.maxLoanCents ?? null
+  const overDesk = deskMaxCents !== null && loanCents > deskMaxCents
+  const deskLimits = deskMaxCents !== null && (maxFromBalance === null || deskMaxCents < maxFromBalance)
   const aprOf = (opts: LockOption[]) => {
     const o = opts[Math.min(rank, opts.length - 1)]
     return o ? percent(o.apr) : ''
@@ -132,7 +136,7 @@ export default function BorrowChoose({
       <Button
         label={copy.review}
         loading={ncl.firmLoading}
-        disabled={!option || loanCents <= BigInt(0) || !preview || ncl.previewLoading || ncl.busy}
+        disabled={!option || loanCents <= BigInt(0) || overDesk || !preview || ncl.previewLoading || ncl.busy}
         onClick={() => {
           hapticLight()
           onReview(selection)
@@ -169,15 +173,22 @@ export default function BorrowChoose({
                 </p>
                 <p className='predict-status' data-testid='borrow-hint'>
                   {copy.toBorrow}
-                  {maxFromBalance !== null
-                    ? ` · ${fill(copy.upTo, { usd: dollars(maxFromBalance, false), btc: bitcoin(spendableSats) })}`
-                    : ''}
+                  {deskLimits
+                    ? ` · ${fill(copy.upToDesk, { usd: dollars(deskMaxCents!, false) })}`
+                    : maxFromBalance !== null
+                      ? ` · ${fill(copy.upTo, { usd: dollars(maxFromBalance, false), btc: bitcoin(spendableSats) })}`
+                      : ''}
                 </p>
                 <p className='borrow-promise' data-testid='borrow-promise'>
                   <Glyph name='check' size={16} strokeWidth={2.25} />
                   {copy.promise}
                 </p>
-                {ncl.previewError && !ncl.previewLoading && option ? (
+                {overDesk ? (
+                  <div data-testid='borrow-over-desk'>
+                    <ErrorMessage error text={fill(copy.overDesk, { usd: dollars(deskMaxCents!, false) })} />
+                  </div>
+                ) : null}
+                {ncl.previewError && !ncl.previewLoading && option && !overDesk ? (
                   <div data-testid='borrow-error'>
                     <ErrorMessage error text={copy.refusedNoDesk} />
                   </div>

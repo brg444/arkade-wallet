@@ -5,7 +5,6 @@ import Figure from '../../../../components/Figure'
 import SheetModal from '../../../../components/SheetModal'
 import Glyph from '../../../../icons/Glyph'
 import { hapticLight } from '../../../../lib/haptics'
-import { computeNclOpeningLtv } from '../../../../lib/usdc/ncl'
 import type { useNcl } from '../Advance/useNcl'
 import { copy } from './copy'
 import { bitcoin, dayLong, dollars, fill, percent } from './model'
@@ -78,15 +77,20 @@ export default function BorrowReview({
         ? dollars(quote.loanAmountCents)
         : bitcoin(quote.payoutAmount, true)
     : ''
-  const walletLtv = quote
-    ? (computeNclOpeningLtv(quote.loanAmountCents, quote.btcNotionalSats, ncl.walletSpotCents) ?? quote.openingLtv)
-    : null
+  // On mainnet the Bitcoin payout is converted to USDC by Satora, so less than the loan arrives:
+  // the fee is shown, and the rate and total cost are worked out on what the borrower receives.
+  const receivedCents = quote ? (firm?.satoraSwap?.targetUsdcCents ?? quote.loanAmountCents) : BigInt(0)
+  const conversionFeeCents = quote ? quote.loanAmountCents - receivedCents : BigInt(0)
+  const costCents = quote ? quote.repaymentAmountCents - receivedCents : BigInt(0)
+  const daysLeft = quote ? Math.max(1 / 24, (expiry - now) / 86_400) : 1
+  const effectiveApr =
+    quote && receivedCents > BigInt(0) ? (Number(costCents) / Number(receivedCents)) * (365 / daysLeft) : 0
   const ack = quote
     ? [
         fill(copy.ack, {
           strike: dollars(firm!.series.strike1, false),
           date: dayLong(expiry).replace(/, \d{4}$/, ''),
-          loan: dollars(quote.loanAmountCents, false),
+          loan: dollars(receivedCents, conversionFeeCents > BigInt(0)),
         }),
         capped ? fill(copy.ackCap, { cap: dollars(firm!.series.strike2, false) }) : '',
         copy.ackNever,
@@ -97,19 +101,16 @@ export default function BorrowReview({
 
   const rows: [string, string][] = quote
     ? [
-        [
-          copy.youLock,
-          walletLtv !== null
-            ? `${bitcoin(quote.btcNotionalSats, true)} · ${percent(walletLtv)} LTV`
-            : bitcoin(quote.btcNotionalSats, true),
-        ],
+        [copy.youLock, bitcoin(quote.btcNotionalSats, true)],
         [copy.youRepay, fill(copy.repayBy, { usd: dollars(quote.repaymentAmountCents), date: dayLong(expiry) })],
+        ...(conversionFeeCents > BigInt(0)
+          ? ([[copy.conversionFee, dollars(conversionFeeCents)]] as [string, string][])
+          : []),
         [
           copy.apr,
-          fill(copy.aprTotal, {
-            rate: percent(quote.simpleApr),
-            usd: dollars(quote.repaymentAmountCents - quote.loanAmountCents),
-          }),
+          costCents > BigInt(0)
+            ? fill(copy.aprTotal, { rate: percent(effectiveApr), usd: dollars(costCents) })
+            : copy.noInterest,
         ],
         ...(capped
           ? ([[copy.gains, fill(copy.cappedAt, { price: dollars(firm!.series.strike2, false) })]] as [string, string][])

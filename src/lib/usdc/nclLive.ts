@@ -86,6 +86,8 @@ export interface NclCatalogEntry {
   usdAssetId: string | null
   usdDecimals: number
   spotCents: number | null
+  /** The largest loan any desk advertising this series says it can fill now, when desks report it. */
+  maxLoanCents?: bigint | null
 }
 
 export interface NclPreviewQuoteSummary {
@@ -124,6 +126,8 @@ interface NclWireCatalogResponse {
   usd_decimals?: number
   spot_cents?: string | null
   draining?: boolean
+  /** The most this desk can lend on one loan right now (its cap and its float), integer cents. */
+  max_loan_cents?: string | null
   series?: NclWireSeriesDescriptor[]
 }
 
@@ -167,6 +171,10 @@ export const fetchNclSeriesCatalog = async (opts: {
         // Only enable Rail B USD asset when it strictly matches wallet-pinned USD asset & decimals (Case D).
         const usdAssetId = pinnedUsdId && deskUsdId === pinnedUsdId && deskUsdDec === pinnedUsdDec ? pinnedUsdId : null
         const usdDecimals = pinnedUsdDec
+        const maxLoanCents =
+          typeof body.max_loan_cents === 'string' && /^[0-9]{1,15}$/.test(body.max_loan_cents)
+            ? BigInt(body.max_loan_cents)
+            : null
 
         for (const wire of body.series ?? []) {
           let verified: BoundNclSeriesClient
@@ -195,11 +203,15 @@ export const fetchNclSeriesCatalog = async (opts: {
               usdAssetId,
               usdDecimals,
               spotCents,
+              maxLoanCents,
             })
           } else {
             if (!existing.deskUrls.includes(deskUrl)) existing.deskUrls.push(deskUrl)
             if (ind && (!existing.bestIndicative || ind.openingLtv > existing.bestIndicative.openingLtv)) {
               existing.bestIndicative = ind
+            }
+            if (maxLoanCents !== null && (existing.maxLoanCents ?? BigInt(-1)) < maxLoanCents) {
+              existing.maxLoanCents = maxLoanCents
             }
             if (!existing.usdAssetId && usdAssetId) {
               existing.usdAssetId = usdAssetId
