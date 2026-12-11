@@ -945,7 +945,7 @@ export const translations = {
       homePredictNext: 'Higher or lower by {time}',
       tileEarn: 'Get paid today to lock Bitcoin',
       tileProtect: 'Cover a fall in price',
-      tileDollars: 'Borrow against your Bitcoin. No liquidations.',
+      tileDollars: 'Borrow against your Bitcoin.',
     },
     dollars: {
       actionRecovery: 'Your Bitcoin was sent, but the wallet couldn’t confirm the contract. Check again.',

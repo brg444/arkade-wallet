@@ -378,7 +378,7 @@ export default function BorrowChoose({
           </div>
         </Padded>
       </Content>
-      {foot ? <ButtonsOnBottom>{foot}</ButtonsOnBottom> : null}
+      {foot ? <ButtonsOnBottom className='borrow-foot'>{foot}</ButtonsOnBottom> : null}
       <CapHelpSheet
         isOpen={capHelpOpen}
         onClose={() => setCapHelpOpen(false)}

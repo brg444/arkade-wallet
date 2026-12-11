@@ -177,6 +177,13 @@
   line-height: 1.125rem;
 }
 
+/* Review loan sits a little higher than the shared bar on phones with room to spare */
+@media (min-height: 701px) {
+  .buttons-on-bottom.borrow-foot {
+    padding-bottom: max(1.5rem, calc(var(--safe-bottom) + 1.25rem));
+  }
+}
+
 /* Short phones (iPhone SE and the like): tighten the ticket so Choose still fits without scrolling. */
 @media (max-height: 740px) {
   .borrow-ticket {
