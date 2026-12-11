@@ -83,6 +83,9 @@ export default function BorrowChoose({
   const option = options[picked] ?? null
   const seriesId = option?.entry.series.seriesId ?? ''
   const usdReady = Boolean(option?.entry.usdAssetId)
+  // The cap as a rise from today's price, as Get dollars shows it ("Cap +60%")
+  const capRise =
+    strike2 !== null && ncl.walletSpotCents > 0 ? Math.round((Number(strike2) / ncl.walletSpotCents - 1) * 100) : null
 
   // The picked loan is the series the hook quotes and opens; dollars go to the USD account when it can.
   const { setSelectedSeriesId, setPayoutRail } = ncl
@@ -223,22 +226,54 @@ export default function BorrowChoose({
                           ) : null}
                         </div>
                         {canChooseGains ? (
-                          <Choice
-                            label={copy.gainsHeading}
-                            calls
-                            options={[
-                              { id: 'all', label: copy.keepAll, badge: aprOf(uncappedOptions) },
-                              {
-                                id: 'cap',
-                                label: fill(copy.capAt, { price: shortPrice(strike2 ?? BigInt(0)) }),
-                                badge: aprOf(cappedOptions),
-                              },
-                            ]}
-                            value={isCapped ? 'cap' : 'all'}
-                            onChange={(id) => setCapped(id === 'cap')}
-                            testIdPrefix='borrow-gains'
-                          />
+                          // The deployed Get dollars upside choice, call for call
+                          <div className='predict-calls' role='radiogroup' aria-labelledby='borrow-gains'>
+                            {(
+                              [
+                                {
+                                  id: 'all',
+                                  on: !isCapped,
+                                  label: copy.allUpside,
+                                  glyph: 'trendUp',
+                                  apr: aprOf(uncappedOptions),
+                                },
+                                {
+                                  id: 'cap',
+                                  on: isCapped,
+                                  label:
+                                    capRise !== null
+                                      ? fill(copy.capRise, { pct: capRise })
+                                      : fill(copy.capAt, { price: shortPrice(strike2 ?? BigInt(0)) }),
+                                  glyph: 'lock',
+                                  apr: aprOf(cappedOptions),
+                                },
+                              ] as const
+                            ).map((call) => (
+                              <button
+                                key={call.id}
+                                type='button'
+                                role='radio'
+                                aria-checked={call.on}
+                                className='predict-call'
+                                disabled={ncl.busy}
+                                data-testid={`borrow-gains-${call.id}`}
+                                onClick={() => {
+                                  hapticLight()
+                                  setCapped(call.id === 'cap')
+                                }}
+                              >
+                                <Glyph name={call.glyph} size={18} strokeWidth={2} />
+                                {call.label}
+                                {call.apr ? <span className='predict-call__mult'>{call.apr}</span> : null}
+                              </button>
+                            ))}
+                          </div>
                         ) : null}
+                        <p className='advance-call-note' data-testid='borrow-gains-note'>
+                          {isCapped && strike2 !== null
+                            ? fill(copy.capNote, { price: dollars(strike2, false) })
+                            : copy.allUpsideNote}
+                        </p>
                       </div>
                     ) : null}
 
