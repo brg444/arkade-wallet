@@ -100,11 +100,6 @@ export default function BorrowChoose({
   const repayCents =
     preview?.repaymentAmountCents ??
     (option && lockSats !== null ? (option.entry.series.strike1 * lockSats) / BigInt(100_000_000) : null)
-  const capCents =
-    isCapped && strike2 !== null && lockSats !== null
-      ? (preview?.capAmountCents ?? (strike2 * lockSats) / BigInt(100_000_000))
-      : null
-  const mostBackCents = capCents !== null && repayCents !== null ? capCents - repayCents : null
 
   const maxFromBalance =
     option?.entry.bestIndicative && spendableSats > BigInt(0)
@@ -175,6 +170,10 @@ export default function BorrowChoose({
                     ? ` · ${fill(copy.upTo, { usd: dollars(maxFromBalance, false), btc: bitcoin(spendableSats) })}`
                     : ''}
                 </p>
+                <p className='borrow-promise' data-testid='borrow-promise'>
+                  <Glyph name='check' size={16} strokeWidth={2.25} />
+                  {copy.promise}
+                </p>
                 {ncl.previewError && !ncl.previewLoading && option ? (
                   <div data-testid='borrow-error'>
                     <ErrorMessage error text={copy.refusedNoDesk} />
@@ -240,14 +239,6 @@ export default function BorrowChoose({
                             testIdPrefix='borrow-gains'
                           />
                         ) : null}
-                        <p className='advance-call-note' data-testid='borrow-gains-note'>
-                          {isCapped && strike2 !== null
-                            ? fill(copy.gainsCapNote, {
-                                price: dollars(strike2, false),
-                                total: capCents !== null ? dollars(capCents) : '—',
-                              })
-                            : copy.gainsAllNote}
-                        </p>
                       </div>
                     ) : null}
 
@@ -336,18 +327,6 @@ export default function BorrowChoose({
                             ? fill(copy.repayBy, { usd: dollars(repayCents), date: dayShort(pickedExpiry) })
                             : '—'}
                         </span>
-                      </div>
-                      {isCapped ? (
-                        <div className='advance-summary__row'>
-                          <span className='advance-summary__label'>{copy.mostBack}</span>
-                          <span className='advance-summary__value' data-testid='borrow-most-back'>
-                            {mostBackCents !== null ? fill(copy.inBitcoin, { usd: dollars(mostBackCents) }) : '—'}
-                          </span>
-                        </div>
-                      ) : null}
-                      <div className='advance-summary__row'>
-                        <span className='advance-summary__label'>{copy.liquidation}</span>
-                        <span className='advance-summary__value'>{copy.never}</span>
                       </div>
                     </div>
                   </>

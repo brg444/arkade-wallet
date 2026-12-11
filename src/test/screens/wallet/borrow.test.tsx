@@ -214,15 +214,14 @@ describe('Borrow dollars', () => {
     expect(lockMore).toHaveTextContent('7.9%APR')
     expect(screen.getByTestId('borrow-repay')).toHaveTextContent(/^\$1,029\.60 by /)
     expect(screen.queryByTestId('borrow-most-back')).toBeNull()
+    expect(screen.getByTestId('borrow-promise')).toHaveTextContent('No liquidations, no monthly payments')
+    expect(screen.getByTestId('borrow-summary')).not.toHaveTextContent('Liquidation')
 
     fireEvent.click(screen.getByTestId('borrow-duration-' + String(NOW + 105 * 86_400)))
     fireEvent.click(screen.getByTestId('borrow-gains-cap'))
     await waitFor(() => expect(select).toHaveBeenLastCalledWith('c0-105'))
     expect(screen.getByTestId('borrow-repay')).toHaveTextContent(/^\$1,023\.28 by /)
-    expect(screen.getByTestId('borrow-most-back')).toHaveTextContent('$2,475.12 in Bitcoin')
-    expect(screen.getByTestId('borrow-gains-note')).toHaveTextContent(
-      'Your gains stop at a Bitcoin price of $80,000, when your locked Bitcoin is worth $3,498.40.',
-    )
+    expect(screen.queryByTestId('borrow-most-back')).toBeNull()
     fireEvent.click(screen.getByTestId('borrow-lock-1'))
     await waitFor(() => expect(select).toHaveBeenLastCalledWith('c1-105'))
   })

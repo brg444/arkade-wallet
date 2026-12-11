@@ -11,8 +11,19 @@
   margin-bottom: 0.5rem;
 }
 
-.borrow-ticket .advance-call-note {
-  margin-top: 0.375rem;
+.borrow-promise {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0.375rem 0 0;
+  color: var(--ink-2);
+  font-size: var(--text-sm-size);
+  line-height: var(--text-sm-line);
+}
+
+.borrow-promise svg {
+  flex: none;
+  color: var(--brand-text);
 }
 
 .borrow-ticket .advance-summary {
@@ -193,12 +204,6 @@
   }
   .borrow-layout .predict-price {
     font-size: 2.25rem;
-  }
-}
-@media (max-height: 700px) {
-  /* the cap's dollar total stays in the summary and the cap explainer */
-  .borrow-ticket .advance-call-note {
-    display: none;
   }
 }
 @media (max-height: 700px) {
