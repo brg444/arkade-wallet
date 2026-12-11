@@ -18,9 +18,12 @@ import Glyph from '../../../icons/Glyph'
 import { useTranslation } from '../../../providers/language'
 import { advanceRow, btc, day, disclose, t, usd } from './Advance/rows'
 import Choose from './Advance/Choose'
+import NclSeriesSection from './Advance/NclSeriesSection'
+import NclTrack, { nclContractStatus } from './Advance/NclTrack'
 import Review from './Advance/Review'
 import Track from './Advance/Track'
 import { deskRefusalMessage, useAdvance, type UsdcAdvanceOverrides } from './Advance/useAdvance'
+import { useNcl } from './Advance/useNcl'
 
 export type { UsdcAdvanceOverrides } from './Advance/useAdvance'
 
@@ -36,7 +39,7 @@ const dollarsIntroArt = (
   </svg>
 )
 
-type View = { kind: 'choose' } | { kind: 'list' } | { kind: 'track'; id: string }
+type View = { kind: 'choose' } | { kind: 'list' } | { kind: 'track'; id: string } | { kind: 'ncl'; id: string }
 
 /** Unix seconds, ticking each second while a price is held and every 30s otherwise. */
 function useNow(fast: boolean) {
@@ -61,7 +64,10 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
     setFirmOpen(false)
     setView({ kind: 'track', id })
   })
-  const now = useNow(firmOpen || a.closingTarget !== null)
+  const ncl = useNcl((id) => {
+    setView({ kind: 'ncl', id })
+  })
+  const now = useNow(firmOpen || a.closingTarget !== null || ncl.firmOpen !== null)
 
   // Home and the desktop pane open a position on arrival.
   const requested = useRef<string | null>(null)
@@ -77,11 +83,24 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
 
   const select = (id: string) => {
     a.dismissClose()
+    if (id.startsWith('ncl:')) {
+      setView({ kind: 'ncl', id: id.slice(4) })
+      return
+    }
     setView({ kind: 'track', id })
   }
-  const rows = a.collateralPositions.map((pos) => advanceRow(pos, now))
+  const nclRows = ncl.positions.map((pos) => ({
+    id: `ncl:${pos.id}`,
+    icon: 'dollar' as const,
+    title: `${pos.symbol} · ${btc(pos.btcNotionalSats)}`,
+    sub: t('dollars.until', { date: day(pos.expiry) }),
+    status: nclContractStatus(pos, now),
+    endsAt: pos.expiry,
+  }))
+  const rows = [...a.collateralPositions.map((pos) => advanceRow(pos, now)), ...nclRows]
   const tracked = view.kind === 'track' ? a.collateralPositions.find((pos) => pos.rfqId === view.id) : undefined
-  const shown = tracked ? 'track' : view.kind === 'list' && !desktop ? 'list' : 'choose'
+  const trackedNcl = view.kind === 'ncl' ? ncl.positions.find((pos) => pos.id === view.id) : undefined
+  const shown = tracked || trackedNcl ? 'track' : view.kind === 'list' && !desktop ? 'list' : 'choose'
   const list = <ContractList rows={rows} onSelect={select} testId='collateral-positions' />
 
   const req = a.requestParams
@@ -151,30 +170,33 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
       <Choose
         a={a}
         foot={
-          a.needsBitcoin ? (
-            <AddBitcoinFoot reason={a.blocker} testId='collateral-advance-error' />
-          ) : a.previewTransientError ? (
-            <Button
-              label={t('common.tryAgain')}
-              testId='collateral-advance-retry'
-              onClick={() => {
-                a.clearSubmit()
-                a.refreshPreview()
-              }}
-            />
-          ) : (
-            <Button
-              label={REVIEW_LABEL}
-              loading={a.preview.status === 'loading'}
-              disabled={!a.canReview}
-              testId='collateral-advance-review'
-              onClick={() => {
-                a.clearSubmit()
-                if (a.validUntil <= Math.floor(Date.now() / 1000)) a.refreshPreview()
-                setFirmOpen(true)
-              }}
-            />
-          )
+          <>
+            {a.needsBitcoin ? (
+              <AddBitcoinFoot reason={a.blocker} testId='collateral-advance-error' />
+            ) : a.previewTransientError ? (
+              <Button
+                label={t('common.tryAgain')}
+                testId='collateral-advance-retry'
+                onClick={() => {
+                  a.clearSubmit()
+                  a.refreshPreview()
+                }}
+              />
+            ) : (
+              <Button
+                label={REVIEW_LABEL}
+                loading={a.preview.status === 'loading'}
+                disabled={!a.canReview}
+                testId='collateral-advance-review'
+                onClick={() => {
+                  a.clearSubmit()
+                  if (a.validUntil <= Math.floor(Date.now() / 1000)) a.refreshPreview()
+                  setFirmOpen(true)
+                }}
+              />
+            )}
+            <NclSeriesSection ncl={ncl} now={now} />
+          </>
         }
       />
       <Review
@@ -236,6 +258,8 @@ export default function UsdcAdvance({ back, overrides }: { back: () => void; ove
       {header}
       {tracked ? (
         <Track key={tracked.rfqId} pos={tracked} advance={a} now={now} />
+      ) : trackedNcl ? (
+        <NclTrack key={trackedNcl.id} pos={trackedNcl} ncl={ncl} now={now} />
       ) : shown === 'list' ? (
         <Content>
           <Padded>{list}</Padded>

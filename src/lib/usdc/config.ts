@@ -310,3 +310,88 @@ export const collateralAdvanceAvailable = (cfg?: CollateralAdvanceConfig, networ
       (network === undefined || resolvePinnedEmulatorPubkeyHex(network, resolved)),
   )
 }
+
+export interface NclWalletConfig {
+  /** Ordered list of competing Market Maker desk base URLs (e.g. from `VITE_NCL_DESK_URLS` or `VITE_ADVANCE_DESK_URL`). */
+  deskUrls: string[]
+  emulatorUrl?: string
+  emulatorPubkey?: string
+  /** Up to 3 oracle origins matching `[oracleA, oracleB, oracleC]` for permissionless 2-of-3 maturity redemption. */
+  oracleUrls: [string | undefined, string | undefined, string | undefined]
+  /** Pinned oracle pubkey triad (REQUIRED on mainnet; enforced whenever configured). */
+  pinnedOracles?: [string, string, string]
+  /** Pinned 2-of-2 L1 emergency recovery pubkeys `[backupPkA, backupPkB]` (REQUIRED on mainnet; enforced whenever configured). */
+  pinnedBackups?: [string, string]
+  /** Wallet-pinned native Arkade USD AssetId for Rail B payouts & USD early repayment (NEVER taken from desk). */
+  pinnedUsdAssetId?: string
+  /** Decimal precision of `pinnedUsdAssetId` (default 2 = USD cents, e.g. 6 = micro-USD). */
+  pinnedUsdDecimals: number
+}
+
+const cleanUrlList = (raw: string | undefined): string[] => {
+  if (!raw) return []
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const part of raw.split(',')) {
+    const u = cleanUrl(part)
+    if (u && !seen.has(u)) {
+      seen.add(u)
+      out.push(u)
+    }
+  }
+  return out
+}
+
+const cleanAssetIdHex = (raw: string | undefined): string | undefined => {
+  const trimmed = raw?.trim().toLowerCase()
+  return trimmed && /^[0-9a-f]{68}$/.test(trimmed) ? trimmed : undefined
+}
+
+const cleanUsdDecimals = (raw: string | undefined): number => {
+  const trimmed = raw?.trim()
+  if (!trimmed || !/^\d+$/.test(trimmed)) return 2
+  const n = Number(trimmed)
+  return Number.isInteger(n) && n >= 2 && n <= 18 ? n : 2
+}
+
+/**
+ * Resolve multi-MM NCL V1 configuration.
+ * Uses `VITE_NCL_DESK_URLS` when explicitly set, otherwise falls back to the configured advance desk URL
+ * so any deployment running the updated lending desk automatically discovers active NCL series.
+ */
+export const nclConfig = (network?: SovereignNetwork): NclWalletConfig => {
+  const base = collateralAdvanceConfig(network)
+  const explicitDesks = cleanUrlList(fromRuntimeEnv(import.meta.env.VITE_NCL_DESK_URLS))
+  const deskUrls = explicitDesks.length > 0 ? explicitDesks : base.deskApiUrl ? [base.deskApiUrl] : []
+  const explicitOracles = cleanUrlList(fromRuntimeEnv(import.meta.env.VITE_NCL_ORACLE_URLS))
+  const fallbackPrimaryOracle = base.deskApiUrl ? `${base.deskApiUrl}/api/v1/oracle` : undefined
+  const oracleUrls: [string | undefined, string | undefined, string | undefined] = [
+    explicitOracles[0] ?? fallbackPrimaryOracle,
+    explicitOracles[1],
+    explicitOracles[2],
+  ]
+  const pinnedOracles: [string, string, string] | undefined =
+    base.oraclePubkey &&
+    base.oracleBPubkey &&
+    base.oracleCPubkey &&
+    !isTestnetUnusedOracleKey(base.oracleBPubkey) &&
+    !isTestnetUnusedOracleKey(base.oracleCPubkey)
+      ? [base.oraclePubkey, base.oracleBPubkey, base.oracleCPubkey]
+      : undefined
+  const backupA = cleanHex64(fromRuntimeEnv(import.meta.env.VITE_NCL_BACKUP_A_PUBKEY)) ?? base.backupPubkey
+  const backupB = cleanHex64(fromRuntimeEnv(import.meta.env.VITE_NCL_BACKUP_B_PUBKEY))
+  const pinnedBackups: [string, string] | undefined =
+    backupA && backupB && backupA !== backupB ? [backupA, backupB] : undefined
+  const pinnedUsdAssetId = cleanAssetIdHex(fromRuntimeEnv(import.meta.env.VITE_NCL_USD_ASSET_ID))
+  const pinnedUsdDecimals = cleanUsdDecimals(fromRuntimeEnv(import.meta.env.VITE_NCL_USD_DECIMALS))
+  return {
+    deskUrls,
+    emulatorUrl: base.emulatorUrl,
+    emulatorPubkey: network ? resolvePinnedEmulatorPubkeyHex(network, base) : base.emulatorPubkey,
+    oracleUrls,
+    pinnedOracles,
+    pinnedBackups,
+    pinnedUsdAssetId,
+    pinnedUsdDecimals,
+  }
+}

@@ -16,6 +16,8 @@ import {
   saveCollateralAdvancePosition,
 } from '../lib/usdc/collateralAdvanceStorage'
 import { collateralAdvanceConfig, normalizeSovereignNetwork, usdcAvailable } from '../lib/usdc/config'
+import type { NclPositionRecord } from '../lib/usdc/ncl'
+import { loadNclPositions, NCL_POSITIONS_KEY, saveNclPosition, subscribeNclPositions } from '../lib/usdc/nclStorage'
 import { getUsdcSession, onUsdcSession, type UsdcSession } from '../lib/usdc/keys'
 import {
   UsdcStoreWiped,
@@ -52,9 +54,11 @@ interface UsdcContextProps {
   transfers: UsdcTransfer[]
   swaps: UsdcSwapRecord[]
   collateralPositions?: CollateralAdvancePositionRecord[]
+  nclPositions?: NclPositionRecord[]
   refresh: () => Promise<void>
   recordSwap: (record: UsdcSwapRecord) => void
   recordCollateralPosition?: (record: CollateralAdvancePositionRecord) => void
+  recordNclPosition?: (record: NclPositionRecord) => void
 }
 
 export const UsdcContext = createContext<UsdcContextProps>({
@@ -66,9 +70,11 @@ export const UsdcContext = createContext<UsdcContextProps>({
   transfers: [],
   swaps: [],
   collateralPositions: [],
+  nclPositions: [],
   refresh: () => Promise.resolve(),
   recordSwap: () => {},
   recordCollateralPosition: () => {},
+  recordNclPosition: () => {},
 })
 
 export const UsdcProvider = ({ children }: { children: ReactNode }) => {
@@ -80,6 +86,7 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
   const [swaps, setSwaps] = useState<UsdcSwapRecord[]>(loadUsdcSwaps)
   const [collateralPositions, setCollateralPositions] =
     useState<CollateralAdvancePositionRecord[]>(loadCollateralAdvancePositions)
+  const [nclPositions, setNclPositions] = useState<NclPositionRecord[]>(loadNclPositions)
   const advancing = useRef(false)
   const reconciledFor = useRef<string>()
   const { authState, storedHome, svcWallet, wallet } = useContext(WalletContext)
@@ -117,9 +124,11 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     if (authState === 'locked') {
       setCollateralPositions([])
+      setNclPositions([])
       return
     }
     setCollateralPositions(loadCollateralAdvancePositions())
+    setNclPositions(loadNclPositions())
   }, [authState, session])
 
   // Persist the public USD deposit address once unlocked so USD Receive opens immediately during boot sync.
@@ -138,14 +147,21 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
     const unsubSwaps = subscribeUsdcSwaps(() => {
       if (getUsdcSession()) setSwaps(loadUsdcSwaps())
     })
+    const unsubNcl = subscribeNclPositions(() => {
+      if (authStateRef.current !== 'locked') setNclPositions(loadNclPositions())
+    })
     const onStorage = (event: StorageEvent) => {
       if (event.key === COLLATERAL_ADVANCE_POSITIONS_KEY && authStateRef.current !== 'locked') {
         setCollateralPositions(loadCollateralAdvancePositions())
+      }
+      if (event.key === NCL_POSITIONS_KEY && authStateRef.current !== 'locked') {
+        setNclPositions(loadNclPositions())
       }
     }
     window.addEventListener('storage', onStorage)
     return () => {
       unsubSwaps()
+      unsubNcl()
       window.removeEventListener('storage', onStorage)
     }
   }, [])
@@ -228,6 +244,11 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
 
   const recordCollateralPosition = useCallback((record: CollateralAdvancePositionRecord) => {
     setCollateralPositions(saveCollateralAdvancePosition(record))
+  }, [])
+
+  const recordNclPosition = useCallback((record: NclPositionRecord) => {
+    saveNclPosition(record)
+    setNclPositions(loadNclPositions())
   }, [])
 
   // Serializes swap-driving and unlock reconcile across tabs (Web Locks) and
@@ -459,9 +480,11 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
       transfers,
       swaps,
       collateralPositions,
+      nclPositions,
       refresh,
       recordSwap,
       recordCollateralPosition,
+      recordNclPosition,
     }),
     [
       available,
@@ -472,9 +495,11 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
       transfers,
       swaps,
       collateralPositions,
+      nclPositions,
       refresh,
       recordSwap,
       recordCollateralPosition,
+      recordNclPosition,
     ],
   )
 

@@ -1,0 +1,974 @@
+import { asset, Extension, Transaction } from '@arkade-os/sdk'
+import { schnorr, secp256k1 } from '@noble/curves/secp256k1.js'
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
+import { beforeEach, describe, expect, it } from 'vitest'
+import {
+  bindAndVerifyNclExitQuote,
+  bindAndVerifyNclOpenQuote,
+  bindNclExitIntentClient,
+  bindNclOpenIntentClient,
+  bindNclSeriesClient,
+  btcUsdFixDigest,
+  computeNclOpeningLtv,
+  computeNclSeriesId,
+  deriveNclSeriesAssetIds,
+  diaCentsOf,
+  formatNclSeriesSymbol,
+  NCL_MIN_EMERGENCY_DELAY_S,
+  NCL_MIN_OPENING_LTV,
+  nclLongPayoff,
+  nclShortPayoff,
+  parseNclOracleFixing,
+  rankNclCashlessExitQuotes,
+  rankNclOpenQuotes,
+  rankNclUsdRepayQuotes,
+  selectNclQuorumFixing,
+  verifyNclSeriesDescriptor,
+  verifyNclSeriesGenesisAudit,
+  type NclPositionRecord,
+  type NclWireExitQuote,
+  type NclWireOpenQuote,
+  type NclWireSeriesDescriptor,
+} from '../../lib/usdc/ncl'
+import { fetchNclSeriesCatalog, requestBestNclExitQuote, requestBestNclOpenQuote } from '../../lib/usdc/nclLive'
+import { clearNclPositions, loadNclPositions, saveNclPosition } from '../../lib/usdc/nclStorage'
+
+const { AssetGroup, AssetId, AssetInput, AssetOutput, AssetRef, Packet } = asset
+
+const privKey = (seed: number): Uint8Array => {
+  const b = new Uint8Array(32)
+  b[0] = 0x4e
+  b[31] = seed
+  return b
+}
+const xOnlyPub = (seed: number): Uint8Array => schnorr.getPublicKey(privKey(seed))
+const compressedPub = (seed: number): Uint8Array => secp256k1.getPublicKey(privKey(seed), true)
+
+const SERVER_KEY = xOnlyPub(1)
+const SERVER_KEY_HEX = bytesToHex(SERVER_KEY)
+const EMULATOR_KEY = compressedPub(2)
+const EMULATOR_KEY_HEX = bytesToHex(EMULATOR_KEY)
+const FAKE_EMULATOR_HEX = bytesToHex(compressedPub(99))
+const ORACLE_A_KEY = privKey(4)
+const ORACLE_B_KEY = privKey(5)
+const ORACLE_C_KEY = privKey(6)
+const ORACLE_A_HEX = bytesToHex(schnorr.getPublicKey(ORACLE_A_KEY))
+const ORACLE_B_HEX = bytesToHex(schnorr.getPublicKey(ORACLE_B_KEY))
+const ORACLE_C_HEX = bytesToHex(schnorr.getPublicKey(ORACLE_C_KEY))
+const BACKUP_A_HEX = bytesToHex(xOnlyPub(7))
+const BACKUP_B_HEX = bytesToHex(xOnlyPub(8))
+const ATTACKER_KEY_HEX = bytesToHex(xOnlyPub(9))
+const USER_PK = xOnlyPub(10)
+const USER_PK_HEX = bytesToHex(USER_PK)
+const USER_PAYOUT_SCRIPT = `5120${bytesToHex(xOnlyPub(11))}`
+const ATTACKER_PAYOUT_SCRIPT = `5120${ATTACKER_KEY_HEX}`
+const PINNED_USD_ASSET_ID = AssetId.create('cd'.repeat(32), 0).toString()
+const JUNK_ASSET_ID = AssetId.create('ef'.repeat(32), 0).toString()
+const GENESIS_TXID = 'aa'.repeat(32)
+const BURN_TXID = 'bb'.repeat(32)
+const BIND_TXID_0 = '11'.repeat(32)
+const BIND_TXID_1 = '22'.repeat(32)
+const GENESIS_VAULT_SCRIPT = `5120${bytesToHex(xOnlyPub(12))}`
+const NOW_SEC = 1_800_000_000
+const EXPIRY_SEC = NOW_SEC + 90 * 86_400
+const WALLET_SPOT_CENTS = 5_000_000 // $50,000 BTC/USD -> $12.50 (1,250 cents) = 25,000 sats
+
+/** Real DIA Lasernet BTC/USD print for expiry = 1795593000. */
+const RECORDED_DIA = {
+  expiry: 1_795_593_000,
+  price: BigInt('58728258984125017358336'),
+  time: 1_795_593_002,
+  nonce: BigInt('1793790301274586439'),
+  intentExpiry: 1_795_596_602,
+  sig: '7980c73f7210211fd2887cc55bd0df6e049ccb57771131a81ed1bb655a6b52887fa15bb26be0e35f0de52badce56190ec3df541814e8652d0f9314a088c26280',
+}
+
+const makeWireSeries = (
+  overrides?: Partial<NclWireSeriesDescriptor>,
+  network: 'mutinynet' | 'bitcoin' = 'mutinynet',
+): NclWireSeriesDescriptor => {
+  const strike1 = BigInt(2_500_000)
+  const strike2 = BigInt(8_000_000)
+  const expiry = BigInt(EXPIRY_SEC)
+  const bound = bindNclSeriesClient({
+    network,
+    strike1,
+    strike2,
+    expiry,
+    laneCount: 2,
+    active: true,
+    genesisTxid: GENESIS_TXID,
+    placeholderBurnTxid: BURN_TXID,
+    bindTxids: [BIND_TXID_0, BIND_TXID_1],
+    genesisVaultPkScriptHex: GENESIS_VAULT_SCRIPT,
+    oracles: [ORACLE_A_HEX, ORACLE_B_HEX, ORACLE_C_HEX],
+    backupPkA: BACKUP_A_HEX,
+    backupPkB: BACKUP_B_HEX,
+    emergencyDelay: NCL_MIN_EMERGENCY_DELAY_S,
+    serverKey: SERVER_KEY,
+    emulatorKey: EMULATOR_KEY,
+  })
+  return {
+    series_id: bound.seriesId,
+    symbol: bound.symbol,
+    network,
+    strike1: strike1.toString(),
+    strike2: strike2.toString(),
+    expiry: EXPIRY_SEC,
+    lane_count: 2,
+    active: true,
+    assets: {
+      control: bound.assetIds.controlAssetId,
+      long: bound.assetIds.longAssetId,
+      short: bound.assetIds.shortAssetId,
+    },
+    addresses: { vault: bound.vaultAddress, mint: bound.mintAddress },
+    pk_scripts: { vault: bytesToHex(bound.vaultPkScript), mint: bytesToHex(bound.mintPkScript) },
+    oracles: [ORACLE_A_HEX, ORACLE_B_HEX, ORACLE_C_HEX],
+    emergency: {
+      backup_pk_a: BACKUP_A_HEX,
+      backup_pk_b: BACKUP_B_HEX,
+      delay_s: Number(NCL_MIN_EMERGENCY_DELAY_S),
+    },
+    audit: {
+      genesis_txid: GENESIS_TXID,
+      placeholder_burn_txid: BURN_TXID,
+      bind_txids: [BIND_TXID_0, BIND_TXID_1],
+      genesis_vault_pk_script: GENESIS_VAULT_SCRIPT,
+    },
+    indicative: {
+      opening_ltv: 0.51,
+      simple_apr: 0.085,
+      advance_cents_per_btc: '2550000',
+      repayment_cents_per_btc: '2500000',
+      cap_cents_per_btc: '8000000',
+      days_to_maturity: 90,
+    },
+    ...overrides,
+  }
+}
+
+describe('NCL V1 wallet verifier, multi-MM ranking, 2-of-3 quorum & storage', () => {
+  beforeEach(() => {
+    clearNclPositions()
+  })
+
+  it('matches exact payoff regions and floor-both-sides pool solvency', () => {
+    const q = BigInt(100_000_000)
+    const k1 = BigInt(2_500_000)
+    const k2 = BigInt(8_000_000)
+
+    expect(nclLongPayoff(q, k1, k2, k1)).toBe(BigInt(0))
+    expect(nclShortPayoff(q, k1, k2, k1)).toBe(q)
+
+    const stMid = BigInt(5_000_000)
+    expect(nclLongPayoff(q, k1, k2, stMid)).toBe(BigInt(50_000_000))
+    expect(nclShortPayoff(q, k1, k2, stMid)).toBe(BigInt(50_000_000))
+
+    const stHigh = BigInt(10_000_000)
+    const l = nclLongPayoff(q, k1, k2, stHigh)
+    const s = nclShortPayoff(q, k1, k2, stHigh)
+    expect(l).toBe(BigInt(55_000_000))
+    expect(s).toBe(BigInt(45_000_000))
+    expect(l + s).toBeLessThanOrEqual(q)
+  })
+
+  it('verifies series descriptors, enforces pinned backup & oracle keys, and fails closed on mainnet missing pins', () => {
+    const wire = makeWireSeries()
+    const pins = {
+      network: 'mutinynet' as const,
+      serverKeyHex: SERVER_KEY_HEX,
+      pinnedEmulatorKeyHex: EMULATOR_KEY_HEX,
+      pinnedOracles: [ORACLE_A_HEX, ORACLE_B_HEX, ORACLE_C_HEX] as const,
+      pinnedBackups: [BACKUP_A_HEX, BACKUP_B_HEX] as const,
+    }
+    const verified = verifyNclSeriesDescriptor(wire, pins)
+    expect(verified.seriesId).toBe(
+      computeNclSeriesId({
+        network: 'mutinynet',
+        strike1: BigInt(2_500_000),
+        strike2: BigInt(8_000_000),
+        expiry: BigInt(EXPIRY_SEC),
+      }),
+    )
+    expect(verified.symbol).toBe(
+      formatNclSeriesSymbol({ strike1: BigInt(2_500_000), strike2: BigInt(8_000_000), expiry: BigInt(EXPIRY_SEC) }),
+    )
+    expect(verified.assetIds).toEqual(deriveNclSeriesAssetIds(GENESIS_TXID))
+
+    // Foreign emulator key MUST fail closed (H-1 invariant)!
+    expect(() => verifyNclSeriesDescriptor(wire, { ...pins, pinnedEmulatorKeyHex: FAKE_EMULATOR_HEX })).toThrow(
+      /vault address\/script mismatch/,
+    )
+    // Spoofed oracle key MUST fail closed!
+    expect(() =>
+      verifyNclSeriesDescriptor(wire, { ...pins, pinnedOracles: [ORACLE_A_HEX, ORACLE_B_HEX, ATTACKER_KEY_HEX] }),
+    ).toThrow(/oracle\[2\]/)
+    // Spoofed emergency backup key MUST fail closed (Medium #4)!
+    expect(() => verifyNclSeriesDescriptor(wire, { ...pins, pinnedBackups: [BACKUP_A_HEX, ATTACKER_KEY_HEX] })).toThrow(
+      /emergency backup keys/,
+    )
+    // Spoofed vault address MUST fail closed!
+    expect(() =>
+      verifyNclSeriesDescriptor({ ...wire, addresses: { ...wire.addresses, vault: 'tark1spoofed' } }, pins),
+    ).toThrow(/vault address\/script mismatch/)
+
+    // Mainnet MUST require BOTH pinned oracles AND pinned backups (Medium #4)!
+    const mainnetWire = makeWireSeries(undefined, 'bitcoin')
+    expect(() =>
+      verifyNclSeriesDescriptor(mainnetWire, {
+        network: 'bitcoin',
+        serverKeyHex: SERVER_KEY_HEX,
+        pinnedEmulatorKeyHex: EMULATOR_KEY_HEX,
+        pinnedBackups: [BACKUP_A_HEX, BACKUP_B_HEX],
+      }),
+    ).toThrow(/3 pinned oracle pubkeys/)
+    expect(() =>
+      verifyNclSeriesDescriptor(mainnetWire, {
+        network: 'bitcoin',
+        serverKeyHex: SERVER_KEY_HEX,
+        pinnedEmulatorKeyHex: EMULATOR_KEY_HEX,
+        pinnedOracles: [ORACLE_A_HEX, ORACLE_B_HEX, ORACLE_C_HEX],
+      }),
+    ).toThrow(/2 pinned emergency backup pubkeys/)
+    expect(
+      verifyNclSeriesDescriptor(mainnetWire, {
+        network: 'bitcoin',
+        serverKeyHex: SERVER_KEY_HEX,
+        pinnedEmulatorKeyHex: EMULATOR_KEY_HEX,
+        pinnedOracles: [ORACLE_A_HEX, ORACLE_B_HEX, ORACLE_C_HEX],
+        pinnedBackups: [BACKUP_A_HEX, BACKUP_B_HEX],
+      }).network,
+    ).toBe('bitcoin')
+  })
+
+  it('blocks Cases A, B, C, and D (attacker payout script, 331-sat payout, 10 BTC collateral, arbitrary Rail B asset/units)', () => {
+    const wireSeries = makeWireSeries()
+    const series = verifyNclSeriesDescriptor(wireSeries, {
+      network: 'mutinynet',
+      serverKeyHex: SERVER_KEY_HEX,
+      pinnedEmulatorKeyHex: EMULATOR_KEY_HEX,
+    })
+
+    const loanCents = BigInt(1_250) // $12.50 -> 25,000 sats at $50,000/BTC
+    const collateral = BigInt(50_000)
+    const payout = BigInt(25_000)
+    const deadline = NOW_SEC + 180
+    const boundOpen = bindNclOpenIntentClient({
+      userPk: USER_PK,
+      series,
+      payoutPkScript: hexToBytes(USER_PAYOUT_SCRIPT),
+      collateral,
+      payoutAmount: payout,
+      deadline: BigInt(deadline),
+      serverKey: SERVER_KEY,
+      emulatorKey: EMULATOR_KEY,
+    })
+    const openWire: NclWireOpenQuote = {
+      quote_id: '33'.repeat(32),
+      mm_id: 'mm-1',
+      series_id: series.seriesId,
+      preview: false,
+      payout_rail: 'btc',
+      loan_amount_cents: loanCents.toString(),
+      btc_notional_sats: collateral.toString(),
+      payout_amount: payout.toString(),
+      payout_asset_id: null,
+      payout_pk_script: USER_PAYOUT_SCRIPT,
+      repayment_amount_cents: '1250',
+      cap_amount_cents: '4000',
+      opening_ltv: 0.5,
+      simple_apr: 0.08,
+      intent_address: boundOpen.intentAddress,
+      intent_pk_script: bytesToHex(boundOpen.intentPkScript),
+      deadline,
+      valid_until: deadline,
+    }
+    const baseVerify = {
+      deskUrl: 'https://mm1.test',
+      wire: openWire,
+      series,
+      expectedLoanAmountCents: loanCents,
+      expectedPayoutRail: 'btc' as const,
+      expectedPayoutPkScriptHex: USER_PAYOUT_SCRIPT,
+      maxCollateralSats: BigInt(50_500),
+      walletSpotCents: WALLET_SPOT_CENTS,
+      userPkHex: USER_PK_HEX,
+      serverKeyHex: SERVER_KEY_HEX,
+      pinnedEmulatorKeyHex: EMULATOR_KEY_HEX,
+      nowSec: NOW_SEC,
+    }
+    expect(bindAndVerifyNclOpenQuote(baseVerify).intentAddress).toBe(boundOpen.intentAddress)
+
+    // Case A: malicious desk redirects payout_pk_script to its own script AND builds matching intent!
+    const attackerBound = bindNclOpenIntentClient({
+      userPk: USER_PK,
+      series,
+      payoutPkScript: hexToBytes(ATTACKER_PAYOUT_SCRIPT),
+      collateral,
+      payoutAmount: payout,
+      deadline: BigInt(deadline),
+      serverKey: SERVER_KEY,
+      emulatorKey: EMULATOR_KEY,
+    })
+    expect(() =>
+      bindAndVerifyNclOpenQuote({
+        ...baseVerify,
+        wire: {
+          ...openWire,
+          payout_pk_script: ATTACKER_PAYOUT_SCRIPT,
+          intent_address: attackerBound.intentAddress,
+          intent_pk_script: bytesToHex(attackerBound.intentPkScript),
+        },
+      }),
+    ).toThrow(/does not match caller-chosen destination/)
+
+    // Case B: malicious desk quotes $12.50 loan with a 331-sat payout!
+    const tinyPayoutBound = bindNclOpenIntentClient({
+      userPk: USER_PK,
+      series,
+      payoutPkScript: hexToBytes(USER_PAYOUT_SCRIPT),
+      collateral,
+      payoutAmount: BigInt(331),
+      deadline: BigInt(deadline),
+      serverKey: SERVER_KEY,
+      emulatorKey: EMULATOR_KEY,
+    })
+    expect(() =>
+      bindAndVerifyNclOpenQuote({
+        ...baseVerify,
+        wire: {
+          ...openWire,
+          payout_amount: '331',
+          intent_address: tinyPayoutBound.intentAddress,
+          intent_pk_script: bytesToHex(tinyPayoutBound.intentPkScript),
+        },
+      }),
+    ).toThrow(/deviates from expected/)
+
+    // Case C: malicious desk quotes 10 BTC (1_000_000_000 sats) collateral against 50,500-sat cap!
+    const hugeCol = BigInt(1_000_000_000)
+    const hugeColBound = bindNclOpenIntentClient({
+      userPk: USER_PK,
+      series,
+      payoutPkScript: hexToBytes(USER_PAYOUT_SCRIPT),
+      collateral: hugeCol,
+      payoutAmount: payout,
+      deadline: BigInt(deadline),
+      serverKey: SERVER_KEY,
+      emulatorKey: EMULATOR_KEY,
+    })
+    expect(() =>
+      bindAndVerifyNclOpenQuote({
+        ...baseVerify,
+        wire: {
+          ...openWire,
+          btc_notional_sats: hugeCol.toString(),
+          intent_address: hugeColBound.intentAddress,
+          intent_pk_script: bytesToHex(hugeColBound.intentPkScript),
+        },
+      }),
+    ).toThrow(/exceeds wallet cap/)
+
+    // Case D: Rail B rejects arbitrary junk asset OR 1-unit payout; accepts exact pinned USD asset & units!
+    const railBExactUnits = loanCents * BigInt(10_000) // 6 decimals -> 12_500_000 micro-USD
+    const junkRailB = bindNclOpenIntentClient({
+      userPk: USER_PK,
+      series,
+      payoutPkScript: hexToBytes(USER_PAYOUT_SCRIPT),
+      collateral,
+      payoutAssetId: JUNK_ASSET_ID,
+      payoutAssetAmount: BigInt(1),
+      deadline: BigInt(deadline),
+      serverKey: SERVER_KEY,
+      emulatorKey: EMULATOR_KEY,
+    })
+    expect(() =>
+      bindAndVerifyNclOpenQuote({
+        ...baseVerify,
+        expectedPayoutRail: 'usd',
+        expectedUsdAssetId: PINNED_USD_ASSET_ID,
+        expectedUsdDecimals: 6,
+        wire: {
+          ...openWire,
+          payout_rail: 'usd',
+          payout_asset_id: JUNK_ASSET_ID,
+          payout_amount: '1',
+          intent_address: junkRailB.intentAddress,
+          intent_pk_script: bytesToHex(junkRailB.intentPkScript),
+        },
+      }),
+    ).toThrow(/does not match wallet pin/)
+
+    const underpaidRailB = bindNclOpenIntentClient({
+      userPk: USER_PK,
+      series,
+      payoutPkScript: hexToBytes(USER_PAYOUT_SCRIPT),
+      collateral,
+      payoutAssetId: PINNED_USD_ASSET_ID,
+      payoutAssetAmount: BigInt(1),
+      deadline: BigInt(deadline),
+      serverKey: SERVER_KEY,
+      emulatorKey: EMULATOR_KEY,
+    })
+    expect(() =>
+      bindAndVerifyNclOpenQuote({
+        ...baseVerify,
+        expectedPayoutRail: 'usd',
+        expectedUsdAssetId: PINNED_USD_ASSET_ID,
+        expectedUsdDecimals: 6,
+        wire: {
+          ...openWire,
+          payout_rail: 'usd',
+          payout_asset_id: PINNED_USD_ASSET_ID,
+          payout_amount: '1',
+          intent_address: underpaidRailB.intentAddress,
+          intent_pk_script: bytesToHex(underpaidRailB.intentPkScript),
+        },
+      }),
+    ).toThrow(/does not equal exact/)
+
+    const honestRailB = bindNclOpenIntentClient({
+      userPk: USER_PK,
+      series,
+      payoutPkScript: hexToBytes(USER_PAYOUT_SCRIPT),
+      collateral,
+      payoutAssetId: PINNED_USD_ASSET_ID,
+      payoutAssetAmount: railBExactUnits,
+      deadline: BigInt(deadline),
+      serverKey: SERVER_KEY,
+      emulatorKey: EMULATOR_KEY,
+    })
+    const verifiedHonestRailB = bindAndVerifyNclOpenQuote({
+      ...baseVerify,
+      expectedPayoutRail: 'usd',
+      expectedUsdAssetId: PINNED_USD_ASSET_ID,
+      expectedUsdDecimals: 6,
+      minOpeningLtv: NCL_MIN_OPENING_LTV,
+      wire: {
+        ...openWire,
+        opening_ltv: 0.99, // spoofed desk LTV must be overridden by wallet-computed loan / (collateral * spot)
+        payout_rail: 'usd',
+        payout_asset_id: PINNED_USD_ASSET_ID,
+        payout_amount: railBExactUnits.toString(),
+        intent_address: honestRailB.intentAddress,
+        intent_pk_script: bytesToHex(honestRailB.intentPkScript),
+      },
+    })
+    expect(verifiedHonestRailB.payoutAmount).toBe(railBExactUnits)
+    expect(verifiedHonestRailB.openingLtv).toBeCloseTo(
+      computeNclOpeningLtv(loanCents, collateral, WALLET_SPOT_CENTS)!,
+      6,
+    )
+
+    // Dishonest low-LTV preview+firm pair (e.g. 2.5% LTV) rejected by wallet sanity floor!
+    const lowLtvCollateral = BigInt(1_000_000) // $500 collateral for $12.50 loan => 2.5% LTV
+    const lowLtvBound = bindNclOpenIntentClient({
+      userPk: USER_PK,
+      series,
+      payoutPkScript: hexToBytes(USER_PAYOUT_SCRIPT),
+      collateral: lowLtvCollateral,
+      payoutAmount: payout,
+      deadline: BigInt(deadline),
+      serverKey: SERVER_KEY,
+      emulatorKey: EMULATOR_KEY,
+    })
+    expect(() =>
+      bindAndVerifyNclOpenQuote({
+        ...baseVerify,
+        maxCollateralSats: lowLtvCollateral,
+        minOpeningLtv: NCL_MIN_OPENING_LTV,
+        wire: {
+          ...openWire,
+          btc_notional_sats: lowLtvCollateral.toString(),
+          opening_ltv: 0.5, // desk lies about LTV
+          intent_address: lowLtvBound.intentAddress,
+          intent_pk_script: bytesToHex(lowLtvBound.intentPkScript),
+        },
+      }),
+    ).toThrow(/below floor/)
+
+    // Deadline > 10m rejected (M-3)!
+    expect(() =>
+      bindAndVerifyNclOpenQuote({
+        ...baseVerify,
+        wire: { ...openWire, deadline: NOW_SEC + 900, valid_until: NOW_SEC + 900 },
+      }),
+    ).toThrow(/outside \(now, now \+ 10m\]/)
+
+    // Early exit intent verification
+    const boundExit = bindNclExitIntentClient({
+      network: 'mutinynet',
+      userPk: USER_PK,
+      minBtcOut: BigInt(22_000),
+      deadline: BigInt(deadline),
+      serverKey: SERVER_KEY,
+      emulatorKey: EMULATOR_KEY,
+    })
+    const exitWire: NclWireExitQuote = {
+      quote_id: '44'.repeat(32),
+      mm_id: 'mm-1',
+      series_id: series.seriesId,
+      preview: false,
+      mode: 'cashless',
+      btc_notional_sats: collateral.toString(),
+      net_btc_out_sats: '22000',
+      repay_usd_cents: null,
+      repay_usd_units: null,
+      repay_asset_id: null,
+      intent_address: boundExit.intentAddress,
+      intent_pk_script: bytesToHex(boundExit.intentPkScript),
+      deadline,
+      valid_until: deadline,
+    }
+    expect(
+      bindAndVerifyNclExitQuote({
+        deskUrl: 'https://mm1.test',
+        wire: exitWire,
+        series,
+        expectedMode: 'cashless',
+        expectedBtcNotionalSats: collateral,
+        userPkHex: USER_PK_HEX,
+        serverKeyHex: SERVER_KEY_HEX,
+        pinnedEmulatorKeyHex: EMULATOR_KEY_HEX,
+        nowSec: NOW_SEC,
+      }).intentAddress,
+    ).toBe(boundExit.intentAddress)
+  })
+
+  it('blocks Case E (foreign controlAsset backdoor on Long/Short) and verifies full C1 genesis audit', () => {
+    const genVaultScript = hexToBytes(GENESIS_VAULT_SCRIPT)
+    const publisherScript = hexToBytes(USER_PAYOUT_SCRIPT)
+    const buildGenesis = (opts: { foreignLongShortCtrl?: boolean; ctrlHasController?: boolean }) => {
+      const tx = new Transaction({ version: 3, allowUnknownOutputs: true })
+      tx.addInput({ txid: '01'.repeat(32), index: 0 })
+      tx.addOutput({ script: genVaultScript, amount: BigInt(330) }) // vout 0: lane 0
+      tx.addOutput({ script: publisherScript, amount: BigInt(330) }) // vout 1: placeholder Long+Short
+      const foreignRef = AssetRef.fromId(AssetId.fromString(JUNK_ASSET_ID))
+      const group0Ref = AssetRef.fromGroupIndex(0)
+      const pkt = Packet.create([
+        AssetGroup.create(null, opts.ctrlHasController ? foreignRef : null, [], [AssetOutput.create(0, BigInt(1))], []),
+        AssetGroup.create(
+          null,
+          opts.foreignLongShortCtrl ? foreignRef : group0Ref,
+          [],
+          [AssetOutput.create(1, BigInt(1))],
+          [],
+        ),
+        AssetGroup.create(
+          null,
+          opts.foreignLongShortCtrl ? foreignRef : group0Ref,
+          [],
+          [AssetOutput.create(1, BigInt(1))],
+          [],
+        ),
+      ])
+      tx.addOutput(Extension.create([pkt]).txOut())
+      return tx
+    }
+
+    const runAudit = (genesisTx: Transaction, burnSpendsWrongOutpoint = false) => {
+      const series = bindNclSeriesClient({
+        network: 'mutinynet',
+        strike1: BigInt(2_500_000),
+        strike2: BigInt(0),
+        expiry: BigInt(EXPIRY_SEC),
+        laneCount: 1,
+        active: true,
+        genesisTxid: genesisTx.id,
+        placeholderBurnTxid: BURN_TXID,
+        bindTxids: [BIND_TXID_0],
+        genesisVaultPkScriptHex: GENESIS_VAULT_SCRIPT,
+        oracles: [ORACLE_A_HEX, ORACLE_B_HEX, ORACLE_C_HEX],
+        backupPkA: BACKUP_A_HEX,
+        backupPkB: BACKUP_B_HEX,
+        emergencyDelay: NCL_MIN_EMERGENCY_DELAY_S,
+        serverKey: SERVER_KEY,
+        emulatorKey: EMULATOR_KEY,
+      })
+
+      const burnTx = new Transaction({ version: 3, allowUnknownOutputs: true })
+      burnTx.addInput({ txid: burnSpendsWrongOutpoint ? '99'.repeat(32) : genesisTx.id, index: 1 })
+      burnTx.addOutput({ script: publisherScript, amount: BigInt(330) })
+      burnTx.addOutput(
+        Extension.create([
+          Packet.create([
+            AssetGroup.create(
+              AssetId.fromString(series.assetIds.longAssetId),
+              null,
+              [AssetInput.create(0, BigInt(1))],
+              [],
+              [],
+            ),
+            AssetGroup.create(
+              AssetId.fromString(series.assetIds.shortAssetId),
+              null,
+              [AssetInput.create(0, BigInt(1))],
+              [],
+              [],
+            ),
+          ]),
+        ]).txOut(),
+      )
+
+      const bindTx = new Transaction({ version: 3, allowUnknownOutputs: true })
+      bindTx.addInput({ txid: genesisTx.id, index: 0 })
+      bindTx.addOutput({ script: series.mintPkScript, amount: BigInt(330) })
+      bindTx.addOutput(
+        Extension.create([
+          Packet.create([
+            AssetGroup.create(
+              AssetId.fromString(series.assetIds.controlAssetId),
+              null,
+              [AssetInput.create(0, BigInt(1))],
+              [AssetOutput.create(0, BigInt(1))],
+              [],
+            ),
+          ]),
+        ]).txOut(),
+      )
+
+      return verifyNclSeriesGenesisAudit({
+        series,
+        genesisTx,
+        placeholderBurnTx: burnTx,
+        bindTxs: [bindTx],
+        resolveSpentOutpoint: (txid, vout) => ({ txid, vout }),
+        liveControlHolders: [
+          { txid: bindTx.id, vout: 0, pkScriptHex: bytesToHex(series.mintPkScript), amount: BigInt(1) },
+        ],
+      })
+    }
+
+    // 1. Honest genesis passes completely.
+    const honest = runAudit(buildGenesis({}))
+    expect(honest.ok).toBe(true)
+    expect(honest.laneCount).toBe(1)
+
+    // 2. Case E: Long & Short controlled by foreign publisher asset MUST FAIL!
+    const caseE = runAudit(buildGenesis({ foreignLongShortCtrl: true }))
+    expect(caseE.ok).toBe(false)
+    expect(caseE.errors.some((e) => e.includes('must reference group 0'))).toBe(true)
+
+    // 3. Uncapped controlAsset (Group 0 has its own controller) MUST FAIL!
+    const uncappedCtrl = runAudit(buildGenesis({ ctrlHasController: true }))
+    expect(uncappedCtrl.ok).toBe(false)
+    expect(uncappedCtrl.errors.some((e) => e.includes('permanently capped'))).toBe(true)
+
+    // 4. Decoy placeholder burn not spending genesis placeholder outpoint MUST FAIL!
+    const decoyBurn = runAudit(buildGenesis({}), true)
+    expect(decoyBurn.ok).toBe(false)
+    expect(decoyBurn.errors.some((e) => e.includes('does not spend genesis placeholder outpoint'))).toBe(true)
+  })
+
+  it('aggregates multi-MM catalogs (ignoring unpinned USD assets) and ranks competing open & exit quotes', async () => {
+    const wireSeries = makeWireSeries()
+    const series = verifyNclSeriesDescriptor(wireSeries, {
+      network: 'mutinynet',
+      serverKeyHex: SERVER_KEY_HEX,
+      pinnedEmulatorKeyHex: EMULATOR_KEY_HEX,
+    })
+    const deadline = NOW_SEC + 180
+    const loanCents = BigInt(1_250) // $12.50 -> 25,000 sats at $50,000 spot
+
+    const openMm1 = bindNclOpenIntentClient({
+      userPk: USER_PK,
+      series,
+      payoutPkScript: hexToBytes(USER_PAYOUT_SCRIPT),
+      collateral: BigInt(52_000),
+      payoutAmount: BigInt(25_000),
+      deadline: BigInt(deadline),
+      serverKey: SERVER_KEY,
+      emulatorKey: EMULATOR_KEY,
+    })
+    const openMm2 = bindNclOpenIntentClient({
+      userPk: USER_PK,
+      series,
+      payoutPkScript: hexToBytes(USER_PAYOUT_SCRIPT),
+      collateral: BigInt(49_500), // Better price for user (less BTC locked!)
+      payoutAmount: BigInt(25_000),
+      deadline: BigInt(deadline),
+      serverKey: SERVER_KEY,
+      emulatorKey: EMULATOR_KEY,
+    })
+    const exitMm1 = bindNclExitIntentClient({
+      network: 'mutinynet',
+      userPk: USER_PK,
+      minBtcOut: BigInt(21_000),
+      deadline: BigInt(deadline),
+      serverKey: SERVER_KEY,
+      emulatorKey: EMULATOR_KEY,
+    })
+    const exitMm2 = bindNclExitIntentClient({
+      network: 'mutinynet',
+      userPk: USER_PK,
+      minBtcOut: BigInt(23_500), // Higher BTC payout for user!
+      deadline: BigInt(deadline),
+      serverKey: SERVER_KEY,
+      emulatorKey: EMULATOR_KEY,
+    })
+
+    const mockFetch = async (input: string | URL) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/ncl/series')) {
+        const isMm2 = url.startsWith('https://mm2.test')
+        const body = {
+          mm_id: isMm2 ? 'mm-2' : 'mm-1',
+          network: 'mutinynet',
+          usd_asset_id: isMm2 ? JUNK_ASSET_ID : PINNED_USD_ASSET_ID, // mm2 advertises unpinned junk asset!
+          usd_decimals: 6,
+          series: [
+            {
+              ...wireSeries,
+              indicative: {
+                ...wireSeries.indicative!,
+                opening_ltv: isMm2 ? 0.53 : 0.5,
+                simple_apr: isMm2 ? 0.07 : 0.09,
+              },
+            },
+          ],
+        }
+        return new Response(JSON.stringify(body), { status: 200 })
+      }
+      if (url.endsWith('/api/v1/ncl/quote')) {
+        const isMm2 = url.startsWith('https://mm2.test')
+        const b = isMm2 ? openMm2 : openMm1
+        const col = isMm2 ? '49500' : '52000'
+        const body: NclWireOpenQuote = {
+          quote_id: (isMm2 ? '22' : '11').repeat(32),
+          mm_id: isMm2 ? 'mm-2' : 'mm-1',
+          series_id: series.seriesId,
+          preview: false,
+          payout_rail: 'btc',
+          loan_amount_cents: loanCents.toString(),
+          btc_notional_sats: col,
+          payout_amount: '25000',
+          payout_asset_id: null,
+          payout_pk_script: USER_PAYOUT_SCRIPT,
+          repayment_amount_cents: '1250',
+          cap_amount_cents: '4000',
+          opening_ltv: isMm2 ? 0.53 : 0.5,
+          simple_apr: isMm2 ? 0.07 : 0.09,
+          intent_address: b.intentAddress,
+          intent_pk_script: bytesToHex(b.intentPkScript),
+          deadline,
+          valid_until: deadline,
+        }
+        return new Response(JSON.stringify(body), { status: 200 })
+      }
+      if (url.endsWith('/api/v1/ncl/exit/quote')) {
+        const isMm2 = url.startsWith('https://mm2.test')
+        const b = isMm2 ? exitMm2 : exitMm1
+        const body: NclWireExitQuote = {
+          quote_id: (isMm2 ? '66' : '55').repeat(32),
+          mm_id: isMm2 ? 'mm-2' : 'mm-1',
+          series_id: series.seriesId,
+          preview: false,
+          mode: 'cashless',
+          btc_notional_sats: '49500',
+          net_btc_out_sats: isMm2 ? '23500' : '21000',
+          repay_usd_cents: null,
+          repay_usd_units: null,
+          repay_asset_id: null,
+          intent_address: b.intentAddress,
+          intent_pk_script: bytesToHex(b.intentPkScript),
+          deadline,
+          valid_until: deadline,
+        }
+        return new Response(JSON.stringify(body), { status: 200 })
+      }
+      return new Response('{}', { status: 404 })
+    }
+
+    // Without pinnedUsdAssetId, catalog ignores desk-advertised USD assets!
+    const catUnpinned = await fetchNclSeriesCatalog({
+      deskUrls: ['https://mm1.test', 'https://mm2.test'],
+      pins: { network: 'mutinynet', serverKeyHex: SERVER_KEY_HEX, pinnedEmulatorKeyHex: EMULATOR_KEY_HEX },
+      fetchFn: mockFetch,
+    })
+    expect(catUnpinned.entries[0]!.usdAssetId).toBeNull()
+
+    // With pinnedUsdAssetId, ONLY the pinned asset is accepted (junk asset ignored)!
+    const cat = await fetchNclSeriesCatalog({
+      deskUrls: ['https://mm1.test', 'https://mm2.test'],
+      pins: { network: 'mutinynet', serverKeyHex: SERVER_KEY_HEX, pinnedEmulatorKeyHex: EMULATOR_KEY_HEX },
+      pinnedUsdAssetId: PINNED_USD_ASSET_ID,
+      pinnedUsdDecimals: 6,
+      fetchFn: mockFetch,
+    })
+    expect(cat.entries).toHaveLength(1)
+    expect(cat.entries[0]!.usdAssetId).toBe(PINNED_USD_ASSET_ID)
+    expect(cat.entries[0]!.deskUrls).toEqual(['https://mm1.test', 'https://mm2.test'])
+    expect(cat.entries[0]!.bestIndicative?.bestDeskUrl).toBe('https://mm2.test')
+
+    const openRes = await requestBestNclOpenQuote({
+      deskUrls: ['https://mm1.test', 'https://mm2.test'],
+      series,
+      loanAmountCents: loanCents,
+      payoutRail: 'btc',
+      userPkHex: USER_PK_HEX,
+      payoutPkScriptHex: USER_PAYOUT_SCRIPT,
+      maxCollateralSats: BigInt(55_000),
+      walletSpotCents: WALLET_SPOT_CENTS,
+      serverKeyHex: SERVER_KEY_HEX,
+      pinnedEmulatorKeyHex: EMULATOR_KEY_HEX,
+      nowSec: NOW_SEC,
+      fetchFn: mockFetch,
+    })
+    expect(openRes.best?.mmId).toBe('mm-2')
+    expect(openRes.best?.btcNotionalSats).toBe(BigInt(49_500))
+
+    const exitRes = await requestBestNclExitQuote({
+      deskUrls: ['https://mm1.test', 'https://mm2.test'],
+      series,
+      mode: 'cashless',
+      btcNotionalSats: BigInt(49_500),
+      userPkHex: USER_PK_HEX,
+      serverKeyHex: SERVER_KEY_HEX,
+      pinnedEmulatorKeyHex: EMULATOR_KEY_HEX,
+      nowSec: NOW_SEC,
+      fetchFn: mockFetch,
+    })
+    expect(exitRes.best?.mmId).toBe('mm-2')
+    expect(exitRes.best?.netBtcOutSats).toBe(BigInt(23_500))
+
+    expect(
+      rankNclOpenQuotes(
+        [
+          {
+            mmId: 'bad',
+            seriesId: 'other',
+            loanAmountCents: loanCents,
+            btcNotionalSats: BigInt(10_000),
+            validUntil: deadline,
+          },
+        ],
+        { seriesId: series.seriesId, loanAmountCents: loanCents, nowSec: NOW_SEC },
+      ),
+    ).toHaveLength(0)
+    expect(
+      rankNclCashlessExitQuotes(
+        [
+          {
+            mmId: 'bad',
+            seriesId: series.seriesId,
+            btcNotionalSats: BigInt(10_000),
+            netBtcOutSats: BigInt(9_000),
+            validUntil: deadline,
+          },
+        ],
+        { seriesId: series.seriesId, btcNotionalSats: BigInt(49_500), nowSec: NOW_SEC },
+      ),
+    ).toHaveLength(0)
+    expect(
+      rankNclUsdRepayQuotes(
+        [
+          {
+            mmId: 'exp',
+            seriesId: series.seriesId,
+            btcNotionalSats: BigInt(49_500),
+            repayUsdCents: BigInt(2_600),
+            validUntil: deadline,
+          },
+          {
+            mmId: 'cheap',
+            seriesId: series.seriesId,
+            btcNotionalSats: BigInt(49_500),
+            repayUsdCents: BigInt(2_400),
+            validUntil: deadline,
+          },
+        ],
+        { seriesId: series.seriesId, btcNotionalSats: BigInt(49_500), nowSec: NOW_SEC },
+      )[0]?.mmId,
+    ).toBe('cheap')
+  })
+
+  it('verifies pinned DIA EIP-712 + 2-of-3 BIP-340 oracle quorum fixings', () => {
+    const cents = diaCentsOf(RECORDED_DIA.price)
+    const digest = btcUsdFixDigest({
+      expiry: BigInt(RECORDED_DIA.expiry),
+      cents,
+      time: BigInt(RECORDED_DIA.time),
+    })
+    const makePayload = (key: Uint8Array, pkHex: string) => ({
+      expiry: RECORDED_DIA.expiry,
+      price: cents.toString(),
+      time: RECORDED_DIA.time,
+      raw: RECORDED_DIA.price.toString(),
+      nonce: RECORDED_DIA.nonce.toString(),
+      intentExpiry: RECORDED_DIA.intentExpiry,
+      sig: RECORDED_DIA.sig,
+      oracleSig: bytesToHex(schnorr.sign(digest, key)),
+      oraclePk: pkHex,
+    })
+
+    const fixB = parseNclOracleFixing(makePayload(ORACLE_B_KEY, ORACLE_B_HEX), ORACLE_B_HEX)
+    const fixC = parseNclOracleFixing(makePayload(ORACLE_C_KEY, ORACLE_C_HEX), ORACLE_C_HEX)
+    expect(fixB).not.toBeNull()
+    expect(fixC).not.toBeNull()
+    expect(parseNclOracleFixing(makePayload(ORACLE_B_KEY, ORACLE_B_HEX), ORACLE_A_HEX)).toBeNull()
+    expect(
+      parseNclOracleFixing({ ...makePayload(ORACLE_B_KEY, ORACLE_B_HEX), sig: 'ab'.repeat(64) }, ORACLE_B_HEX),
+    ).toBeNull()
+
+    const quorum = selectNclQuorumFixing([null, fixB, fixC], [ORACLE_A_HEX, ORACLE_B_HEX, ORACLE_C_HEX])
+    expect(quorum).not.toBeNull()
+    expect(quorum?.oracleIdx1).toBe(1)
+    expect(quorum?.oracleIdx2).toBe(2)
+    expect(quorum?.fixing.cents).toBe(cents)
+  })
+
+  it('prevents terminal status regression and preserves active NCL positions on eviction', () => {
+    const mk = (id: string, status: NclPositionRecord['status'], createdAt: number): NclPositionRecord => ({
+      id,
+      seriesId: '0123456789abcdef',
+      symbol: 'NCL-20270326-K25000',
+      network: 'mutinynet',
+      deskUrl: 'https://mm1.test',
+      mmId: 'mm-1',
+      payoutRail: 'btc',
+      strike1Cents: '2500000',
+      strike2Cents: '0',
+      expiry: EXPIRY_SEC,
+      longAssetId: `${GENESIS_TXID}0001`,
+      shortAssetId: `${GENESIS_TXID}0002`,
+      controlAssetId: `${GENESIS_TXID}0000`,
+      vaultAddress: 'tark1vault',
+      mintAddress: 'tark1mint',
+      genesisTxid: GENESIS_TXID,
+      placeholderBurnTxid: BURN_TXID,
+      bindTxids: [BIND_TXID_0],
+      genesisVaultPkScriptHex: GENESIS_VAULT_SCRIPT,
+      oracles: [ORACLE_A_HEX, ORACLE_B_HEX, ORACLE_C_HEX],
+      backupPkA: BACKUP_A_HEX,
+      backupPkB: BACKUP_B_HEX,
+      emergencyDelay: Number(NCL_MIN_EMERGENCY_DELAY_S),
+      loanAmountCents: '10000',
+      btcNotionalSats: '50000',
+      payoutAmount: '25000',
+      payoutAssetId: null,
+      payoutPkScriptHex: USER_PAYOUT_SCRIPT,
+      userPkHex: USER_PK_HEX,
+      userPayoutKeyHex: USER_PK_HEX,
+      intentAddress: 'tark1intent',
+      intentPkScriptHex: USER_PAYOUT_SCRIPT,
+      deadline: NOW_SEC + 180,
+      exitDelay: 12_800,
+      status,
+      createdAt,
+      updatedAt: createdAt,
+    })
+
+    saveNclPosition(mk('term-1', 'redeemed', 100))
+    saveNclPosition(mk('term-1', 'open', 101))
+    expect(loadNclPositions().find((p) => p.id === 'term-1')?.status).toBe('redeemed')
+
+    saveNclPosition(mk('active-old', 'open', 1))
+    for (let i = 0; i < 105; i++) {
+      saveNclPosition(mk(`done-${i}`, 'exited', 1000 + i))
+    }
+    const stored = loadNclPositions()
+    expect(stored).toHaveLength(100)
+    expect(stored.some((p) => p.id === 'active-old')).toBe(true)
+  })
+})
