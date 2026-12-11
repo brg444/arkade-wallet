@@ -29,7 +29,7 @@ import {
 } from '@arkade-os/sdk'
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import { base64 } from '@scure/base'
-import { sendAssets, sendOffChain } from '../asp'
+import { InsufficientFundsError, sendAssets, sendOffChain } from '../asp'
 import type { FetchLike } from './collateralAdvanceLive'
 import { resolvePinnedEmulatorPubkeyHex, type NclWalletConfig, type SovereignNetwork } from './config'
 import {
@@ -66,6 +66,33 @@ import { saveNclPosition } from './nclStorage'
 const { AssetGroup, AssetId, AssetInput, AssetOutput, Packet } = asset
 const MAX_INDEXER_PAGES = 20
 const DEFAULT_POLL_MS = 2_000
+
+const DEFINITE_PRE_SEND_ERROR_RE =
+  /insufficient\s+(?:funds|balance|assets?)|not enough\s+(?:funds|balance|btc|sats|assets?)|below dust/i
+
+/** True only for definite local/pre-broadcast rejections where zero funds left the wallet. */
+export const isDefiniteNclPreSendError = (err: unknown): boolean => {
+  if (err instanceof InsufficientFundsError) return true
+  const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : ''
+  return DEFINITE_PRE_SEND_ERROR_RE.test(msg)
+}
+
+/** Restore an active NCL loan by clearing all in-flight early-exit intent fields. */
+export const clearNclExitIntentState = (
+  pos: NclPositionRecord,
+  updatedAt = Math.floor(Date.now() / 1000),
+): NclPositionRecord => ({
+  ...pos,
+  status: 'open',
+  exitQuoteId: undefined,
+  exitIntentAddress: undefined,
+  exitIntentPkScriptHex: undefined,
+  exitDeadline: undefined,
+  exitMode: undefined,
+  exitMinBtcOutSats: undefined,
+  error: undefined,
+  updatedAt,
+})
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -722,6 +749,16 @@ export const executeNclOpen = async (opts: {
     record = saveNclPosition({ ...record, fundingTxid, updatedAt: Math.floor(Date.now() / 1000) })
     opts.onRecord?.(record)
   } catch (err) {
+    if (isDefiniteNclPreSendError(err)) {
+      record = saveNclPosition({
+        ...record,
+        status: 'cancelled',
+        error: err instanceof Error ? err.message : 'Insufficient funds',
+        updatedAt: Math.floor(Date.now() / 1000),
+      })
+      opts.onRecord?.(record)
+      throw err
+    }
     record = saveNclPosition({
       ...record,
       error: err instanceof Error ? err.message : 'Funding uncertain',
@@ -772,21 +809,83 @@ export const executeNclOpen = async (opts: {
 }
 
 /**
- * Reconcile an interrupted NCL open position (`funding_attempted` or `recovery_needed` without `fillTxid`):
- * checks the desk quote status and, if filled, promotes the position to `open` and marks any linked
- * Satora VHTLC swap funded so `UsdcProvider` claims the USDC automatically.
+ * Reconcile an interrupted NCL position:
+ * - Open (`funding_attempted` / `recovery_needed` without `fillTxid`): checks desk fill status and
+ *   marks any linked Satora swap funded so `UsdcProvider` drives the Arbitrum claim automatically.
+ * - Exit (`exiting` / `recovery_needed` with `exitIntentPkScriptHex` and no `exitTxid`): checks desk
+ *   exit fill status, or if past `exitDeadline + 60s` with zero VTXOs ever sent to the exit intent
+ *   script, restores the loan cleanly back to `open`.
  */
 export const reconcileLiveNclPosition = async (opts: {
   position: NclPositionRecord
+  arkServerUrl?: string
   markSwapFunded?: (swapId: string, fillTxid: string) => void
   onRecord?: (record: NclPositionRecord) => void
+  nowSec?: number
   fetchFn?: FetchLike
+  checkScriptFunded?: (pkScriptHex: string) => Promise<boolean>
 }): Promise<NclPositionRecord> => {
   const { position } = opts
+  const fetchFn = opts.fetchFn ?? fetch
+  const now = opts.nowSec ?? Math.floor(Date.now() / 1000)
+
+  // 1. Interrupted early exit reconciliation
+  if (
+    !position.exitTxid &&
+    position.exitIntentPkScriptHex &&
+    (position.status === 'exiting' || position.status === 'recovery_needed')
+  ) {
+    if (position.exitQuoteId) {
+      try {
+        const res = await fetchFn(`${position.deskUrl}/api/v1/ncl/exit/quote/${position.exitQuoteId}`, {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(8_000),
+        })
+        if (res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { status?: string; fill_txid?: string | null }
+          if (body.status === 'filled' && body.fill_txid) {
+            const updated = saveNclPosition({
+              ...position,
+              status: 'exited',
+              exitTxid: body.fill_txid,
+              error: undefined,
+              updatedAt: now,
+            })
+            opts.onRecord?.(updated)
+            return updated
+          }
+        }
+      } catch {
+        // transient desk error; fall through to indexer check only if past deadline + grace
+      }
+    }
+    const exitDeadline = position.exitDeadline ?? 0
+    if (exitDeadline > 0 && now >= exitDeadline + 60 && (opts.checkScriptFunded || opts.arkServerUrl)) {
+      try {
+        const funded = opts.checkScriptFunded
+          ? await opts.checkScriptFunded(position.exitIntentPkScriptHex)
+          : ((
+              await new RestIndexerProvider(opts.arkServerUrl!).getVtxos({
+                scripts: [position.exitIntentPkScriptHex],
+                spendableOnly: false,
+              })
+            ).vtxos?.length ?? 0) > 0
+        if (!funded) {
+          const restored = saveNclPosition(clearNclExitIntentState(position, now))
+          opts.onRecord?.(restored)
+          return restored
+        }
+      } catch {
+        // keep current state on transient indexer error
+      }
+    }
+    return position
+  }
+
+  // 2. Interrupted open reconciliation
   if (position.fillTxid || (position.status !== 'funding_attempted' && position.status !== 'recovery_needed')) {
     return position
   }
-  const fetchFn = opts.fetchFn ?? fetch
   const res = await fetchFn(`${position.deskUrl}/api/v1/ncl/quote/${position.id}`, {
     headers: { Accept: 'application/json' },
     signal: AbortSignal.timeout(8_000),
@@ -800,7 +899,7 @@ export const reconcileLiveNclPosition = async (opts: {
       status: 'open',
       fillTxid: body.fill_txid,
       error: undefined,
-      updatedAt: Math.floor(Date.now() / 1000),
+      updatedAt: now,
     })
     opts.onRecord?.(updated)
     return updated
@@ -844,6 +943,11 @@ export const executeNclExit = async (opts: {
   try {
     await sendAssets(opts.wallet, opts.quote.intentAddress, assetsToSend)
   } catch (err) {
+    if (isDefiniteNclPreSendError(err)) {
+      const restored = saveNclPosition(clearNclExitIntentState(opts.position))
+      opts.onRecord?.(restored)
+      throw err
+    }
     record = saveNclPosition({
       ...record,
       error: err instanceof Error ? err.message : 'Exit funding uncertain',
@@ -1010,16 +1114,25 @@ const fetchPrevTxMap = async (
   return out
 }
 
+export type NclCancelResult =
+  | { outcome: 'cancelled'; txid: string }
+  | { outcome: 'already_filled'; txid: string }
+  | { outcome: 'never_funded' }
+
 /**
  * Permissionless post-deadline `cancelCltv` refund for an unfilled `NclOpenIntentV1` or `NclExitIntentV1`.
  * Returns 100% of locked BTC (open intent) or 100% of Long + USD + carrier sats via `OP_TUNNEL` (exit intent).
+ * If no coin ever arrived at the intent script (e.g. a local pre-send failure), safely reports `never_funded`
+ * or `already_filled` after verifying both desk status and full indexer history (`spendableOnly: false`).
  */
 export const cancelNclIntentAfterDeadline = async (opts: {
   arkServerUrl: string
   emulatorUrl: string
   position: NclPositionRecord
   target: 'open' | 'exit'
-}): Promise<string> => {
+  fetchFn?: FetchLike
+}): Promise<NclCancelResult> => {
+  const fetchFn = opts.fetchFn ?? fetch
   const ark = new RestArkProvider(opts.arkServerUrl)
   const indexer = new RestIndexerProvider(opts.arkServerUrl)
   const emulator = new RestEmulatorProvider(opts.emulatorUrl)
@@ -1091,7 +1204,37 @@ export const cancelNclIntentAfterDeadline = async (opts: {
 
   const page = await indexer.getVtxos({ scripts: [scriptHex], spendableOnly: true })
   const coins = (page.vtxos ?? []).filter((c) => !c.isSpent && !c.spentBy && !c.isUnrolled)
-  if (coins.length === 0) throw new Error('No spendable intent coin found to cancel')
+  if (coins.length === 0) {
+    // Check if the desk already filled the intent before concluding nothing is spendable.
+    const statusUrl =
+      opts.target === 'open'
+        ? `${opts.position.deskUrl}/api/v1/ncl/quote/${opts.position.id}`
+        : opts.position.exitQuoteId
+          ? `${opts.position.deskUrl}/api/v1/ncl/exit/quote/${opts.position.exitQuoteId}`
+          : ''
+    if (statusUrl) {
+      try {
+        const res = await fetchFn(statusUrl, {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(8_000),
+        })
+        if (res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { status?: string; fill_txid?: string | null }
+          if (body.status === 'filled' && body.fill_txid) {
+            return { outcome: 'already_filled', txid: body.fill_txid }
+          }
+        }
+      } catch {
+        // continue to indexer history check
+      }
+    }
+    // Check full history on the intent script: if zero VTXOs ever existed, funding never left the wallet.
+    const allPage = await indexer.getVtxos({ scripts: [scriptHex], spendableOnly: false })
+    if ((allPage.vtxos ?? []).length === 0) {
+      return { outcome: 'never_funded' }
+    }
+    throw new Error('Intent coin was already spent; refresh your wallet to verify your balance.')
+  }
   const prevMap = await fetchPrevTxMap(
     indexer,
     coins.map((c) => c.txid),
@@ -1142,7 +1285,7 @@ export const cancelNclIntentAfterDeadline = async (opts: {
     lastTxid = Transaction.fromPSBT(base64.decode(res.signedArkTx)).id
   }
   if (!lastTxid) throw new Error('Cancel transaction could not be built')
-  return lastTxid
+  return { outcome: 'cancelled', txid: lastTxid }
 }
 
 /**

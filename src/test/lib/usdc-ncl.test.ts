@@ -33,7 +33,9 @@ import {
   type NclWireSeriesDescriptor,
 } from '../../lib/usdc/ncl'
 import {
+  executeNclExit,
   fetchNclSeriesCatalog,
+  isDefiniteNclPreSendError,
   reconcileLiveNclPosition,
   requestBestNclExitQuote,
   requestBestNclOpenQuote,
@@ -1164,5 +1166,122 @@ describe('NCL V1 wallet verifier, multi-MM ranking, 2-of-3 quorum & storage', ()
     expect(reconciled.status).toBe('open')
     expect(reconciled.fillTxid).toBe('88'.repeat(32))
     expect(marked).toEqual([['swap-satora-1', '88'.repeat(32)]])
+  })
+
+  it('reverts executeNclExit on definite pre-send errors (Insufficient balance) and heals unfunded exiting records on reconcile', async () => {
+    expect(isDefiniteNclPreSendError(new Error('Insufficient balance'))).toBe(true)
+    expect(isDefiniteNclPreSendError(new Error('network timeout'))).toBe(false)
+
+    const baseOpenPos: NclPositionRecord = {
+      id: '99'.repeat(32),
+      seriesId: 'ab'.repeat(8),
+      symbol: 'NCL-20270115-K24000',
+      network: 'mutinynet',
+      deskUrl: 'https://desk.example',
+      mmId: 'desk:test',
+      payoutRail: 'usd',
+      strike1Cents: '2400000',
+      strike2Cents: '0',
+      expiry: NOW_SEC + 90 * 86_400,
+      longAssetId: `${'11'.repeat(32)}0100`,
+      shortAssetId: `${'11'.repeat(32)}0200`,
+      controlAssetId: `${'11'.repeat(32)}0000`,
+      vaultAddress: 'tark1vault',
+      mintAddress: 'tark1mint',
+      genesisTxid: '11'.repeat(32),
+      placeholderBurnTxid: '22'.repeat(32),
+      bindTxids: ['33'.repeat(32)],
+      genesisVaultPkScriptHex: `5120${'44'.repeat(32)}`,
+      oracles: [ORACLE_A_HEX, ORACLE_B_HEX, ORACLE_C_HEX],
+      backupPkA: BACKUP_A_HEX,
+      backupPkB: BACKUP_B_HEX,
+      emergencyDelay: Number(NCL_MIN_EMERGENCY_DELAY_S),
+      loanAmountCents: '20000',
+      btcNotionalSats: '839710',
+      payoutAmount: '20000',
+      payoutAssetId: `${'55'.repeat(32)}0000`,
+      payoutPkScriptHex: `5120${USER_PK_HEX}`,
+      userPkHex: USER_PK_HEX,
+      userPayoutKeyHex: USER_PK_HEX,
+      intentAddress: 'tark1open',
+      intentPkScriptHex: `5120${'66'.repeat(32)}`,
+      deadline: NOW_SEC + 300,
+      exitDelay: 12_800,
+      status: 'open',
+      fillTxid: '77'.repeat(32),
+      createdAt: NOW_SEC,
+      updatedAt: NOW_SEC,
+    }
+    saveNclPosition(baseOpenPos)
+
+    const mockExitQuote = {
+      deskUrl: 'https://desk.example',
+      mmId: 'desk:test',
+      quoteId: 'aa'.repeat(32),
+      seriesId: baseOpenPos.seriesId,
+      mode: 'usd_repay' as const,
+      btcNotionalSats: BigInt(839_710),
+      netBtcOutSats: BigInt(839_710),
+      repayUsdCents: BigInt(20_050),
+      repayUsdUnits: BigInt(20_050),
+      repayAssetId: baseOpenPos.payoutAssetId,
+      intentAddress: 'tark1exit',
+      intentPkScriptHex: `5120${'88'.repeat(32)}`,
+      deadline: NOW_SEC + 300,
+      validUntil: NOW_SEC + 300,
+      exitDelay: BigInt(12_800),
+      userPkHex: USER_PK_HEX,
+      userPayoutKeyHex: USER_PK_HEX,
+      script: {} as never,
+    }
+
+    // 1. Definite local pre-send rejection ("Insufficient balance") must restore status back to 'open' & clear exit fields
+    const fakeWalletFail = {
+      send: async () => {
+        throw new Error('Insufficient balance')
+      },
+    }
+    await expect(
+      executeNclExit({
+        wallet: fakeWalletFail as never,
+        position: baseOpenPos,
+        quote: mockExitQuote,
+      }),
+    ).rejects.toThrow('Insufficient balance')
+    const afterPreSendFail = loadNclPositions().find((p) => p.id === baseOpenPos.id)!
+    expect(afterPreSendFail.status).toBe('open')
+    expect(afterPreSendFail.exitQuoteId).toBeUndefined()
+    expect(afterPreSendFail.exitIntentPkScriptHex).toBeUndefined()
+
+    // 2. Uncertain network error keeps status 'exiting' (H-3 safety), and reconcile restores it once past deadline + 60s with 0 VTXOs
+    const fakeWalletTimeout = {
+      send: async () => {
+        throw new Error('network timeout')
+      },
+    }
+    await expect(
+      executeNclExit({
+        wallet: fakeWalletTimeout as never,
+        position: baseOpenPos,
+        quote: mockExitQuote,
+      }),
+    ).rejects.toThrow('network timeout')
+    const stuckExiting = loadNclPositions().find((p) => p.id === baseOpenPos.id)!
+    expect(stuckExiting.status).toBe('exiting')
+    expect(stuckExiting.exitIntentPkScriptHex).toBe(mockExitQuote.intentPkScriptHex)
+
+    const healed = await reconcileLiveNclPosition({
+      position: stuckExiting,
+      nowSec: mockExitQuote.deadline + 120,
+      fetchFn: async () =>
+        new Response(JSON.stringify({ status: 'expired', fill_txid: null }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      checkScriptFunded: async () => false,
+    })
+    expect(healed.status).toBe('open')
+    expect(healed.exitQuoteId).toBeUndefined()
+    expect(healed.exitIntentPkScriptHex).toBeUndefined()
   })
 })

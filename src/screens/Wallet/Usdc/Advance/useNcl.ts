@@ -18,6 +18,7 @@ import {
 import {
   auditNclSeriesLive,
   cancelNclIntentAfterDeadline,
+  clearNclExitIntentState,
   executeNclExit,
   executeNclOpen,
   fetchNclSeriesCatalog,
@@ -641,23 +642,40 @@ export function useNcl(onOpened?: (id: string) => void) {
       setBusy(true)
       setActionError('')
       try {
-        const cancelTxid = await cancelNclIntentAfterDeadline({
+        const res = await cancelNclIntentAfterDeadline({
           arkServerUrl: aspInfo.url,
           emulatorUrl: cfg.emulatorUrl,
           position: pos,
           target,
         })
-        if (target === 'open' && pos.swapId) {
-          await forgetPendingSwap(pos.swapId)
+        const nowSec = Math.floor(Date.now() / 1000)
+        if (res.outcome === 'already_filled') {
+          if (target === 'open') {
+            recordNclPosition?.({ ...pos, status: 'open', fillTxid: res.txid, error: undefined, updatedAt: nowSec })
+            toast.success('Loan is active')
+          } else {
+            recordNclPosition?.({ ...pos, status: 'exited', exitTxid: res.txid, error: undefined, updatedAt: nowSec })
+            toast.success('Early repayment already settled')
+          }
+        } else if (target === 'open') {
+          if (pos.swapId) await forgetPendingSwap(pos.swapId)
+          recordNclPosition?.({
+            ...pos,
+            status: 'cancelled',
+            ...(res.outcome === 'cancelled' ? { cancelTxid: res.txid } : {}),
+            error: undefined,
+            updatedAt: nowSec,
+          })
+          toast.success(res.outcome === 'cancelled' ? 'Locked Bitcoin refunded' : 'Cancelled unfunded loan')
+        } else {
+          recordNclPosition?.({
+            ...clearNclExitIntentState(pos, nowSec),
+            ...(res.outcome === 'cancelled' ? { cancelTxid: res.txid } : {}),
+          })
+          toast.success(
+            res.outcome === 'cancelled' ? 'Tokens returned from exit intent' : 'Loan restored — nothing was sent',
+          )
         }
-        recordNclPosition?.({
-          ...pos,
-          status: target === 'open' ? 'cancelled' : 'open',
-          cancelTxid,
-          error: undefined,
-          updatedAt: Math.floor(Date.now() / 1000),
-        })
-        toast.success(target === 'open' ? 'Locked Bitcoin refunded' : 'Tokens returned from exit intent')
         void refreshCatalog()
       } catch (err) {
         setActionError(err instanceof Error ? err.message : 'Cancel failed')

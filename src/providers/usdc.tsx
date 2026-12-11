@@ -417,10 +417,13 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
   // Reconciles any interrupted collateral-advance & NCL positions across reloads/crashes:
   // marks filled vaults + linked Satora swaps funded, or executes permissionless cancelAuto
   // past deadline strictly before forgetting an unfunded swap.
+  const needsNclReconcile = (pos: NclPositionRecord) =>
+    (!pos.fillTxid && (pos.status === 'funding_attempted' || pos.status === 'recovery_needed')) ||
+    (!pos.exitTxid &&
+      Boolean(pos.exitIntentPkScriptHex) &&
+      (pos.status === 'exiting' || pos.status === 'recovery_needed'))
   const hasPendingCollateral = collateralPositions.some((pos) => needsCollateralAdvanceReconcile(pos))
-  const hasPendingNcl = nclPositions.some(
-    (pos) => !pos.fillTxid && (pos.status === 'funding_attempted' || pos.status === 'recovery_needed'),
-  )
+  const hasPendingNcl = nclPositions.some(needsNclReconcile)
   useEffect(() => {
     const sovereignNet = normalizeSovereignNetwork(aspInfo.network)
     if (!sovereignNet) return
@@ -458,15 +461,14 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
       if (hasPendingNcl) {
         const { reconcileLiveNclPosition } = await import('../lib/usdc/nclLive')
         if (cancelled || satoraWipeCount() !== generation) return
-        const pendingNcl = loadNclPositions().filter(
-          (pos) => !pos.fillTxid && (pos.status === 'funding_attempted' || pos.status === 'recovery_needed'),
-        )
+        const pendingNcl = loadNclPositions().filter(needsNclReconcile)
         for (const pos of pendingNcl) {
           if (cancelled || satoraWipeCount() !== generation) return
           if (pos.swapId && isFunding(pos.swapId)) continue
           try {
             await reconcileLiveNclPosition({
               position: pos,
+              arkServerUrl,
               markSwapFunded: (swapId, fillTxid) => {
                 const existing = loadUsdcSwaps().find((s) => s.id === swapId)
                 if (!existing || existing.funded) return
