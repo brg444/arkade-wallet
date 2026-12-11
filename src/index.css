@@ -88,6 +88,15 @@ body,
   #root {
     position: relative;
   }
+  /* WebKit 301108: an install made with the black-translucent status bar gets a viewport one
+     status bar shorter than the screen while the page is no taller than the screen, so the app
+     ended 62pt above the bottom edge until something (the passkey sheet) made iOS lay it out
+     again at full height. A page at least as tall as the screen always gets the full viewport.
+     The 100lvh cap keeps installs with the solid status bar, whose top inset is 0, from
+     scrolling (WebKit 316008). */
+  html {
+    min-height: min(100lvh, calc(100% + env(safe-area-inset-top, 0px)));
+  }
 }
 
 * {
