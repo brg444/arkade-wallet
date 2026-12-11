@@ -361,3 +361,16 @@ button.borrow-terms__row:not(:disabled):active {
     padding-block: 0.25rem;
   }
 }
+@media (max-height: 700px) {
+  .borrow-sheet .predict-intro__art {
+    height: 3.5rem;
+  }
+}
+@media (max-height: 700px) {
+  .borrow-faq {
+    gap: 0.625rem;
+  }
+  .borrow-faq dd {
+    margin-top: 0.125rem;
+  }
+}

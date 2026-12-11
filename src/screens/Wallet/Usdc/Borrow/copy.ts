@@ -13,12 +13,13 @@ export const copy = {
   upside: 'Upside',
   done: 'Done',
   collateralExplain:
-    'Your collateral repays the loan on the due date if you haven’t repaid it first. Each row shows how far Bitcoin can fall before all of it is needed: below that price none comes back, and you keep the dollars.',
+    'Nothing happens to your collateral while the loan runs, however far Bitcoin falls. Only the price on the due date counts: if you haven’t repaid by then, your collateral repays the loan and the rest comes back to you.',
   collateralMore:
-    'Locking more covers a bigger fall and lowers your rate. You never owe more than the Bitcoin you lock.',
-  capEarlyNote: 'Repaying early with dollars always gets you all your Bitcoin back, cap or no cap.',
+    'The price on each row is that cut-off. If Bitcoin is below it on the due date, none of your Bitcoin comes back, but you keep the dollars and owe nothing more. Locking more lowers the cut-off and your rate.',
+  capEarlyNote:
+    'The cap only matters if the loan runs to the due date. Repay early with dollars and you get all your Bitcoin back, cap or no cap.',
   capExplain:
-    'On the due date, whatever your Bitcoin is worth above what you repay comes back to you. A cap stops that at {cap}: gains above it go to the desk, and your rate drops from {all} to {capped}.',
+    'A cap trades big gains for a lower rate. Your rate drops from {all} to {capped}, and if Bitcoin ends above {cap} on the due date, the gains above it go to the desk.',
   capExampleLabel: 'What comes back on the due date',
   endsAt: 'If Bitcoin ends at',
   capped: 'Capped',
@@ -53,7 +54,7 @@ export const copy = {
   cappedAt: 'Capped at {price}',
   repayEarly: 'Repay early',
   anytime: 'Anytime, for less',
-  howSafe: 'How is this safe?',
+  howSafe: 'Is this safe?',
   ack: 'If Bitcoin is below {strike} on {date}, my locked Bitcoin repays the loan and I keep the {loan}.',
   ackCap: 'Above {cap}, gains go to the desk.',
   ackNever: 'I never owe more than my Bitcoin.',
@@ -67,19 +68,19 @@ export const copy = {
   refusedAudit: 'The wallet couldn’t verify this loan’s contract, so it stopped. Nothing was sent.',
   refusedOther: 'The wallet couldn’t get a firm rate. Nothing was sent. Try again in a moment.',
 
-  safeTitle: 'How is this safe?',
+  safeTitle: 'Is this safe?',
   safeLiquidatedQ: 'Can my Bitcoin be liquidated?',
   safeLiquidatedA:
     'No. A drop in price never sells your Bitcoin early, and there are no margin calls. Nothing happens until the due date.',
   safeCrashQ: 'What if Bitcoin crashes?',
   safeCrashA:
-    'Your locked Bitcoin repays the loan and you keep the dollars. You never owe more than the Bitcoin you locked.',
+    'Nothing happens while the loan runs, however far Bitcoin falls. If it’s still down on the due date and you haven’t repaid, your locked Bitcoin repays the loan and you keep the dollars. You never owe more than the Bitcoin you locked.',
   safeHoldsQ: 'Who holds my Bitcoin?',
   safeHoldsA:
-    'A contract on Arkade, not a company. It can only send your Bitcoin back to you or repay your loan, by the rules you agreed to.',
-  safeStopsQ: 'What if Arkade stops?',
+    'A Bitcoin contract, not a company. It can only send your Bitcoin back to you or repay your loan, by the rules you agreed to.',
+  safeStopsQ: 'What if the app becomes unavailable?',
   safeStopsA:
-    'After {days} days, two recovery keys can move the locked Bitcoin onchain together, to return it to everyone with a loan.',
+    'Your loan lives in a Bitcoin contract, not in the app. After {days} days, two recovery keys can move the locked Bitcoin onchain together, to return it to everyone with a loan.',
   gotIt: 'Got it',
 
   loanTitle: 'Your loan',

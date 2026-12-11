@@ -246,13 +246,13 @@ describe('Borrow dollars', () => {
     fireEvent.click(screen.getByTestId('borrow-terms-upside'))
     expect(await screen.findByTestId('borrow-gains-all')).toHaveTextContent('All upside10.3%')
     expect(screen.getByTestId('borrow-gains-cap')).toHaveTextContent('Cap +72%8.1%')
-    expect(screen.getByTestId('borrow-upside-explain')).toHaveTextContent('your rate drops from 10.3% to 8.1%')
+    expect(screen.getByTestId('borrow-upside-explain')).toHaveTextContent('Your rate drops from 10.3% to 8.1%')
     fireEvent.click(screen.getByTestId('borrow-upside-done'))
 
     fireEvent.click(screen.getByTestId('borrow-terms-collateral'))
     const lockLess = await screen.findByTestId('borrow-lock-0')
     expect(screen.getByTestId('borrow-collateral-explain')).toHaveTextContent(
-      'below that price none comes back, and you keep the dollars',
+      'Nothing happens to your collateral while the loan runs, however far Bitcoin falls.',
     )
     expect(lockLess).toHaveAttribute('aria-checked', 'true')
     expect(lockLess).toHaveTextContent('0.044 BTC · $2,044')
@@ -271,13 +271,11 @@ describe('Borrow dollars', () => {
     expect(screen.getByTestId('borrow-repay')).toHaveTextContent(/^\$1,023\.28 by /)
     fireEvent.click(screen.getByTestId('borrow-terms-upside'))
     const upside = await screen.findByTestId('borrow-upside-explain')
-    expect(upside).toHaveTextContent('A cap stops that at $80,000: gains above it go to the desk')
-    expect(upside).toHaveTextContent('your rate drops from 10.3% to 8.1%')
+    expect(upside).toHaveTextContent('if Bitcoin ends above $80,000 on the due date, the gains above it go to the desk')
+    expect(upside).toHaveTextContent('Your rate drops from 10.3% to 8.1%')
     // At $100,000 the 0.044 BTC keeps $3,370 of gains; capped, the 0.04373 BTC stops at $2,475
     expect(upside).toHaveTextContent('If Bitcoin ends atAll upsideCapped$100,000$3,370$2,475')
-    expect(upside).toHaveTextContent(
-      'Repaying early with dollars always gets you all your Bitcoin back, cap or no cap.',
-    )
+    expect(upside).toHaveTextContent('Repay early with dollars and you get all your Bitcoin back, cap or no cap.')
     fireEvent.click(screen.getByTestId('borrow-upside-done'))
     fireEvent.click(screen.getByTestId('borrow-terms-collateral'))
     fireEvent.click(await screen.findByTestId('borrow-lock-1'))

@@ -6,7 +6,7 @@ import { fill } from './model'
 import '../Advance/Choose.css'
 import './Borrow.css'
 
-/** How is this safe? The four questions a borrower asks, answered in a drawer. */
+/** Is this safe? The four questions a borrower asks, answered in a drawer. */
 export function SafeSheet({
   isOpen,
   onClose,
