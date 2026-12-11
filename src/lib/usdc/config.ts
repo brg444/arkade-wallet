@@ -395,3 +395,18 @@ export const nclConfig = (network?: SovereignNetwork): NclWalletConfig => {
     pinnedUsdDecimals,
   }
 }
+
+/**
+ * True when standardized NCL V1 borrowing is configured for `network`.
+ * On Bitcoin mainnet (`bitcoin`), fails closed unless all five verification keys
+ * (3 non-NUMS oracles + 2 distinct 30-day emergency backup keys) are pinned.
+ */
+export const nclAvailable = (network?: SovereignNetwork, cfg?: NclWalletConfig): boolean => {
+  if (!network && !cfg) return false
+  const resolved = cfg ?? nclConfig(network)
+  if (resolved.deskUrls.length === 0 || !resolved.emulatorUrl || !resolved.emulatorPubkey) return false
+  if (network === 'bitcoin') {
+    return Boolean(resolved.pinnedOracles && resolved.pinnedBackups)
+  }
+  return true
+}

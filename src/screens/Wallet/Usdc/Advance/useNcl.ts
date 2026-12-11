@@ -4,10 +4,12 @@ import { toast } from '../../../../components/Toast'
 import { getReceivingAddresses } from '../../../../lib/asp'
 import { consoleError } from '../../../../lib/logs'
 import { Currencies } from '../../../../lib/types'
-import { arkAddressToPkScriptHex } from '../../../../lib/usdc/collateralAdvanceLive'
-import { nclConfig, normalizeSovereignNetwork } from '../../../../lib/usdc/config'
+import { arkAddressToPkScriptHex, selectWalletFundingCoins } from '../../../../lib/usdc/collateralAdvanceLive'
+import { nclAvailable, nclConfig, normalizeSovereignNetwork } from '../../../../lib/usdc/config'
 import {
   NCL_MIN_OPENING_LTV,
+  NCL_SATORA_MIN_COIN_EXPIRY_MARGIN_S,
+  verifyNclSatoraSwapBinding,
   type BoundNclSeriesClient,
   type NclPositionRecord,
   type VerifiedNclExitQuote,
@@ -27,6 +29,7 @@ import {
   type NclCatalogEntry,
   type NclPreviewQuoteSummary,
 } from '../../../../lib/usdc/nclLive'
+import { loadUsdcSwaps, removeUnfundedUsdcSwap, saveUsdcSwap, type UsdcSwapRecord } from '../../../../lib/usdc/swaps'
 import { AspContext } from '../../../../providers/asp'
 import { FiatContext } from '../../../../providers/fiat'
 import { UsdcContext } from '../../../../providers/usdc'
@@ -35,17 +38,31 @@ import { WalletContext } from '../../../../providers/wallet'
 /** Maximum allowed firm collateral drift above the user's previewed collateral (100 bps = +1%). */
 const MAX_FIRM_COLLATERAL_DRIFT_BPS = BigInt(100)
 
+export interface PendingNclSatoraSwap {
+  record: UsdcSwapRecord
+  /** Net USDC expected in the user's USD account, in USD cents (from 6-decimal USDC targetAmount). */
+  targetUsdcCents: bigint
+}
+
 export interface PendingNclFirmOpen {
   series: BoundNclSeriesClient
   quote: VerifiedNclOpenQuote
   quotedAt: number
+  /** Present on Bitcoin mainnet when Rail A BTC routes atomically into a Satora USDC swap. */
+  satoraSwap?: PendingNclSatoraSwap
 }
 
 export function useNcl(onOpened?: (id: string) => void) {
   const { aspInfo } = useContext(AspContext)
   const { toFiatAmount } = useContext(FiatContext)
   const { svcWallet } = useContext(WalletContext)
-  const { nclPositions = [], recordNclPosition } = useContext(UsdcContext)
+  const {
+    available: usdcEnabled,
+    session: usdcSession,
+    nclPositions = [],
+    recordNclPosition,
+    recordSwap,
+  } = useContext(UsdcContext)
 
   const network = normalizeSovereignNetwork(aspInfo.network)
   const cfg = useMemo(() => nclConfig(network), [network])
@@ -71,8 +88,32 @@ export function useNcl(onOpened?: (id: string) => void) {
   const [exitQuotingId, setExitQuotingId] = useState<string | null>(null)
   const previewSeq = useRef(0)
   const confirmingRef = useRef(false)
+  const pendingSwapIdRef = useRef<string | null>(null)
 
-  const enabled = Boolean(network && serverKeyHex && pinnedEmulatorKeyHex && cfg.deskUrls.length > 0)
+  const enabled = Boolean(network && serverKeyHex && pinnedEmulatorKeyHex && nclAvailable(network, cfg))
+
+  const forgetPendingSwap = useCallback(
+    async (swapId: string | null) => {
+      if (!swapId || !usdcSession || !aspInfo.url) return
+      try {
+        const satoraMod = await import('../../../../lib/usdc/satora')
+        const client = await satoraMod.satoraClient(usdcSession, aspInfo.url)
+        await satoraMod.forgetUnfundedSwap(client, swapId)
+      } catch {
+        // Best-effort cleanup of unfunded Satora swap.
+      } finally {
+        removeUnfundedUsdcSwap(swapId)
+      }
+    },
+    [usdcSession, aspInfo.url],
+  )
+
+  const clearFirmOpen = useCallback(() => {
+    const swapId = pendingSwapIdRef.current
+    pendingSwapIdRef.current = null
+    setFirmOpen(null)
+    if (swapId) void forgetPendingSwap(swapId)
+  }, [forgetPendingSwap])
 
   const refreshCatalog = useCallback(async () => {
     if (!enabled || !network) {
@@ -141,10 +182,10 @@ export function useNcl(onOpened?: (id: string) => void) {
     return Number.isSafeInteger(val) && val > 0 ? BigInt(val) : null
   }, [amountInput])
 
-  // Clear pending firm review whenever the user edits inputs.
+  // Clear pending firm review whenever the user edits inputs (and forget any unfunded Satora swap).
   useEffect(() => {
-    setFirmOpen(null)
-  }, [selectedSeriesId, amountInput, payoutRail])
+    clearFirmOpen()
+  }, [selectedSeriesId, amountInput, payoutRail, clearFirmOpen])
 
   // Keep rail compatible with wallet-pinned USD asset on selected series desks.
   useEffect(() => {
@@ -153,18 +194,24 @@ export function useNcl(onOpened?: (id: string) => void) {
     }
   }, [selectedEntry, payoutRail])
 
+  // True on Bitcoin mainnet when no native Arkade USD asset is configured and Satora USDC is enabled.
+  const satoraActive = Boolean(
+    network === 'bitcoin' && usdcEnabled && selectedEntry && !selectedEntry.usdAssetId && payoutRail === 'btc',
+  )
+
   // Debounced multi-MM preview quote across all competing desks for the chosen series.
+  // Clear stale preview immediately so a tap during the 250ms debounce can never use an old collateral cap.
   useEffect(() => {
+    const seq = ++previewSeq.current
+    setPreview(null)
+    setPreviewCount(0)
+    setPreviewError('')
     if (!selectedEntry || !parsedLoanCents) {
-      setPreview(null)
-      setPreviewCount(0)
-      setPreviewError('')
+      setPreviewLoading(false)
       return
     }
-    const seq = ++previewSeq.current
+    setPreviewLoading(true)
     const timer = setTimeout(() => {
-      setPreviewLoading(true)
-      setPreviewError('')
       void requestBestNclOpenPreview({
         deskUrls: selectedEntry.deskUrls,
         seriesId: selectedEntry.series.seriesId,
@@ -193,14 +240,17 @@ export function useNcl(onOpened?: (id: string) => void) {
 
   /**
    * Step 1 of 2: audit series live on indexer, fetch & cryptographically verify the best firm quote
-   * against caller payout script, preview collateral cap (+1%), wallet-verified spot / pinned USD asset,
-   * and hold it for explicit user confirmation (never sends funds here).
+   * against caller payout script (user Arkade script or verified Satora VHTLC on mainnet),
+   * preview collateral cap (+1%), wallet-verified spot / pinned USD asset, and hold it for explicit
+   * user confirmation (never sends funds here).
    */
   const prepareFirmOpen = useCallback(async () => {
     if (
       !selectedEntry ||
       !parsedLoanCents ||
       !preview ||
+      preview.seriesId !== selectedEntry.series.seriesId ||
+      preview.loanAmountCents !== parsedLoanCents ||
       !svcWallet ||
       !aspInfo.url ||
       !network ||
@@ -209,8 +259,10 @@ export function useNcl(onOpened?: (id: string) => void) {
     ) {
       return
     }
+    clearFirmOpen()
     setFirmLoading(true)
     setActionError('')
+    let createdSatoraSwapId: string | null = null
     try {
       if (payoutRail === 'btc' && !(walletSpotCents > 0)) {
         throw new Error('Wallet BTC/USD spot price is unavailable; cannot verify payout value')
@@ -232,6 +284,71 @@ export function useNcl(onOpened?: (id: string) => void) {
       const maxCollateralSats =
         (preview.btcNotionalSats * (BigInt(10_000) + MAX_FIRM_COLLATERAL_DRIFT_BPS) + BigInt(9_999)) / BigInt(10_000)
 
+      let payoutPkScriptHex = userPkScriptHex
+      let pinnedPayoutAmount: bigint | undefined
+      let minCoinExpiry: number | undefined
+      let pendingSatora: PendingNclSatoraSwap | undefined
+      let satoraBindingCheck:
+        | {
+            vhtlcAddress: string
+            createdFundSats: bigint
+            swapMinSats: bigint
+            swapMaxSats: bigint
+            vhtlcRefundLocktimeSec: number
+            evmRefundLocktimeSec?: number
+            swapCreatedAtSec: number
+            fundingCoins: Awaited<ReturnType<typeof selectWalletFundingCoins>>
+          }
+        | undefined
+
+      if (satoraActive) {
+        if (!usdcSession) {
+          throw new Error('Unlock your USD account before borrowing dollars')
+        }
+        const fundingCoins = await selectWalletFundingCoins(svcWallet)
+        const satoraMod = await import('../../../../lib/usdc/satora')
+        const client = await satoraMod.satoraClient(usdcSession, aspInfo.url)
+        const satoraQuote = await satoraMod.quoteToUsdc(client, preview.payoutAmount)
+        if (satoraQuote.maxSats > BigInt(0) && preview.payoutAmount > satoraQuote.maxSats) {
+          throw new Error('This amount exceeds Satora’s current per-swap limit. Try a smaller amount.')
+        }
+        if (satoraQuote.minSats > BigInt(0) && preview.payoutAmount < satoraQuote.minSats) {
+          throw new Error('This amount is below Satora’s minimum swap size. Try a larger amount.')
+        }
+        const swap = await satoraMod.createToUsdcSwap(client, usdcSession, preview.payoutAmount, offchainAddr, {
+          arkServerPubkey: serverKeyHex,
+          network,
+        })
+        createdSatoraSwapId = swap.record.id
+        if (!swap.vhtlcRefundLocktimeSec) {
+          throw new Error('Satora swap missing verified VHTLC refund locktime')
+        }
+        const created = satoraMod.createdTerms(swap.record)
+        const minTargetUsdc = (satoraQuote.targetAmount * BigInt(98)) / BigInt(100)
+        if (created.targetAmount < minTargetUsdc) {
+          throw new Error('Satora USD payout dropped more than 2% from the quoted amount. Nothing was sent.')
+        }
+        payoutPkScriptHex = arkAddressToPkScriptHex(swap.vhtlcAddress)
+        pinnedPayoutAmount = BigInt(swap.fundSats)
+        minCoinExpiry = swap.vhtlcRefundLocktimeSec + NCL_SATORA_MIN_COIN_EXPIRY_MARGIN_S
+        const targetUsdcAtomic = created.targetAmount > BigInt(0) ? created.targetAmount : satoraQuote.targetAmount
+        pendingSatora = {
+          record: swap.record,
+          // 6-decimal USDC base units -> USD cents (rounded to nearest cent)
+          targetUsdcCents: (targetUsdcAtomic + BigInt(5_000)) / BigInt(10_000),
+        }
+        satoraBindingCheck = {
+          vhtlcAddress: swap.vhtlcAddress,
+          createdFundSats: BigInt(swap.fundSats),
+          swapMinSats: satoraQuote.minSats,
+          swapMaxSats: satoraQuote.maxSats,
+          vhtlcRefundLocktimeSec: swap.vhtlcRefundLocktimeSec,
+          evmRefundLocktimeSec: swap.record.evmTerms?.refundLocktime,
+          swapCreatedAtSec: swap.swapCreatedAtSec ?? Math.floor(swap.record.createdAt / 1000),
+          fundingCoins,
+        }
+      }
+
       const now = Math.floor(Date.now() / 1000)
       const { best, errors } = await requestBestNclOpenQuote({
         deskUrls: selectedEntry.deskUrls,
@@ -240,9 +357,11 @@ export function useNcl(onOpened?: (id: string) => void) {
         payoutRail,
         userPkHex,
         userPayoutKeyHex,
-        payoutPkScriptHex: userPkScriptHex, // Always pin caller-chosen script (Case A)!
+        payoutPkScriptHex, // Always pin caller-chosen script or verified Satora VHTLC (Case A)!
         maxCollateralSats,
         ...(walletSpotCents > 0 ? { walletSpotCents, minOpeningLtv: NCL_MIN_OPENING_LTV } : {}),
+        ...(pinnedPayoutAmount !== undefined ? { pinnedPayoutAmount } : {}),
+        ...(minCoinExpiry !== undefined ? { minCoinExpiry } : {}),
         ...(payoutRail === 'usd'
           ? { expectedUsdAssetId: cfg.pinnedUsdAssetId!, expectedUsdDecimals: cfg.pinnedUsdDecimals }
           : {}),
@@ -251,8 +370,23 @@ export function useNcl(onOpened?: (id: string) => void) {
         nowSec: now,
       })
       if (!best) throw new Error(errors[0]?.error ?? 'No verified market maker quote available')
-      setFirmOpen({ series: selectedEntry.series, quote: best, quotedAt: now })
+      if (satoraBindingCheck) {
+        verifyNclSatoraSwapBinding({
+          quote: best,
+          ...satoraBindingCheck,
+          nowSec: now,
+        })
+      }
+      pendingSwapIdRef.current = createdSatoraSwapId
+      createdSatoraSwapId = null
+      setFirmOpen({
+        series: selectedEntry.series,
+        quote: best,
+        quotedAt: now,
+        ...(pendingSatora ? { satoraSwap: pendingSatora } : {}),
+      })
     } catch (err) {
+      if (createdSatoraSwapId) void forgetPendingSwap(createdSatoraSwapId)
       setFirmOpen(null)
       setActionError(err instanceof Error ? err.message : 'Failed to prepare firm quote')
     } finally {
@@ -267,7 +401,11 @@ export function useNcl(onOpened?: (id: string) => void) {
     network,
     firmLoading,
     busy,
+    clearFirmOpen,
+    forgetPendingSwap,
     payoutRail,
+    satoraActive,
+    usdcSession,
     walletSpotCents,
     cfg.pinnedUsdAssetId,
     cfg.pinnedUsdDecimals,
@@ -281,17 +419,40 @@ export function useNcl(onOpened?: (id: string) => void) {
     const now = Math.floor(Date.now() / 1000)
     if (now >= firmOpen.quote.deadline) {
       setActionError('Firm quote expired before confirmation. Request a fresh firm quote.')
-      setFirmOpen(null)
+      clearFirmOpen()
       return false
     }
     confirmingRef.current = true
     setBusy(true)
     setActionError('')
+    const swap = firmOpen.satoraSwap
+    // Take ownership of the Satora swap so clearFirmOpen never forgets a funded/funding swap.
+    pendingSwapIdRef.current = null
+    if (swap) recordSwap(swap.record)
     try {
       const finalRecord = await executeNclOpen({
         wallet: svcWallet,
         series: firmOpen.series,
         quote: firmOpen.quote,
+        ...(swap
+          ? {
+              satora: {
+                swapId: swap.record.id,
+                targetUsdc: swap.record.targetAmount,
+                markSwapFunded: (swapId, fillTxid) => {
+                  const existing = loadUsdcSwaps().find((s) => s.id === swapId) ?? swap.record
+                  const updated: UsdcSwapRecord = {
+                    ...existing,
+                    funded: true,
+                    arkadeTxid: fillTxid,
+                    updatedAt: Date.now(),
+                  }
+                  saveUsdcSwap(updated)
+                  recordSwap(updated)
+                },
+              },
+            }
+          : {}),
         onRecord: (rec) => recordNclPosition?.(rec),
       })
       setFirmOpen(null)
@@ -311,7 +472,7 @@ export function useNcl(onOpened?: (id: string) => void) {
       confirmingRef.current = false
       setBusy(false)
     }
-  }, [firmOpen, svcWallet, busy, recordNclPosition, refreshCatalog, onOpened])
+  }, [firmOpen, svcWallet, busy, clearFirmOpen, recordSwap, recordNclPosition, refreshCatalog, onOpened])
 
   const requestEarlyExit = useCallback(
     async (pos: NclPositionRecord, mode: 'cashless' | 'usd_repay') => {
@@ -338,7 +499,13 @@ export function useNcl(onOpened?: (id: string) => void) {
           }).then((r) => r.entries.find((e) => e.series.seriesId === pos.seriesId)?.series))
         if (!series) throw new Error('Series metadata unavailable for early exit')
 
-        const qty = longBalances.get(pos.seriesId) ?? BigInt(pos.btcNotionalSats)
+        const activeOnSeries = nclPositions.filter(
+          (p) => p.seriesId === pos.seriesId && (p.status === 'open' || p.status === 'exiting'),
+        ).length
+        const posQty = BigInt(pos.btcNotionalSats)
+        const liveBal = longBalances.get(pos.seriesId)
+        const qty =
+          activeOnSeries > 1 ? (liveBal !== undefined && liveBal < posQty ? liveBal : posQty) : (liveBal ?? posQty)
         const { best, errors } = await requestBestNclExitQuote({
           deskUrls,
           series,
@@ -368,16 +535,17 @@ export function useNcl(onOpened?: (id: string) => void) {
       cfg.pinnedUsdAssetId,
       cfg.pinnedUsdDecimals,
       longBalances,
+      nclPositions,
     ],
   )
 
   const confirmEarlyExit = useCallback(
-    async (pos: NclPositionRecord) => {
-      if (!svcWallet || !exitQuote || busy || confirmingRef.current) return
+    async (pos: NclPositionRecord): Promise<boolean> => {
+      if (!svcWallet || !exitQuote || busy || confirmingRef.current) return false
       if (Math.floor(Date.now() / 1000) >= exitQuote.deadline) {
         setActionError('Exit quote expired. Request a fresh exit quote.')
         setExitQuote(null)
-        return
+        return false
       }
       confirmingRef.current = true
       setBusy(true)
@@ -396,8 +564,10 @@ export function useNcl(onOpened?: (id: string) => void) {
         } else {
           setActionError(updated.error ?? 'Early exit did not fill before deadline')
         }
+        return true
       } catch (err) {
         setActionError(err instanceof Error ? err.message : 'Early exit failed')
+        return false
       } finally {
         confirmingRef.current = false
         setBusy(false)
@@ -424,6 +594,7 @@ export function useNcl(onOpened?: (id: string) => void) {
           status: 'redeemed',
           redeemTxid: res.txid,
           redeemPayoutSats: res.payoutSats.toString(),
+          redeemSettlementCents: res.settlementCents.toString(),
           error: undefined,
           updatedAt: Math.floor(Date.now() / 1000),
         })
@@ -450,6 +621,9 @@ export function useNcl(onOpened?: (id: string) => void) {
           position: pos,
           target,
         })
+        if (target === 'open' && pos.swapId) {
+          await forgetPendingSwap(pos.swapId)
+        }
         recordNclPosition?.({
           ...pos,
           status: target === 'open' ? 'cancelled' : 'open',
@@ -465,11 +639,12 @@ export function useNcl(onOpened?: (id: string) => void) {
         setBusy(false)
       }
     },
-    [aspInfo.url, cfg.emulatorUrl, busy, recordNclPosition, refreshCatalog],
+    [aspInfo.url, cfg.emulatorUrl, busy, forgetPendingSwap, recordNclPosition, refreshCatalog],
   )
 
   return {
     enabled,
+    satoraActive,
     walletSpotCents,
     entries,
     selectedEntry,
@@ -484,7 +659,7 @@ export function useNcl(onOpened?: (id: string) => void) {
     previewLoading,
     previewError,
     firmOpen,
-    clearFirmOpen: () => setFirmOpen(null),
+    clearFirmOpen,
     firmLoading,
     busy,
     actionError,

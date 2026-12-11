@@ -163,7 +163,13 @@ export interface UsdcAdvanceOverrides {
  * the quote, verify and fund run, reconciliation and settling early. The screen only shows it.
  * `onPlaced` opens the position once a run ends with one, filled, returned or uncertain.
  */
-export function useAdvance(overrides: UsdcAdvanceOverrides | undefined, onPlaced: (rfqId: string) => void) {
+export function useAdvance(
+  overrides: UsdcAdvanceOverrides | undefined,
+  onPlaced: (rfqId: string) => void,
+  /** quoting: false keeps the hook to tracking existing positions (Borrow dollars opens loans instead). */
+  options?: { quoting?: boolean },
+) {
+  const quoting = options?.quoting !== false
   const { aspInfo } = useContext(AspContext)
   const { toFiatAmount } = useContext(FiatContext)
   const {
@@ -304,6 +310,7 @@ export function useAdvance(overrides: UsdcAdvanceOverrides | undefined, onPlaced
   // upside option scales the collateral needed to fund it (desk pricing is proportional to collateral).
   useEffect(() => {
     if (
+      !quoting ||
       !configured ||
       !cfg.deskApiUrl ||
       !deskInfo ||
@@ -467,6 +474,7 @@ export function useAdvance(overrides: UsdcAdvanceOverrides | undefined, onPlaced
       clearTimeout(timer)
     }
   }, [
+    quoting,
     previewKey,
     configured,
     cfg.deskApiUrl,

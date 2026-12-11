@@ -797,6 +797,7 @@ export interface NclWireOpenQuote {
   deadline?: number
   valid_until: number
   exit_delay?: number
+  min_coin_expiry?: number | null
   fill_txid?: string | null
 }
 
@@ -822,6 +823,7 @@ export interface VerifiedNclOpenQuote {
   deadline: number
   validUntil: number
   exitDelay: bigint
+  minCoinExpiry?: number
   script: InstanceType<typeof arkade.ArkadeProgramScript>
 }
 
@@ -927,6 +929,10 @@ export const bindAndVerifyNclOpenQuote = (input: {
   maxSpotDeviationBps?: number
   /** Optional minimum wallet-computed opening LTV (e.g. `NCL_MIN_OPENING_LTV`) when `walletSpotCents` is supplied. */
   minOpeningLtv?: number
+  /** Optional exact Rail A payout sats pinned by the caller (e.g. matching a created Satora VHTLC). */
+  expectedPayoutAmount?: bigint
+  /** Optional minimum coin expiry in Unix seconds required for chained Satora VHTLC funding (M-4). */
+  expectedMinCoinExpiry?: number
   /** REQUIRED for Rail B: wallet-pinned USD AssetId (NEVER taken from desk) (Case D). */
   expectedUsdAssetId?: string
   /** REQUIRED for Rail B: decimal precision of `expectedUsdAssetId` (integer 2..18) (Case D). */
@@ -993,6 +999,12 @@ export const bindAndVerifyNclOpenQuote = (input: {
         `Rail A payout ${payoutAmount} sats deviates from expected ~${expectedSats} sats at wallet spot`,
       )
     }
+    if (input.expectedPayoutAmount !== undefined && payoutAmount !== input.expectedPayoutAmount) {
+      throw new NclVerificationError(
+        'payout_amount_mismatch',
+        `Rail A payout ${payoutAmount} sats does not match pinned ${input.expectedPayoutAmount} sats`,
+      )
+    }
   } else {
     const pinnedAsset = input.expectedUsdAssetId?.trim().toLowerCase() ?? ''
     if (!pinnedAsset || !/^[0-9a-f]{68}$/.test(pinnedAsset)) {
@@ -1027,6 +1039,16 @@ export const bindAndVerifyNclOpenQuote = (input: {
   }
 
   const exitDelay = BigInt(wire.exit_delay ?? Number(NCL_DEFAULT_EXIT_S))
+  const minCoinExpiry =
+    typeof wire.min_coin_expiry === 'number' && Number.isSafeInteger(wire.min_coin_expiry) && wire.min_coin_expiry > 0
+      ? wire.min_coin_expiry
+      : undefined
+  if (input.expectedMinCoinExpiry !== undefined && (minCoinExpiry ?? 0) < input.expectedMinCoinExpiry) {
+    throw new NclVerificationError(
+      'min_coin_expiry_short',
+      `quote min_coin_expiry (${minCoinExpiry ?? 0}) does not cover required ${input.expectedMinCoinExpiry}`,
+    )
+  }
   const expectedPayoutScript = input.expectedPayoutPkScriptHex.trim().toLowerCase()
   if (!P2TR_RE.test(expectedPayoutScript)) {
     throw new NclVerificationError(
@@ -1082,6 +1104,18 @@ export const bindAndVerifyNclOpenQuote = (input: {
     )
   }
 
+  const repaymentAmountCents = nclRepaymentCents(btcNotionalSats, series.strike1)
+  const capAmountCents = nclCapCents(btcNotionalSats, series.strike2)
+  const remainingDays = Math.max(1 / 24, (Number(series.expiry) - input.nowSec) / 86_400)
+  // Compute Simple APR strictly from locally verified terms rather than trusting desk-reported `wire.simple_apr`.
+  const verifiedSimpleApr =
+    loanAmountCents > BigInt(0)
+      ? Math.max(
+          0,
+          ((Number(repaymentAmountCents) - Number(loanAmountCents)) / Number(loanAmountCents)) * (365 / remainingDays),
+        )
+      : 0
+
   return {
     deskUrl: input.deskUrl,
     quoteId: wire.quote_id.toLowerCase(),
@@ -1093,10 +1127,10 @@ export const bindAndVerifyNclOpenQuote = (input: {
     payoutAmount,
     payoutAssetId: wire.payout_asset_id,
     payoutPkScriptHex: bytesToHex(bound.payoutPkScript),
-    repaymentAmountCents: nclRepaymentCents(btcNotionalSats, series.strike1),
-    capAmountCents: nclCapCents(btcNotionalSats, series.strike2),
+    repaymentAmountCents,
+    capAmountCents,
     openingLtv: walletOpeningLtv ?? wire.opening_ltv,
-    simpleApr: wire.simple_apr,
+    simpleApr: verifiedSimpleApr,
     userPkHex: input.userPkHex.toLowerCase(),
     userPayoutKeyHex: bytesToHex(bound.userPkScript.subarray(2)),
     intentAddress: bound.intentAddress,
@@ -1104,8 +1138,125 @@ export const bindAndVerifyNclOpenQuote = (input: {
     deadline,
     validUntil: wire.valid_until,
     exitDelay,
+    ...(minCoinExpiry !== undefined ? { minCoinExpiry } : {}),
     script: bound.script,
   }
+}
+
+export const NCL_SATORA_MAX_FUNDING_WINDOW_S = 10 * 60
+export const NCL_SATORA_MAX_VHTLC_REFUND_LOCKTIME_S = 7 * 86_400
+export const NCL_SATORA_MIN_INTENT_TO_VHTLC_MARGIN_S = 5 * 60
+export const NCL_SATORA_MIN_COIN_EXPIRY_MARGIN_S = 30 * 60
+
+export interface NclFundingCoinSummary {
+  valueSats: bigint
+  expiresAtSec?: number
+}
+
+/**
+ * Verify Satora VHTLC safety bounds before funding a Rail A NCL open intent whose `payout_pk_script`
+ * routes BTC atomically into a Satora Arkade-to-USDC swap (parity with V4 M-3 / M-4 invariants).
+ */
+export const verifyNclSatoraSwapBinding = (input: {
+  quote: VerifiedNclOpenQuote
+  vhtlcAddress: string
+  createdFundSats: bigint
+  swapMinSats: bigint
+  swapMaxSats: bigint
+  vhtlcRefundLocktimeSec: number
+  evmRefundLocktimeSec?: number
+  swapCreatedAtSec: number
+  fundingCoins: readonly NclFundingCoinSummary[]
+  nowSec: number
+}): { requiredCoinExpirySec: number } => {
+  const { quote } = input
+  if (quote.payoutRail !== 'btc') {
+    throw new NclVerificationError('satora_requires_btc_rail', 'Satora VHTLC leg requires Rail A (btc) payout')
+  }
+  if (input.swapMaxSats > BigInt(0) && quote.payoutAmount > input.swapMaxSats) {
+    throw new NclVerificationError('satora_above_max', 'loan payout exceeds Satora per-swap maximum')
+  }
+  if (input.swapMinSats > BigInt(0) && quote.payoutAmount < input.swapMinSats) {
+    throw new NclVerificationError('satora_below_min', 'loan payout is below Satora per-swap minimum')
+  }
+  if (input.createdFundSats !== quote.payoutAmount) {
+    throw new NclVerificationError(
+      'satora_fund_mismatch',
+      `Satora VHTLC fundSats (${input.createdFundSats}) != quote payoutAmount (${quote.payoutAmount})`,
+    )
+  }
+  let vhtlcPkScriptHex: string
+  try {
+    vhtlcPkScriptHex = bytesToHex(ArkAddress.decode(input.vhtlcAddress).pkScript).toLowerCase()
+  } catch {
+    throw new NclVerificationError('satora_invalid_vhtlc', 'invalid Satora VHTLC Arkade address')
+  }
+  if (quote.payoutPkScriptHex.toLowerCase() !== vhtlcPkScriptHex) {
+    throw new NclVerificationError(
+      'payout_script_mismatch',
+      'quote payout_pk_script does not match locally verified Satora VHTLC',
+    )
+  }
+  if (!Number.isSafeInteger(input.swapCreatedAtSec) || input.swapCreatedAtSec <= 0) {
+    throw new NclVerificationError('satora_invalid_created_at', 'invalid Satora swap creation timestamp')
+  }
+  if (quote.deadline > input.swapCreatedAtSec + NCL_SATORA_MAX_FUNDING_WINDOW_S) {
+    throw new NclVerificationError(
+      'satora_funding_window',
+      'NclOpenIntentV1 deadline exceeds Satora funding acceptance window',
+    )
+  }
+  if (
+    !Number.isSafeInteger(input.vhtlcRefundLocktimeSec) ||
+    input.vhtlcRefundLocktimeSec - input.nowSec > NCL_SATORA_MAX_VHTLC_REFUND_LOCKTIME_S
+  ) {
+    throw new NclVerificationError('satora_locktime_too_long', 'Satora VHTLC refund locktime exceeds 7-day maximum')
+  }
+  if (quote.deadline + NCL_SATORA_MIN_INTENT_TO_VHTLC_MARGIN_S >= input.vhtlcRefundLocktimeSec) {
+    throw new NclVerificationError(
+      'satora_locktime_short',
+      'Satora VHTLC refund locktime does not safely outlast NclOpenIntentV1 deadline',
+    )
+  }
+  if (input.evmRefundLocktimeSec !== undefined && input.vhtlcRefundLocktimeSec <= input.evmRefundLocktimeSec) {
+    throw new NclVerificationError(
+      'satora_evm_locktime',
+      'Satora VHTLC refund locktime must exceed Arbitrum HTLC refund locktime',
+    )
+  }
+  const requiredCoinExpirySec = input.vhtlcRefundLocktimeSec + NCL_SATORA_MIN_COIN_EXPIRY_MARGIN_S
+  if ((quote.minCoinExpiry ?? 0) < requiredCoinExpirySec) {
+    throw new NclVerificationError(
+      'min_coin_expiry_short',
+      'quote min_coin_expiry does not cover Satora VHTLC refund locktime + margin',
+    )
+  }
+  if (!input.fundingCoins || input.fundingCoins.length === 0) {
+    throw new NclVerificationError(
+      'funding_coins_required',
+      'Satora USD payout requires explicit funding coins with known expiry before funding',
+    )
+  }
+  let fundingTotal = BigInt(0)
+  for (const coin of input.fundingCoins) {
+    if (coin.expiresAtSec === undefined || !Number.isFinite(coin.expiresAtSec)) {
+      throw new NclVerificationError(
+        'funding_coin_missing_expiry',
+        'wallet coin is missing expiry; renew VTXOs before funding a chained Satora loan',
+      )
+    }
+    if (coin.expiresAtSec < requiredCoinExpirySec) {
+      throw new NclVerificationError(
+        'funding_coin_expires_early',
+        'wallet coin expires before Satora VHTLC refund locktime + margin; renew VTXOs first',
+      )
+    }
+    fundingTotal += coin.valueSats
+  }
+  if (fundingTotal < quote.btcNotionalSats) {
+    throw new NclVerificationError('funding_coins_short', 'eligible funding coins do not cover locked Bitcoin amount')
+  }
+  return { requiredCoinExpirySec }
 }
 
 export interface NclWireExitQuote {
@@ -1584,6 +1735,10 @@ export interface NclPositionRecord {
   deadline: number
   exitDelay: number
   status: NclPositionStatus
+  /** Linked Satora Arbitrum USDC swap ID when Rail A BTC fills atomically into a Satora VHTLC. */
+  swapId?: string
+  /** Expected net USDC target amount in 6-decimal base units for a Satora-bridged loan. */
+  satoraTargetUsdc?: string
   fundingTxid?: string
   fillTxid?: string
   exitQuoteId?: string
@@ -1595,6 +1750,8 @@ export interface NclPositionRecord {
   exitTxid?: string
   redeemTxid?: string
   redeemPayoutSats?: string
+  /** The 2-of-3 quorum closing price the redemption settled at (cents per Bitcoin). */
+  redeemSettlementCents?: string
   cancelTxid?: string
   error?: string
   createdAt: number

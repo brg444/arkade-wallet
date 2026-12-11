@@ -418,6 +418,10 @@ export const requestBestNclOpenQuote = async (opts: {
   walletSpotCents?: number
   maxSpotDeviationBps?: number
   minOpeningLtv?: number
+  /** Optional caller-pinned exact Rail A payout sats (e.g. matching a created Satora VHTLC). */
+  pinnedPayoutAmount?: bigint
+  /** Optional minimum coin expiry in Unix seconds required for chained Satora VHTLC funding. */
+  minCoinExpiry?: number
   /** REQUIRED for Rail B: wallet-pinned USD AssetId and decimals. */
   expectedUsdAssetId?: string
   expectedUsdDecimals?: number
@@ -449,6 +453,8 @@ export const requestBestNclOpenQuote = async (opts: {
             user_pk: opts.userPkHex,
             ...(opts.userPayoutKeyHex ? { user_payout_key: opts.userPayoutKeyHex } : {}),
             payout_pk_script: opts.payoutPkScriptHex,
+            ...(opts.pinnedPayoutAmount !== undefined ? { payout_amount: opts.pinnedPayoutAmount.toString() } : {}),
+            ...(opts.minCoinExpiry !== undefined ? { min_coin_expiry: opts.minCoinExpiry } : {}),
             preview: false,
           }),
           signal: AbortSignal.timeout(10_000),
@@ -469,6 +475,8 @@ export const requestBestNclOpenQuote = async (opts: {
           walletSpotCents: opts.walletSpotCents,
           maxSpotDeviationBps: opts.maxSpotDeviationBps,
           minOpeningLtv: opts.minOpeningLtv,
+          expectedPayoutAmount: opts.pinnedPayoutAmount,
+          expectedMinCoinExpiry: opts.minCoinExpiry,
           expectedUsdAssetId: opts.expectedUsdAssetId,
           expectedUsdDecimals: opts.expectedUsdDecimals,
           userPkHex: opts.userPkHex,
@@ -615,6 +623,7 @@ const recordFromVerifiedOpen = (
   series: BoundNclSeriesClient,
   quote: VerifiedNclOpenQuote,
   nowSec: number,
+  satora?: { swapId: string; targetUsdc: string },
 ): NclPositionRecord => ({
   id: quote.quoteId,
   seriesId: series.seriesId,
@@ -651,6 +660,7 @@ const recordFromVerifiedOpen = (
   deadline: quote.deadline,
   exitDelay: Number(quote.exitDelay),
   status: 'funding_attempted',
+  ...(satora ? { swapId: satora.swapId, satoraTargetUsdc: satora.targetUsdc } : {}),
   createdAt: nowSec,
   updatedAt: nowSec,
 })
@@ -659,19 +669,32 @@ const recordFromVerifiedOpen = (
  * Execute an atomic NCL loan open:
  *  1. Persists the position record BEFORE funding (H-3 crash safety).
  *  2. Sends `btcNotionalSats` to the locally-verified `NclOpenIntentV1` address.
- *  3. Polls the winning MM desk until filled or deadline expires.
+ *  3. Polls the winning MM desk until filled or deadline expires; on fill, marks any linked
+ *     Satora USDC swap funded so `UsdcProvider` drives the gasless Arbitrum claim immediately.
  */
 export const executeNclOpen = async (opts: {
   wallet: IWallet
   series: BoundNclSeriesClient
   quote: VerifiedNclOpenQuote
+  satora?: {
+    swapId: string
+    targetUsdc: string
+    markSwapFunded: (swapId: string, fillTxid: string) => void
+  }
   onRecord?: (record: NclPositionRecord) => void
   pollMs?: number
   fetchFn?: FetchLike
 }): Promise<NclPositionRecord> => {
   const fetchFn = opts.fetchFn ?? fetch
   const nowSec = Math.floor(Date.now() / 1000)
-  let record = saveNclPosition(recordFromVerifiedOpen(opts.series, opts.quote, nowSec))
+  let record = saveNclPosition(
+    recordFromVerifiedOpen(
+      opts.series,
+      opts.quote,
+      nowSec,
+      opts.satora ? { swapId: opts.satora.swapId, targetUsdc: opts.satora.targetUsdc } : undefined,
+    ),
+  )
   opts.onRecord?.(record)
 
   try {
@@ -700,6 +723,7 @@ export const executeNclOpen = async (opts: {
       if (res.ok) {
         const body = (await res.json()) as { status?: string; fill_txid?: string | null }
         if (body.status === 'filled' && body.fill_txid) {
+          if (opts.satora) opts.satora.markSwapFunded(opts.satora.swapId, body.fill_txid)
           record = saveNclPosition({
             ...record,
             status: 'open',
@@ -725,6 +749,43 @@ export const executeNclOpen = async (opts: {
   })
   opts.onRecord?.(record)
   return record
+}
+
+/**
+ * Reconcile an interrupted NCL open position (`funding_attempted` or `recovery_needed` without `fillTxid`):
+ * checks the desk quote status and, if filled, promotes the position to `open` and marks any linked
+ * Satora VHTLC swap funded so `UsdcProvider` claims the USDC automatically.
+ */
+export const reconcileLiveNclPosition = async (opts: {
+  position: NclPositionRecord
+  markSwapFunded?: (swapId: string, fillTxid: string) => void
+  onRecord?: (record: NclPositionRecord) => void
+  fetchFn?: FetchLike
+}): Promise<NclPositionRecord> => {
+  const { position } = opts
+  if (position.fillTxid || (position.status !== 'funding_attempted' && position.status !== 'recovery_needed')) {
+    return position
+  }
+  const fetchFn = opts.fetchFn ?? fetch
+  const res = await fetchFn(`${position.deskUrl}/api/v1/ncl/quote/${position.id}`, {
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(8_000),
+  })
+  if (!res.ok) return position
+  const body = (await res.json().catch(() => ({}))) as { status?: string; fill_txid?: string | null }
+  if (body.status === 'filled' && body.fill_txid) {
+    if (position.swapId) opts.markSwapFunded?.(position.swapId, body.fill_txid)
+    const updated = saveNclPosition({
+      ...position,
+      status: 'open',
+      fillTxid: body.fill_txid,
+      error: undefined,
+      updatedAt: Math.floor(Date.now() / 1000),
+    })
+    opts.onRecord?.(updated)
+    return updated
+  }
+  return position
 }
 
 /**

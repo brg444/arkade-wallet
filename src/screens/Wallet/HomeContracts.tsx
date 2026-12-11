@@ -18,6 +18,7 @@ import { WalletContext } from '../../providers/wallet'
 import { predictRow } from './Predict/rows'
 import { isEarnPosition, sovereignRow } from './Sovereign/rows'
 import { advanceRow } from './Usdc/Advance/rows'
+import { loanRow } from './Usdc/Borrow/model'
 
 type Feature = 'predict' | 'earn' | 'protect' | 'dollars'
 
@@ -46,7 +47,7 @@ type HomeRow = ContractRowData & { feature: Feature }
 export function useHomeContracts(enabled: Record<Feature, boolean>) {
   const { aspInfo } = useContext(AspContext)
   const { wallet } = useContext(WalletContext)
-  const { collateralPositions = [] } = useContext(UsdcContext)
+  const { collateralPositions = [], nclPositions = [] } = useContext(UsdcContext)
   const { navigate } = useContext(NavigationContext)
   const { t: tr } = useTranslation()
   const [predictTick, setPredictTick] = useState(0)
@@ -94,6 +95,7 @@ export function useHomeContracts(enabled: Record<Feature, boolean>) {
       out.push({ ...sovereignRow(pos, nowSec), feature: isEarnPosition(pos) ? 'earn' : 'protect' })
     }
     if (enabled.dollars) {
+      for (const pos of nclPositions) out.push({ ...loanRow(pos, nowSec), feature: 'dollars' })
       for (const pos of collateralPositions) out.push({ ...advanceRow(pos, nowSec), feature: 'dollars' })
     }
     const mapped = out.map((row) => ({
@@ -117,7 +119,7 @@ export function useHomeContracts(enabled: Record<Feature, boolean>) {
       actionCount: live.filter((row) => row.status === 'action').length,
       nextCheckMs: nextMs,
     }
-  }, [collateralPositions, enabled.dollars, nowSec, predictPositions, sovereignPositions, tr])
+  }, [collateralPositions, enabled.dollars, nclPositions, nowSec, predictPositions, sovereignPositions, tr])
 
   useEffect(() => {
     if (nextCheckMs === null) return

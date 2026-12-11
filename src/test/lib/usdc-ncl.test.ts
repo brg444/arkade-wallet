@@ -1,4 +1,4 @@
-import { asset, Extension, Transaction } from '@arkade-os/sdk'
+import { ArkAddress, asset, Extension, Transaction } from '@arkade-os/sdk'
 import { schnorr, secp256k1 } from '@noble/curves/secp256k1.js'
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -16,6 +16,7 @@ import {
   formatNclSeriesSymbol,
   NCL_MIN_EMERGENCY_DELAY_S,
   NCL_MIN_OPENING_LTV,
+  NCL_SATORA_MIN_COIN_EXPIRY_MARGIN_S,
   nclLongPayoff,
   nclShortPayoff,
   parseNclOracleFixing,
@@ -23,6 +24,7 @@ import {
   rankNclOpenQuotes,
   rankNclUsdRepayQuotes,
   selectNclQuorumFixing,
+  verifyNclSatoraSwapBinding,
   verifyNclSeriesDescriptor,
   verifyNclSeriesGenesisAudit,
   type NclPositionRecord,
@@ -30,7 +32,12 @@ import {
   type NclWireOpenQuote,
   type NclWireSeriesDescriptor,
 } from '../../lib/usdc/ncl'
-import { fetchNclSeriesCatalog, requestBestNclExitQuote, requestBestNclOpenQuote } from '../../lib/usdc/nclLive'
+import {
+  fetchNclSeriesCatalog,
+  reconcileLiveNclPosition,
+  requestBestNclExitQuote,
+  requestBestNclOpenQuote,
+} from '../../lib/usdc/nclLive'
 import { clearNclPositions, loadNclPositions, saveNclPosition } from '../../lib/usdc/nclStorage'
 
 const { AssetGroup, AssetId, AssetInput, AssetOutput, AssetRef, Packet } = asset
@@ -970,5 +977,192 @@ describe('NCL V1 wallet verifier, multi-MM ranking, 2-of-3 quorum & storage', ()
     const stored = loadNclPositions()
     expect(stored).toHaveLength(100)
     expect(stored.some((p) => p.id === 'active-old')).toBe(true)
+  })
+
+  it('verifies Satora VHTLC binding bounds, computes local simpleApr, and reconciles Satora-linked fills', async () => {
+    const series = bindNclSeriesClient({
+      network: 'mutinynet',
+      strike1: BigInt(2_500_000),
+      strike2: BigInt(8_000_000),
+      expiry: BigInt(EXPIRY_SEC),
+      laneCount: 2,
+      active: true,
+      genesisTxid: GENESIS_TXID,
+      placeholderBurnTxid: BURN_TXID,
+      bindTxids: [BIND_TXID_0, BIND_TXID_1],
+      genesisVaultPkScriptHex: GENESIS_VAULT_SCRIPT,
+      oracles: [ORACLE_A_HEX, ORACLE_B_HEX, ORACLE_C_HEX],
+      backupPkA: BACKUP_A_HEX,
+      backupPkB: BACKUP_B_HEX,
+      emergencyDelay: NCL_MIN_EMERGENCY_DELAY_S,
+      serverKey: SERVER_KEY,
+      emulatorKey: EMULATOR_KEY,
+    })
+    const vhtlcKey = xOnlyPub(77)
+    const vhtlcAddr = new ArkAddress(SERVER_KEY, vhtlcKey, 'tark').encode()
+    const vhtlcPkScript = ArkAddress.decode(vhtlcAddr).pkScript
+    const vhtlcPkScriptHex = bytesToHex(vhtlcPkScript)
+
+    const loanCents = BigInt(1_250) // $12.50 -> 25,000 sats at $50,000 spot
+    const payout = BigInt(25_000)
+    const collateral = BigInt(52_000) // repayment = $13.00 -> positive local APR
+    const deadline = NOW_SEC + 180
+    const vhtlcRefundLocktimeSec = NOW_SEC + 24 * 3_600
+    const requiredCoinExpiry = vhtlcRefundLocktimeSec + NCL_SATORA_MIN_COIN_EXPIRY_MARGIN_S
+
+    const bound = bindNclOpenIntentClient({
+      userPk: USER_PK,
+      series,
+      payoutPkScript: vhtlcPkScript,
+      collateral,
+      payoutAmount: payout,
+      deadline: BigInt(deadline),
+      serverKey: SERVER_KEY,
+      emulatorKey: EMULATOR_KEY,
+    })
+
+    const wire: NclWireOpenQuote = {
+      quote_id: '77'.repeat(32),
+      mm_id: 'mm-satora',
+      series_id: series.seriesId,
+      preview: false,
+      payout_rail: 'btc',
+      loan_amount_cents: loanCents.toString(),
+      btc_notional_sats: collateral.toString(),
+      payout_amount: payout.toString(),
+      payout_asset_id: null,
+      payout_pk_script: vhtlcPkScriptHex,
+      repayment_amount_cents: '1300',
+      cap_amount_cents: '4160',
+      opening_ltv: 0.99, // spoofed
+      simple_apr: 0.001, // spoofed low APR must be overridden by local verified calculation
+      intent_address: bound.intentAddress,
+      intent_pk_script: bytesToHex(bound.intentPkScript),
+      deadline,
+      valid_until: deadline,
+      min_coin_expiry: requiredCoinExpiry,
+    }
+
+    const verified = bindAndVerifyNclOpenQuote({
+      deskUrl: 'https://mm1.test',
+      wire,
+      series,
+      expectedLoanAmountCents: loanCents,
+      expectedPayoutRail: 'btc',
+      expectedPayoutPkScriptHex: vhtlcPkScriptHex,
+      maxCollateralSats: collateral,
+      walletSpotCents: WALLET_SPOT_CENTS,
+      minOpeningLtv: NCL_MIN_OPENING_LTV,
+      expectedPayoutAmount: payout,
+      expectedMinCoinExpiry: requiredCoinExpiry,
+      userPkHex: USER_PK_HEX,
+      serverKeyHex: SERVER_KEY_HEX,
+      pinnedEmulatorKeyHex: EMULATOR_KEY_HEX,
+      nowSec: NOW_SEC,
+    })
+    // Local APR for $12.50 -> $13.00 over 90 days is ~16.2%, NOT desk's spoofed 0.1%!
+    expect(verified.simpleApr).toBeGreaterThan(0.15)
+
+    // Valid Satora VHTLC binding passes
+    expect(
+      verifyNclSatoraSwapBinding({
+        quote: verified,
+        vhtlcAddress: vhtlcAddr,
+        createdFundSats: payout,
+        swapMinSats: BigInt(10_000),
+        swapMaxSats: BigInt(1_000_000),
+        vhtlcRefundLocktimeSec,
+        evmRefundLocktimeSec: vhtlcRefundLocktimeSec - 3_600,
+        swapCreatedAtSec: NOW_SEC,
+        fundingCoins: [{ valueSats: collateral, expiresAtSec: requiredCoinExpiry + 600 }],
+        nowSec: NOW_SEC,
+      }).requiredCoinExpirySec,
+    ).toBe(requiredCoinExpiry)
+
+    // Missing coin expiry fails closed (M-4)
+    expect(() =>
+      verifyNclSatoraSwapBinding({
+        quote: verified,
+        vhtlcAddress: vhtlcAddr,
+        createdFundSats: payout,
+        swapMinSats: BigInt(10_000),
+        swapMaxSats: BigInt(1_000_000),
+        vhtlcRefundLocktimeSec,
+        swapCreatedAtSec: NOW_SEC,
+        fundingCoins: [{ valueSats: collateral }],
+        nowSec: NOW_SEC,
+      }),
+    ).toThrow(/missing expiry/)
+
+    // Short coin expiry fails closed (M-4)
+    expect(() =>
+      verifyNclSatoraSwapBinding({
+        quote: verified,
+        vhtlcAddress: vhtlcAddr,
+        createdFundSats: payout,
+        swapMinSats: BigInt(10_000),
+        swapMaxSats: BigInt(1_000_000),
+        vhtlcRefundLocktimeSec,
+        swapCreatedAtSec: NOW_SEC,
+        fundingCoins: [{ valueSats: collateral, expiresAtSec: requiredCoinExpiry - 60 }],
+        nowSec: NOW_SEC,
+      }),
+    ).toThrow(/expires before Satora VHTLC/)
+
+    // Reconciler promotes filled position and marks Satora swap funded
+    const marked: [string, string][] = []
+    const pendingPos: NclPositionRecord = {
+      id: verified.quoteId,
+      seriesId: series.seriesId,
+      symbol: series.symbol,
+      network: 'mutinynet',
+      deskUrl: 'https://mm1.test',
+      mmId: 'mm-satora',
+      payoutRail: 'btc',
+      strike1Cents: series.strike1.toString(),
+      strike2Cents: series.strike2.toString(),
+      expiry: EXPIRY_SEC,
+      longAssetId: series.assetIds.longAssetId,
+      shortAssetId: series.assetIds.shortAssetId,
+      controlAssetId: series.assetIds.controlAssetId,
+      vaultAddress: series.vaultAddress,
+      mintAddress: series.mintAddress,
+      genesisTxid: GENESIS_TXID,
+      placeholderBurnTxid: BURN_TXID,
+      bindTxids: [BIND_TXID_0, BIND_TXID_1],
+      genesisVaultPkScriptHex: GENESIS_VAULT_SCRIPT,
+      oracles: [ORACLE_A_HEX, ORACLE_B_HEX, ORACLE_C_HEX],
+      backupPkA: BACKUP_A_HEX,
+      backupPkB: BACKUP_B_HEX,
+      emergencyDelay: Number(NCL_MIN_EMERGENCY_DELAY_S),
+      loanAmountCents: loanCents.toString(),
+      btcNotionalSats: collateral.toString(),
+      payoutAmount: payout.toString(),
+      payoutAssetId: null,
+      payoutPkScriptHex: vhtlcPkScriptHex,
+      userPkHex: USER_PK_HEX,
+      userPayoutKeyHex: USER_PK_HEX,
+      intentAddress: verified.intentAddress,
+      intentPkScriptHex: verified.intentPkScriptHex,
+      deadline,
+      exitDelay: 12_800,
+      status: 'funding_attempted',
+      swapId: 'swap-satora-1',
+      satoraTargetUsdc: '12450000',
+      createdAt: NOW_SEC,
+      updatedAt: NOW_SEC,
+    }
+    const reconciled = await reconcileLiveNclPosition({
+      position: pendingPos,
+      markSwapFunded: (sid, txid) => marked.push([sid, txid]),
+      fetchFn: async () =>
+        new Response(JSON.stringify({ status: 'filled', fill_txid: '88'.repeat(32) }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    })
+    expect(reconciled.status).toBe('open')
+    expect(reconciled.fillTxid).toBe('88'.repeat(32))
+    expect(marked).toEqual([['swap-satora-1', '88'.repeat(32)]])
   })
 })

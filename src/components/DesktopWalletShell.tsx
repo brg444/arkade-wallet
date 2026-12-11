@@ -12,7 +12,7 @@ import { AspContext } from '../providers/asp'
 import { getPredictConfig } from '../lib/predict/constants'
 import { isSovereignEnabled } from '../lib/sovereign/storage'
 import { setEarnProtectTab, useEarnProtectTab, type EarnProtectTab } from '../lib/sovereign/tab'
-import { collateralAdvanceAvailable, normalizeSovereignNetwork } from '../lib/usdc/config'
+import { nclAvailable, normalizeSovereignNetwork } from '../lib/usdc/config'
 import { UsdcContext } from '../providers/usdc'
 import UsersRound from '../icons/UsersRound'
 
@@ -25,14 +25,16 @@ export default function DesktopWalletShell({ logoVisible, page }: DesktopWalletS
   const { aspInfo } = useContext(AspContext)
   const { navigate } = useContext(NavigationContext)
   const { setOption, option } = useContext(OptionsContext)
-  const { collateralPositions = [] } = useContext(UsdcContext)
+  const { collateralPositions = [], nclPositions = [] } = useContext(UsdcContext)
 
   const { t } = useTranslation()
 
   const predictEnabled = getPredictConfig(aspInfo.network, aspInfo.url || undefined).enabled
   const sovereignEnabled = isSovereignEnabled(aspInfo.network)
   const advanceEnabled =
-    collateralAdvanceAvailable(undefined, normalizeSovereignNetwork(aspInfo.network)) || collateralPositions.length > 0
+    nclAvailable(normalizeSovereignNetwork(aspInfo.network)) ||
+    collateralPositions.length > 0 ||
+    nclPositions.length > 0
   const predictActive = page === Pages.Predict
   const sovereignActive = page === Pages.Sovereign
   const advanceActive = page === Pages.Advance

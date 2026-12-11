@@ -1,0 +1,218 @@
+/* Borrow dollars: the loan screens build on Get dollars' Choose blocks (Choose.css) and the
+   shared contract blocks (Contract.css); these rules only space them for the loan layout. */
+
+.borrow-ticket {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(0.75rem, 2dvh, 1.125rem);
+}
+
+.borrow-label {
+  margin-bottom: 0.5rem;
+}
+
+.borrow-ticket .advance-call-note {
+  margin-top: 0.375rem;
+}
+
+.borrow-ticket .advance-summary {
+  margin-top: 0;
+}
+
+.borrow-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  background: var(--brand-tint);
+  color: var(--brand-text);
+}
+
+.borrow-link {
+  color: var(--brand-text);
+  font-weight: 500;
+}
+
+.borrow-review .predict-rows {
+  margin-top: 0.25rem;
+}
+
+.borrow-review .predict-calls {
+  margin-top: 0.75rem;
+}
+
+.borrow-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding-bottom: 0.5rem;
+}
+
+.borrow-faq {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  margin: 0;
+}
+
+.borrow-faq dt {
+  font-weight: 600;
+}
+
+.borrow-faq dd {
+  margin: 0.25rem 0 0;
+  color: var(--ink-2);
+  font-size: var(--text-sm-size);
+  line-height: var(--text-sm-line);
+}
+
+.borrow-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.borrow-hero__number {
+  margin: 0;
+  font-family: var(--font-family-heading);
+  font-size: clamp(2.25rem, 7dvh, 2.75rem);
+  font-weight: 500;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+
+.borrow-hero__what {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.borrow-term {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+/* Bitcoin to lock: compare rows, each with what it buys */
+.borrow-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  padding: 0.25rem;
+  border-radius: 14px;
+  background: var(--surface);
+  background-image: var(--finish-sheen);
+  box-shadow: var(--finish-raise);
+}
+
+.borrow-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: 12px;
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.borrow-row[aria-checked='true'] {
+  background: var(--bg);
+  box-shadow: 0 0 0 1.5px var(--brand-text);
+}
+
+.borrow-row__dot {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 1.5px solid var(--ink-4);
+  border-radius: 50%;
+}
+
+.borrow-row[aria-checked='true'] .borrow-row__dot {
+  border: 6px solid var(--brand-text);
+}
+
+.borrow-row__main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.0625rem;
+}
+
+.borrow-row__rate {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.0625rem;
+}
+
+.borrow-row__title,
+.borrow-row__apr {
+  color: var(--fg);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+}
+
+.borrow-row[aria-checked='true'] .borrow-row__apr {
+  color: var(--brand-text);
+}
+
+.borrow-row__usd {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+.borrow-row__sub {
+  color: var(--ink-3);
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+}
+
+/* Short phones (iPhone SE and the like): tighten the ticket so Choose still fits without scrolling. */
+@media (max-height: 740px) {
+  .borrow-ticket {
+    gap: 0.5rem;
+  }
+  .borrow-label {
+    margin-bottom: 0.25rem;
+  }
+  .borrow-row {
+    padding-block: 0.5rem;
+  }
+  .borrow-ticket .cx-choice button {
+    min-height: 2.5rem;
+  }
+  .borrow-ticket .advance-summary__row {
+    min-height: 2rem;
+    padding-block: 0.25rem;
+  }
+  .borrow-layout .predict-price {
+    font-size: 2.25rem;
+  }
+}
+@media (max-height: 700px) {
+  /* the cap's dollar total stays in the summary and the cap explainer */
+  .borrow-ticket .advance-call-note {
+    display: none;
+  }
+}
+@media (max-height: 700px) {
+  .borrow-ticket {
+    gap: 0.375rem;
+  }
+  .borrow-row {
+    padding-block: 0.375rem;
+  }
+  .borrow-ticket .cx-choice button {
+    min-height: 2.25rem;
+  }
+  .borrow-ticket .advance-summary__row {
+    min-height: 1.75rem;
+    padding-block: 0.125rem;
+  }
+}

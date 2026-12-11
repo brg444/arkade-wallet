@@ -17,7 +17,7 @@ import { formatUsdBalance } from '../../../lib/usdc/amount'
 import { Currencies } from '../../../lib/types'
 import { NavigationContext, Pages, holdBackLayer } from '../../../providers/navigation'
 import { FlowContext } from '../../../providers/flow'
-import { USD_ACCOUNT_ID, collateralAdvanceAvailable, normalizeSovereignNetwork } from '../../../lib/usdc/config'
+import { USD_ACCOUNT_ID, nclAvailable, normalizeSovereignNetwork } from '../../../lib/usdc/config'
 import { useTranslation } from '../../../providers/language'
 import { UsdcContext } from '../../../providers/usdc'
 import { WalletContext } from '../../../providers/wallet'
@@ -30,7 +30,7 @@ export type UsdcView = 'overview' | 'receive' | 'send'
 
 export default function Usdc() {
   const { aspInfo } = useContext(AspContext)
-  const { session, address, balance, collateralPositions = [], refresh } = useContext(UsdcContext)
+  const { session, address, balance, collateralPositions = [], nclPositions = [], refresh } = useContext(UsdcContext)
   const { authState, initialized } = useContext(WalletContext)
   const { config } = useContext(ConfigContext)
   const { fiatDecimals } = useContext(FiatContext)
@@ -90,7 +90,7 @@ export default function Usdc() {
   if (view === 'send') return <UsdcSend back={back} />
 
   const advanceNetwork = normalizeSovereignNetwork(aspInfo.network)
-  const showAdvanceAction = collateralAdvanceAvailable(undefined, advanceNetwork) || collateralPositions.length > 0
+  const showAdvanceAction = nclAvailable(advanceNetwork) || collateralPositions.length > 0 || nclPositions.length > 0
 
   // sends go out from the account's own USDC; dollars held on Arkade send
   // from their own screen, one tap away in the breakdown

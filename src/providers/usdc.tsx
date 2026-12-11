@@ -414,40 +414,77 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [session, available, hasPending, arkServerUrl, svcWallet, refresh, runExclusive])
 
-  // Reconciles any interrupted collateral-advance positions across reloads/crashes:
+  // Reconciles any interrupted collateral-advance & NCL positions across reloads/crashes:
   // marks filled vaults + linked Satora swaps funded, or executes permissionless cancelAuto
   // past deadline strictly before forgetting an unfunded swap.
   const hasPendingCollateral = collateralPositions.some((pos) => needsCollateralAdvanceReconcile(pos))
+  const hasPendingNcl = nclPositions.some(
+    (pos) => !pos.fillTxid && (pos.status === 'funding_attempted' || pos.status === 'recovery_needed'),
+  )
   useEffect(() => {
     const sovereignNet = normalizeSovereignNetwork(aspInfo.network)
     if (!sovereignNet) return
     const emulatorUrl = collateralAdvanceConfig(sovereignNet).emulatorUrl
-    if (!hasPendingCollateral || !arkServerUrl || !emulatorUrl || authState === 'locked') return
+    if ((!hasPendingCollateral && !hasPendingNcl) || !arkServerUrl || !emulatorUrl || authState === 'locked') return
     let cancelled = false
     const reconcilePositions = async () => {
       const generation = satoraWipeCount()
-      const { reconcileLiveCollateralAdvance } = await import('../lib/usdc/collateralAdvanceLive')
-      if (cancelled || satoraWipeCount() !== generation) return
-      const pending = loadCollateralAdvancePositions().filter((pos) => needsCollateralAdvanceReconcile(pos))
-      for (const pos of pending) {
+      if (hasPendingCollateral) {
+        const { reconcileLiveCollateralAdvance } = await import('../lib/usdc/collateralAdvanceLive')
         if (cancelled || satoraWipeCount() !== generation) return
-        if (pos.swapId && isFunding(pos.swapId)) continue
-        try {
-          await reconcileLiveCollateralAdvance({
-            position: pos,
-            arkServerUrl,
-            emulatorUrl,
-            network: sovereignNet,
-            session: getUsdcSession(),
-            recordPosition: (updated) => {
-              if (satoraWipeCount() === generation) setCollateralPositions(saveCollateralAdvancePosition(updated))
-            },
-            recordSwap: (updated) => {
-              if (satoraWipeCount() === generation) setSwaps(saveUsdcSwap(updated))
-            },
-          })
-        } catch (err) {
-          consoleError(err, `failed to reconcile collateral advance ${pos.rfqId}`)
+        const pending = loadCollateralAdvancePositions().filter((pos) => needsCollateralAdvanceReconcile(pos))
+        for (const pos of pending) {
+          if (cancelled || satoraWipeCount() !== generation) return
+          if (pos.swapId && isFunding(pos.swapId)) continue
+          try {
+            await reconcileLiveCollateralAdvance({
+              position: pos,
+              arkServerUrl,
+              emulatorUrl,
+              network: sovereignNet,
+              session: getUsdcSession(),
+              recordPosition: (updated) => {
+                if (satoraWipeCount() === generation) setCollateralPositions(saveCollateralAdvancePosition(updated))
+              },
+              recordSwap: (updated) => {
+                if (satoraWipeCount() === generation) setSwaps(saveUsdcSwap(updated))
+              },
+            })
+          } catch (err) {
+            consoleError(err, `failed to reconcile collateral advance ${pos.rfqId}`)
+          }
+        }
+      }
+      if (hasPendingNcl) {
+        const { reconcileLiveNclPosition } = await import('../lib/usdc/nclLive')
+        if (cancelled || satoraWipeCount() !== generation) return
+        const pendingNcl = loadNclPositions().filter(
+          (pos) => !pos.fillTxid && (pos.status === 'funding_attempted' || pos.status === 'recovery_needed'),
+        )
+        for (const pos of pendingNcl) {
+          if (cancelled || satoraWipeCount() !== generation) return
+          if (pos.swapId && isFunding(pos.swapId)) continue
+          try {
+            await reconcileLiveNclPosition({
+              position: pos,
+              markSwapFunded: (swapId, fillTxid) => {
+                const existing = loadUsdcSwaps().find((s) => s.id === swapId)
+                if (!existing || existing.funded) return
+                const updated = saveUsdcSwap({
+                  ...existing,
+                  funded: true,
+                  arkadeTxid: fillTxid,
+                  updatedAt: Date.now(),
+                })
+                if (satoraWipeCount() === generation) setSwaps(updated)
+              },
+              onRecord: () => {
+                if (satoraWipeCount() === generation) setNclPositions(loadNclPositions())
+              },
+            })
+          } catch (err) {
+            consoleError(err, `failed to reconcile NCL loan ${pos.id}`)
+          }
         }
       }
     }
@@ -456,6 +493,7 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
         const ran = await runExclusive('skip', reconcilePositions)
         if (ran && !cancelled) {
           setCollateralPositions(loadCollateralAdvancePositions())
+          setNclPositions(loadNclPositions())
           if (getUsdcSession()) setSwaps(loadUsdcSwaps())
         }
       } catch (err) {
@@ -468,7 +506,7 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
       cancelled = true
       clearInterval(id)
     }
-  }, [hasPendingCollateral, arkServerUrl, aspInfo.network, authState, runExclusive])
+  }, [hasPendingCollateral, hasPendingNcl, arkServerUrl, aspInfo.network, authState, runExclusive])
 
   const value = useMemo(
     () => ({

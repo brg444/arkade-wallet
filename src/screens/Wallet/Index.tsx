@@ -17,7 +17,7 @@ import { isIOS, isAndroid } from '../../lib/browser'
 import { getBootAnimActive, subscribeBootAnim } from '../../lib/bootCover'
 import { getPredictConfig } from '../../lib/predict/constants'
 import { isSovereignEnabled } from '../../lib/sovereign/storage'
-import { collateralAdvanceAvailable, normalizeSovereignNetwork } from '../../lib/usdc/config'
+import { nclAvailable, normalizeSovereignNetwork } from '../../lib/usdc/config'
 import { UsdcContext } from '../../providers/usdc'
 import HomeHeader from './HomeHeader'
 import PortfolioHero from './PortfolioHero'
@@ -45,13 +45,15 @@ export default function Wallet() {
   const { backupAndUpdateConfig } = useContext(BackupContext)
   const { isInitialLoad } = useContext(NavigationContext)
   const { nudge, nudgeCheckComplete } = useContext(NudgeContext)
-  const { collateralPositions = [] } = useContext(UsdcContext)
+  const { collateralPositions = [], nclPositions = [] } = useContext(UsdcContext)
   const { t } = useTranslation()
   const predictEnabled = getPredictConfig(aspInfo.network, aspInfo.url || undefined).enabled
   const desktop = useIsDesktop()
   const sovereignEnabled = isSovereignEnabled(aspInfo.network)
   const advanceEnabled =
-    collateralAdvanceAvailable(undefined, normalizeSovereignNetwork(aspInfo.network)) || collateralPositions.length > 0
+    nclAvailable(normalizeSovereignNetwork(aspInfo.network)) ||
+    collateralPositions.length > 0 ||
+    nclPositions.length > 0
   const enabled = useMemo(
     () => ({ predict: predictEnabled, earn: sovereignEnabled, protect: sovereignEnabled, dollars: advanceEnabled }),
     [predictEnabled, sovereignEnabled, advanceEnabled],
