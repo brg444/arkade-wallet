@@ -41,15 +41,10 @@ worker.start().catch(console.error)
 
 const CACHE_PREFIX = 'arkade-cache-'
 const CACHE_NAME = `${CACHE_PREFIX}${SW_BUILD_ID}`
-const APP_SHELL_URLS = ['/', '/index.html', '/manifest.webmanifest']
-const STATIC_ASSET_EXT = /\.(?:js|css|svg|png|jpg|jpeg|gif|ico|webp|woff2?|ttf|eot)$/i
+const APP_SHELL_URLS = ['/', '/index.html', '/manifest.json']
 declare const self: ServiceWorkerGlobalScope
 
-const isCacheableStaticAsset = (url: URL): boolean => {
-  if (url.pathname === '/wallet-service-worker.mjs') return false
-  if (url.pathname.startsWith('/predict-api/') || url.pathname.startsWith('/asset-registry/')) return false
-  return url.pathname.startsWith('/assets/') || STATIC_ASSET_EXT.test(url.pathname)
-}
+const isCacheableStaticAsset = (url: URL): boolean => url.pathname.startsWith('/assets/')
 
 const isCacheableShellRequest = (request: Request, url: URL): boolean => {
   if (request.mode === 'navigate') return true
@@ -111,7 +106,7 @@ self.addEventListener('activate', (event: ExtendableEvent) => {
   )
 })
 
-// Cache-first for immutable hashed/static assets; network-first with shell fallback for navigations.
+// Cache-first for Vite's content-hashed /assets/ bundle; network-first with shell fallback for navigations.
 // Cross-origin, non-GET, API, and service-worker script requests bypass caching completely.
 self.addEventListener('fetch', (event: FetchEvent) => {
   const { request } = event

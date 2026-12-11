@@ -3,23 +3,23 @@
   "name": "Arkade",
   "icons": [
     {
-      "src": "favicon.ico",
+      "src": "favicon.ico?v=2",
       "type": "image/x-icon",
       "sizes": "64x64 32x32 24x24 16x16"
     },
     {
-      "src": "arkade-icon.svg",
+      "src": "arkade-icon.svg?v=2",
       "type": "image/svg+xml",
       "sizes": "any",
       "purpose": "any maskable"
     },
     {
-      "src": "arkade-icon-192.png",
+      "src": "arkade-icon-192.png?v=2",
       "type": "image/png",
       "sizes": "192x192"
     },
     {
-      "src": "arkade-icon-512.png",
+      "src": "arkade-icon-512.png?v=2",
       "type": "image/png",
       "sizes": "512x512"
     }
