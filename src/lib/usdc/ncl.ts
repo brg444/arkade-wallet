@@ -6,6 +6,7 @@
  * - Pinned DIA Lasernet EIP-712 + 2-of-3 BIP-340 Schnorr oracle quorum verification
  * - Pure payoff & loan-term math matching contracts/ncl_payoffs.ark
  */
+import { seriesLongPayoff, seriesShortPayoff } from '@arkade-os/derivatives-pricing'
 import { arkade, ArkAddress, asset, DefaultVtxo, Extension, networks, Transaction } from '@arkade-os/sdk'
 import { schnorr, secp256k1 } from '@noble/curves/secp256k1.js'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -222,18 +223,14 @@ export const computeNclSeriesId = (spec: {
 /** Exact integer Long BTC payout at settlement price `stCents` (matches `NclPayoffs.longPayoff`). */
 export const nclLongPayoff = (qSats: bigint, strike1: bigint, strike2: bigint, stCents: bigint): bigint => {
   if (qSats <= BigInt(0) || stCents <= strike1) return BigInt(0)
-  const effective = strike2 > BigInt(0) && stCents > strike2 ? strike2 : stCents
-  return (qSats * (effective - strike1)) / stCents
+  return seriesLongPayoff({ kind: 0, qty: qSats, strike1, strike2, price: stCents })
 }
 
 /** Exact integer Short BTC payout at settlement price `stCents` (matches `NclPayoffs.shortPayoff`). */
 export const nclShortPayoff = (qSats: bigint, strike1: bigint, strike2: bigint, stCents: bigint): bigint => {
   if (qSats <= BigInt(0)) return BigInt(0)
   if (stCents <= strike1) return qSats
-  if (strike2 > BigInt(0) && stCents > strike2) {
-    return (qSats * (stCents - strike2 + strike1)) / stCents
-  }
-  return (qSats * strike1) / stCents
+  return seriesShortPayoff({ kind: 0, qty: qSats, strike1, strike2, price: stCents })
 }
 
 export const nclRepaymentCents = (btcNotionalSats: bigint, strike1: bigint): bigint =>
@@ -1589,7 +1586,7 @@ export const resolvePinnedDiaKeyIndex = (intent: {
   for (let i = 0; i < NCL_DIA_PUBKEYS.length; i++) {
     const pub = NCL_DIA_PUBKEYS[i]!.subarray(1)
     try {
-      if (secp256k1.verify(intent.sig, digest, pub, { prehash: false }) === true) return i
+      if (secp256k1.verify(intent.sig, digest, pub, { prehash: false, lowS: true }) === true) return i
     } catch {
       continue
     }
