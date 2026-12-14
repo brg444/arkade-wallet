@@ -33,6 +33,7 @@ import { InsufficientFundsError, sendAssets, sendOffChain } from '../asp'
 import type { FetchLike } from './collateralAdvanceLive'
 import { resolvePinnedEmulatorPubkeyHex, type NclWalletConfig, type SovereignNetwork } from './config'
 import {
+  assertV1ProgramVersion,
   bindAndVerifyNclExitQuote,
   bindAndVerifyNclOpenQuote,
   bindNclExitIntentClient,
@@ -673,6 +674,7 @@ const recordFromVerifiedOpen = (
   satora?: { swapId: string; targetUsdc: string },
 ): NclPositionRecord => ({
   id: quote.quoteId,
+  programVersion: series.programVersion,
   seriesId: series.seriesId,
   symbol: series.symbol,
   network: series.network,
@@ -732,6 +734,8 @@ export const executeNclOpen = async (opts: {
   pollMs?: number
   fetchFn?: FetchLike
 }): Promise<NclPositionRecord> => {
+  assertV1ProgramVersion(opts.series.programVersion, { requireExplicit: true })
+  assertV1ProgramVersion(opts.quote.programVersion, { requireExplicit: true })
   const fetchFn = opts.fetchFn ?? fetch
   const nowSec = Math.floor(Date.now() / 1000)
   let record = saveNclPosition(
@@ -919,6 +923,8 @@ export const executeNclExit = async (opts: {
   pollMs?: number
   fetchFn?: FetchLike
 }): Promise<NclPositionRecord> => {
+  assertV1ProgramVersion(opts.position.programVersion)
+  assertV1ProgramVersion(opts.quote.programVersion, { requireExplicit: true })
   const fetchFn = opts.fetchFn ?? fetch
   let record = saveNclPosition({
     ...opts.position,
@@ -1133,6 +1139,7 @@ export const cancelNclIntentAfterDeadline = async (opts: {
   fetchFn?: FetchLike
 }): Promise<NclCancelResult> => {
   const fetchFn = opts.fetchFn ?? fetch
+  assertV1ProgramVersion(opts.position.programVersion)
   const ark = new RestArkProvider(opts.arkServerUrl)
   const indexer = new RestIndexerProvider(opts.arkServerUrl)
   const emulator = new RestEmulatorProvider(opts.emulatorUrl)
@@ -1331,6 +1338,7 @@ export const redeemNclLongAtMaturity = async (opts: {
   oracleUrls: readonly [string | undefined, string | undefined, string | undefined]
   fetchFn?: FetchLike
 }): Promise<{ txid: string; payoutSats: bigint; settlementCents: bigint }> => {
+  assertV1ProgramVersion(opts.position.programVersion)
   const { quorum } = await fetchNclQuorumFixingLive({
     oracleUrls: opts.oracleUrls,
     expectedOracles: opts.position.oracles,

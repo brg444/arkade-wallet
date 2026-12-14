@@ -21,6 +21,10 @@ import { isTestnetUnusedOracleKey, type SovereignNetwork } from './config'
 
 const { AssetId, AssetRefType } = asset
 
+export const NCL_V1_PROGRAM_VERSION = 'ncl_v1' as const
+export const NATIVE_SERIES_PROGRAM_VERSION = 'series_native_v1' as const
+export type NclProgramVersion = typeof NCL_V1_PROGRAM_VERSION | typeof NATIVE_SERIES_PROGRAM_VERSION
+
 export const NCL_DUST_SATS = BigInt(330)
 export const NCL_MIN_MINT_SATS = BigInt(10_000)
 export const NCL_CARRIER_SATS = BigInt(330)
@@ -258,7 +262,30 @@ export const computeNclOpeningLtv = (
 // Local Contract Binding & Zero-Trust Verification
 // -----------------------------------------------------------------------------
 
+export const assertV1ProgramVersion = (
+  raw: string | undefined,
+  opts?: { requireExplicit?: boolean },
+): typeof NCL_V1_PROGRAM_VERSION => {
+  if (raw === undefined) {
+    if (opts?.requireExplicit) {
+      throw new NclVerificationError(
+        'program_version_missing',
+        `explicit program_version "${NCL_V1_PROGRAM_VERSION}" is required`,
+      )
+    }
+    return NCL_V1_PROGRAM_VERSION
+  }
+  if (typeof raw !== 'string' || raw.trim() !== NCL_V1_PROGRAM_VERSION) {
+    throw new NclVerificationError(
+      'program_version_mismatch',
+      `expected program_version "${NCL_V1_PROGRAM_VERSION}", got "${String(raw)}"`,
+    )
+  }
+  return NCL_V1_PROGRAM_VERSION
+}
+
 export interface NclWireSeriesDescriptor {
+  program_version?: string
   series_id: string
   symbol: string
   network: string
@@ -289,6 +316,7 @@ export interface NclWireSeriesDescriptor {
 }
 
 export interface BoundNclSeriesClient {
+  programVersion: typeof NCL_V1_PROGRAM_VERSION
   seriesId: string
   symbol: string
   network: SovereignNetwork
@@ -320,6 +348,10 @@ export interface NclPinnedVerificationKeys {
   network: SovereignNetwork
   serverKeyHex: string
   pinnedEmulatorKeyHex: string
+  /** Optional pinned issuance genesis txid; blocks swaps across issuances sharing economic terms. */
+  expectedGenesisTxid?: string
+  /** Require explicit `program_version: "ncl_v1"` on wire payloads. */
+  requireExplicitProgramVersion?: boolean
   /** Pinned oracle triad (REQUIRED on mainnet; enforced whenever provided). */
   pinnedOracles?: readonly [string, string, string]
   /** Pinned 2-of-2 L1 emergency recovery keys `[backupPkA, backupPkB]` (REQUIRED on mainnet; enforced whenever provided). */
@@ -402,6 +434,7 @@ export const bindNclSeriesClient = (params: {
   const mintScript = new arkade.ArkadeProgramScript(nclMintProgram(), mintArgs, keys)
 
   return {
+    programVersion: NCL_V1_PROGRAM_VERSION,
     seriesId: computeNclSeriesId({
       network: params.network,
       strike1: params.strike1,
@@ -443,6 +476,7 @@ export const verifyNclSeriesDescriptor = (
   wire: NclWireSeriesDescriptor,
   pins: NclPinnedVerificationKeys,
 ): BoundNclSeriesClient => {
+  assertV1ProgramVersion(wire.program_version, { requireExplicit: pins.requireExplicitProgramVersion })
   if (wire.network.trim().toLowerCase() !== pins.network) {
     throw new NclVerificationError('network_mismatch', `expected ${pins.network}, got ${wire.network}`)
   }
@@ -490,6 +524,15 @@ export const verifyNclSeriesDescriptor = (
   }
   if (!P2TR_RE.test(wire.audit.genesis_vault_pk_script.toLowerCase())) {
     throw new NclVerificationError('invalid_genesis_vault', 'invalid genesis_vault_pk_script')
+  }
+  if (
+    pins.expectedGenesisTxid &&
+    wire.audit.genesis_txid.trim().toLowerCase() !== pins.expectedGenesisTxid.trim().toLowerCase()
+  ) {
+    throw new NclVerificationError(
+      'genesis_mismatch',
+      `series genesis_txid ${wire.audit.genesis_txid} != expected ${pins.expectedGenesisTxid}`,
+    )
   }
 
   const bound = bindNclSeriesClient({
@@ -770,6 +813,8 @@ export const verifyNclSeriesGenesisAudit = (input: {
 // -----------------------------------------------------------------------------
 
 export interface NclWireOpenQuote {
+  program_version?: string
+  genesis_txid?: string
   quote_id: string | null
   mm_id: string
   series_id: string
@@ -799,6 +844,8 @@ export interface NclWireOpenQuote {
 }
 
 export interface VerifiedNclOpenQuote {
+  programVersion: typeof NCL_V1_PROGRAM_VERSION
+  genesisTxid: string
   deskUrl: string
   quoteId: string
   mmId: string
@@ -939,8 +986,14 @@ export const bindAndVerifyNclOpenQuote = (input: {
   serverKeyHex: string
   pinnedEmulatorKeyHex: string
   nowSec: number
+  requireExplicitProgramVersion?: boolean
 }): VerifiedNclOpenQuote => {
   const { wire, series } = input
+  assertV1ProgramVersion(series.programVersion, { requireExplicit: true })
+  assertV1ProgramVersion(wire.program_version, { requireExplicit: input.requireExplicitProgramVersion })
+  if (wire.genesis_txid !== undefined && wire.genesis_txid.trim().toLowerCase() !== series.genesisTxid) {
+    throw new NclVerificationError('genesis_mismatch', 'quote genesis_txid mismatch against verified series')
+  }
   if (wire.preview || !wire.quote_id || !HEX64_RE.test(wire.quote_id.toLowerCase())) {
     throw new NclVerificationError('invalid_quote_id', 'expected firm quote with 64-hex quote_id')
   }
@@ -1114,6 +1167,8 @@ export const bindAndVerifyNclOpenQuote = (input: {
       : 0
 
   return {
+    programVersion: NCL_V1_PROGRAM_VERSION,
+    genesisTxid: series.genesisTxid,
     deskUrl: input.deskUrl,
     quoteId: wire.quote_id.toLowerCase(),
     mmId: wire.mm_id,
@@ -1257,6 +1312,8 @@ export const verifyNclSatoraSwapBinding = (input: {
 }
 
 export interface NclWireExitQuote {
+  program_version?: string
+  genesis_txid?: string
   quote_id: string | null
   mm_id: string
   series_id: string
@@ -1280,6 +1337,8 @@ export interface NclWireExitQuote {
 }
 
 export interface VerifiedNclExitQuote {
+  programVersion: typeof NCL_V1_PROGRAM_VERSION
+  genesisTxid: string
   deskUrl: string
   quoteId: string
   mmId: string
@@ -1350,8 +1409,14 @@ export const bindAndVerifyNclExitQuote = (input: {
   serverKeyHex: string
   pinnedEmulatorKeyHex: string
   nowSec: number
+  requireExplicitProgramVersion?: boolean
 }): VerifiedNclExitQuote => {
   const { wire, series } = input
+  assertV1ProgramVersion(series.programVersion, { requireExplicit: true })
+  assertV1ProgramVersion(wire.program_version, { requireExplicit: input.requireExplicitProgramVersion })
+  if (wire.genesis_txid !== undefined && wire.genesis_txid.trim().toLowerCase() !== series.genesisTxid) {
+    throw new NclVerificationError('genesis_mismatch', 'exit quote genesis_txid mismatch against verified series')
+  }
   if (wire.preview || !wire.quote_id || !HEX64_RE.test(wire.quote_id.toLowerCase())) {
     throw new NclVerificationError('invalid_quote_id', 'expected firm exit quote with 64-hex quote_id')
   }
@@ -1410,6 +1475,8 @@ export const bindAndVerifyNclExitQuote = (input: {
   }
 
   return {
+    programVersion: NCL_V1_PROGRAM_VERSION,
+    genesisTxid: series.genesisTxid,
     deskUrl: input.deskUrl,
     quoteId: wire.quote_id.toLowerCase(),
     mmId: wire.mm_id,
@@ -1698,6 +1765,8 @@ export type NclPositionStatus =
 export interface NclPositionRecord {
   /** Primary key (`quoteId` of the opening quote, or `discovered:<seriesId>` for wallet-scanned tokens). */
   id: string
+  /** Explicit program version (`ncl_v1` or `series_native_v1`); missing only on legacy pre-versioning V1 rows. */
+  programVersion?: NclProgramVersion
   seriesId: string
   symbol: string
   network: SovereignNetwork

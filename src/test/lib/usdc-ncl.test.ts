@@ -1215,6 +1215,8 @@ describe('NCL V1 wallet verifier, multi-MM ranking, 2-of-3 quorum & storage', ()
     saveNclPosition(baseOpenPos)
 
     const mockExitQuote = {
+      programVersion: 'ncl_v1' as const,
+      genesisTxid: baseOpenPos.genesisTxid,
       deskUrl: 'https://desk.example',
       mmId: 'desk:test',
       quoteId: 'aa'.repeat(32),
