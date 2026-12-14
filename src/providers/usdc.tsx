@@ -334,7 +334,7 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
           consoleError(err, 'failed to reconcile USDC swaps')
           if (live()) retry = window.setTimeout(attempt, RECONCILE_RETRY_MS)
         })
-    attempt()
+    void attempt()
     return () => {
       cancelled = true
       window.clearTimeout(retry)
@@ -395,14 +395,14 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
         const ran = await runExclusive('skip', drive)
         if (ran && !cancelled && getUsdcSession()) {
           setSwaps(loadUsdcSwaps())
-          refresh()
+          void refresh()
         }
       } catch (err) {
         consoleError(err, 'failed to drive USDC swaps')
       }
     }
-    tick()
-    const id = setInterval(tick, SWAP_POLL_MS)
+    void tick()
+    const id = setInterval(() => void tick(), SWAP_POLL_MS)
     return () => {
       cancelled = true
       clearInterval(id)

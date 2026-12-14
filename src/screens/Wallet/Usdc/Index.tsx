@@ -56,7 +56,7 @@ export default function Usdc() {
   useEffect(() => (view === 'overview' || view === entry ? undefined : holdBackLayer(back)), [back, entry, view])
 
   useEffect(() => {
-    refresh()
+    void refresh()
   }, [refresh])
 
   if (view === 'receive') {

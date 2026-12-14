@@ -2,9 +2,11 @@
 // Verifies architectural invariants across production src/ using TypeScript's AST:
 // 1. Zero circular dependencies (strongly connected components > 1).
 // 2. Clean layer boundaries (no new src/lib -> providers/screens/components imports,
-//    no components -> screens imports, no cross-vertical predict <-> usdc leaks).
+//    no components -> screens imports, no cross-vertical borrow <-> predict <-> sovereign <-> usdc leaks).
 // 3. Zero unreachable production source files from app/worker entry points.
-// 4. Every Docker runtime-substituted VITE_* env var is wrapped in fromRuntimeEnv(...).
+// 4. Boot static-reachability guard: heavy lazy SDKs & contract modules must never be statically imported from src/index.tsx.
+// 5. Every Docker runtime-substituted VITE_* env var is wrapped in fromRuntimeEnv(...).
+// 6. Every vendored file:./vendor/*.tgz dependency matches its committed .sha256 digest.
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -109,22 +111,76 @@ const prodFiles = walk(path.join(ROOT, 'src'))
   .filter((f) => !f.startsWith('src/test/') && !/\.test\.(ts|tsx)$/.test(f))
   .sort()
 
+const FORBIDDEN_BOOT_PACKAGES = new Set([
+  'viem',
+  '@zerodev/sdk',
+  '@zerodev/ecdsa-validator',
+  '@lendasat/lendaswap-sdk-pure',
+  '@arkade-os/sovereign-client',
+  '@arkade-os/derivatives-pricing',
+])
+
+const FORBIDDEN_BOOT_FILES = new Set([
+  'src/lib/borrow/ncl.ts',
+  'src/lib/borrow/live.ts',
+  'src/lib/predict/contracts.ts',
+  'src/lib/predict/marketFeed.ts',
+  'src/lib/usdc/satora.ts',
+  'src/lib/usdc/satoraVerify.ts',
+  'src/lib/usdc/send.ts',
+])
+
 const adj = new Map()
+const staticLocalAdj = new Map()
+const staticBareDeps = new Map()
 const violations = []
+
+const barePackageName = (spec) => {
+  if (spec.startsWith('@')) return spec.split('/').slice(0, 2).join('/')
+  return spec.split('/')[0]
+}
+
+const isTypeOnlyImport = (node) => {
+  if (!node.importClause) return false
+  if (node.importClause.isTypeOnly) return true
+  const nb = node.importClause.namedBindings
+  if (
+    nb &&
+    ts.isNamedImports(nb) &&
+    !node.importClause.name &&
+    nb.elements.length > 0 &&
+    nb.elements.every((el) => el.isTypeOnly)
+  ) {
+    return true
+  }
+  return false
+}
 
 for (const file of prodFiles) {
   const sf = ts.createSourceFile(file, fs.readFileSync(path.join(ROOT, file), 'utf8'), ts.ScriptTarget.Latest, true)
   const deps = new Set()
-  const record = (spec) => {
+  const staticLocal = new Set()
+  const staticBare = new Set()
+  const record = (spec, isStaticValue) => {
     if (
       (spec === '@arkade-os/sovereign-client' || spec.startsWith('@arkade-os/sovereign-client/')) &&
       !file.startsWith('src/lib/sovereign/')
     ) {
       violations.push(`bare-specifier violation (sovereign client confined to src/lib/sovereign/): ${file} -> ${spec}`)
     }
+    if (
+      (spec === '@arkade-os/derivatives-pricing' || spec.startsWith('@arkade-os/derivatives-pricing/')) &&
+      !file.startsWith('src/lib/borrow/')
+    ) {
+      violations.push(`bare-specifier violation (derivatives pricing confined to src/lib/borrow/): ${file} -> ${spec}`)
+    }
     const target = resolveLocal(file, spec)
-    if (!target) return
+    if (!target) {
+      if (isStaticValue && !spec.endsWith('.css')) staticBare.add(barePackageName(spec))
+      return
+    }
     deps.add(target)
+    if (isStaticValue) staticLocal.add(target)
     if (
       file.startsWith('src/lib/') &&
       (target.startsWith('src/providers/') || target.startsWith('src/screens/') || target.startsWith('src/components/'))
@@ -142,25 +198,31 @@ for (const file of prodFiles) {
     if (file.startsWith('src/lib/usdc/') && target.startsWith('src/lib/predict/')) {
       violations.push(`cross-vertical leak (usdc -> predict): ${file} -> ${target}`)
     }
-    if (file.startsWith('src/lib/sovereign/') && (target.startsWith('src/lib/predict/') || target.startsWith('src/lib/usdc/'))) {
+    if (file.startsWith('src/lib/sovereign/') && (target.startsWith('src/lib/predict/') || target.startsWith('src/lib/usdc/') || target.startsWith('src/lib/borrow/'))) {
       violations.push(`cross-vertical leak (sovereign -> other vertical): ${file} -> ${target}`)
     }
-    if ((file.startsWith('src/lib/predict/') || file.startsWith('src/lib/usdc/')) && target.startsWith('src/lib/sovereign/')) {
+    if ((file.startsWith('src/lib/predict/') || file.startsWith('src/lib/usdc/') || file.startsWith('src/lib/borrow/')) && target.startsWith('src/lib/sovereign/')) {
       violations.push(`cross-vertical leak (other vertical -> sovereign): ${file} -> ${target}`)
+    }
+    if (file.startsWith('src/lib/borrow/') && (target.startsWith('src/lib/predict/') || target.startsWith('src/lib/usdc/'))) {
+      violations.push(`cross-vertical leak (borrow -> other vertical): ${file} -> ${target}`)
+    }
+    if ((file.startsWith('src/lib/predict/') || file.startsWith('src/lib/usdc/')) && target.startsWith('src/lib/borrow/')) {
+      violations.push(`cross-vertical leak (other vertical -> borrow): ${file} -> ${target}`)
     }
   }
   const visit = (node) => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      record(node.moduleSpecifier.text)
+      record(node.moduleSpecifier.text, !isTypeOnlyImport(node))
     } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
-      record(node.moduleSpecifier.text)
+      record(node.moduleSpecifier.text, !node.isTypeOnly)
     } else if (
       ts.isCallExpression(node) &&
       node.expression.kind === ts.SyntaxKind.ImportKeyword &&
       node.arguments.length === 1 &&
       ts.isStringLiteral(node.arguments[0])
     ) {
-      record(node.arguments[0].text)
+      record(node.arguments[0].text, false)
     } else {
       const envVar = isImportMetaEnvRead(node)
       if (envVar && DOCKER_RUNTIME_ENV_VARS.has(envVar) && !isWrappedInFromRuntimeEnv(node)) {
@@ -171,6 +233,8 @@ for (const file of prodFiles) {
   }
   visit(sf)
   adj.set(file, [...deps])
+  staticLocalAdj.set(file, [...staticLocal])
+  staticBareDeps.set(file, [...staticBare])
 }
 
 // Tarjan strongly connected components to detect circular dependencies.
@@ -235,25 +299,62 @@ for (const file of prodFiles) {
   }
 }
 
-// Verify vendored @arkade-os/sovereign-client tarball is local (never an unpinned HTTP URL) and matches its SHA-256 file.
+// Static boot-reachability guard from src/index.tsx (ignores type-only and dynamic imports).
+const bootVisited = new Set()
+const bootParent = new Map()
+const bootQueue = ['src/index.tsx']
+const traceBoot = (target) => {
+  const chain = [target]
+  let cur = target
+  while (bootParent.has(cur)) {
+    cur = bootParent.get(cur)
+    chain.unshift(cur)
+  }
+  return chain.join(' -> ')
+}
+while (bootQueue.length > 0) {
+  const cur = bootQueue.shift()
+  if (bootVisited.has(cur)) continue
+  bootVisited.add(cur)
+  if (FORBIDDEN_BOOT_FILES.has(cur)) {
+    violations.push(`boot-bundle leak (must be lazy-loaded): ${traceBoot(cur)}`)
+  }
+  for (const pkg of staticBareDeps.get(cur) || []) {
+    if (FORBIDDEN_BOOT_PACKAGES.has(pkg)) {
+      violations.push(`boot-bundle leak (${pkg} must stay lazy): ${traceBoot(cur)} -> ${pkg}`)
+    }
+  }
+  for (const next of staticLocalAdj.get(cur) || []) {
+    if (!bootVisited.has(next) && !bootParent.has(next)) {
+      bootParent.set(next, cur)
+      bootQueue.push(next)
+    }
+  }
+}
+
+// Verify ALL vendored file:./vendor/*.tgz tarballs (and require pinned local archives for internal packages).
 const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
-const sovSpec = pkgJson.dependencies?.['@arkade-os/sovereign-client']
-if (typeof sovSpec === 'string') {
-  if (!sovSpec.startsWith('file:./vendor/')) {
-    violations.push(`unpinned sovereign-client dependency: expected file:./vendor/*.tgz, got ${sovSpec}`)
+const REQUIRED_VENDORED_PKGS = new Set(['@arkade-os/sovereign-client', '@arkade-os/derivatives-pricing'])
+const allDeps = { ...(pkgJson.dependencies ?? {}), ...(pkgJson.devDependencies ?? {}) }
+for (const [depName, depSpec] of Object.entries(allDeps)) {
+  if (typeof depSpec !== 'string') continue
+  const isRequiredVendored = REQUIRED_VENDORED_PKGS.has(depName)
+  if (!isRequiredVendored && !depSpec.startsWith('file:')) continue
+  if (!depSpec.startsWith('file:./vendor/') || !depSpec.endsWith('.tgz')) {
+    violations.push(`unpinned vendored dependency (${depName}): expected file:./vendor/*.tgz, got ${depSpec}`)
+    continue
+  }
+  const tgzPath = path.join(ROOT, depSpec.slice('file:'.length))
+  const shaPath = `${tgzPath}.sha256`
+  if (!fs.existsSync(tgzPath)) {
+    violations.push(`missing vendored tarball (${depName}): ${depSpec}`)
+  } else if (!fs.existsSync(shaPath)) {
+    violations.push(`missing SHA-256 checksum file for vendored tarball (${depName}): ${path.relative(ROOT, shaPath)}`)
   } else {
-    const tgzPath = path.join(ROOT, sovSpec.slice('file:'.length))
-    const shaPath = `${tgzPath}.sha256`
-    if (!fs.existsSync(tgzPath)) {
-      violations.push(`missing vendored tarball: ${sovSpec}`)
-    } else if (!fs.existsSync(shaPath)) {
-      violations.push(`missing SHA-256 checksum file for vendored tarball: ${path.relative(ROOT, shaPath)}`)
-    } else {
-      const expectedSha = fs.readFileSync(shaPath, 'utf8').trim().split(/\s+/)[0]?.toLowerCase()
-      const actualSha = crypto.createHash('sha256').update(fs.readFileSync(tgzPath)).digest('hex')
-      if (actualSha !== expectedSha) {
-        violations.push(`SHA-256 mismatch for ${sovSpec}: expected ${expectedSha}, got ${actualSha}`)
-      }
+    const expectedSha = fs.readFileSync(shaPath, 'utf8').trim().split(/\s+/)[0]?.toLowerCase()
+    const actualSha = crypto.createHash('sha256').update(fs.readFileSync(tgzPath)).digest('hex')
+    if (actualSha !== expectedSha) {
+      violations.push(`SHA-256 mismatch for ${depName} (${depSpec}): expected ${expectedSha}, got ${actualSha}`)
     }
   }
 }

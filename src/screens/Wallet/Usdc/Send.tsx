@@ -162,7 +162,7 @@ export default function UsdcSend({ back }: { back: () => void }) {
           ? t('usdc.sentOnNetwork', { amount: formatUsd(amount), network: selectedNetwork.name })
           : t('usdc.sent', { amount: formatUsd(amount) }),
       )
-      refresh()
+      void refresh()
       back()
     } catch (err) {
       if (err instanceof Error && err.name === 'UsdcSendUncertain') {
@@ -170,7 +170,7 @@ export default function UsdcSend({ back }: { back: () => void }) {
         // a second tap cannot send the same transfer twice.
         consoleError('cause' in err ? err.cause : err, 'USDC send did not confirm')
         toast.error(t('usdc.sendUncertain'), { duration: 8000 })
-        refresh()
+        void refresh()
         back()
         return
       }

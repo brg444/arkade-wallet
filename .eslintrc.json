@@ -67,6 +67,7 @@
   "overrides": [
     {
       "files": [
+        "src/lib/borrow/**/*.{ts,tsx}",
         "src/lib/predict/**/*.{ts,tsx}",
         "src/lib/usdc/**/*.{ts,tsx}",
         "src/hooks/usePredict.ts",
@@ -104,14 +105,19 @@
         "src/lib/passwordCrypto.ts",
         "src/lib/sendRecipient.ts",
         "src/lib/sendRouter.ts",
+        "src/lib/borrow/**/*.ts",
         "src/lib/predict/**/*.ts",
-        "src/lib/usdc/**/*.ts"
+        "src/lib/sovereign/**/*.ts",
+        "src/lib/usdc/**/*.ts",
+        "src/providers/usdc.tsx",
+        "src/screens/Wallet/Usdc/**/*.{ts,tsx}"
       ],
       "parserOptions": {
         "project": "./tsconfig.json"
       },
       "rules": {
-        "@typescript-eslint/no-floating-promises": "error"
+        "@typescript-eslint/no-floating-promises": "error",
+        "@typescript-eslint/switch-exhaustiveness-check": "error"
       }
     },
     {

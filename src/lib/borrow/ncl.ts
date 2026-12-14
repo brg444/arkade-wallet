@@ -99,7 +99,7 @@ const nclVaultProgram = (): CompiledProgram =>
   (cachedVaultProgram ??= arkade.programFromArtifact(nclVaultV1ArtifactJson as unknown as ArtifactInput))
 const nclMintProgram = (): CompiledProgram =>
   (cachedMintProgram ??= arkade.programFromArtifact(nclMintV1ArtifactJson as unknown as ArtifactInput))
-const nclGenesisVaultProgram = (): CompiledProgram =>
+export const nclGenesisVaultProgram = (): CompiledProgram =>
   (cachedGenesisProgram ??= arkade.programFromArtifact(nclGenesisVaultV1ArtifactJson as unknown as ArtifactInput))
 const nclOpenIntentProgram = (): CompiledProgram =>
   (cachedOpenIntentProgram ??= arkade.programFromArtifact(nclOpenIntentV1ArtifactJson as unknown as ArtifactInput))
