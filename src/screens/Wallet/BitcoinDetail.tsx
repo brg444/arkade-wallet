@@ -1,7 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { Liveline, type HoverPoint, type LivelinePoint } from 'liveline'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import AssetAvatar from '../../components/AssetAvatar'
 import ActivityFilter, { type ActivityFilterValue } from '../../components/ActivityFilter'
 import Content from '../../components/Content'
 import Header from '../../components/Header'
@@ -9,10 +8,9 @@ import Padded from '../../components/Padded'
 import { PrivacyAmount } from '../../components/PrivacyAmount'
 import SegmentedControl from '../../components/SegmentedControl'
 import SwapComingSoonSheet from '../../components/SwapComingSoonSheet'
-import HomeQuickActions from './HomeQuickActions'
 import Glyph from '../../icons/Glyph'
 import Figure from '../../components/Figure'
-import TokenLogo, { accountTickerForAssetTicker, tokenLogoTickerForTicker } from '../../components/TokenLogo'
+import QuietZeros from '../../components/QuietZeros'
 import TransactionsList, { matchesAssetFilter, shouldHideDevAssetTx } from '../../components/TransactionsList'
 import { usePortfolioFiat, type PortfolioRow } from '../../hooks/usePortfolioFiat'
 import { EASE_OUT_QUINT_TUPLE, walletLoadInChild, walletLoadInContainer } from '../../lib/animations'
@@ -132,6 +130,21 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
   const formattedBalance = isBitcoin
     ? prettyBitcoinAmount(safeBitcoinBalance, bitcoinUnit)
     : `${prettyCurrencyAssetAmount(rawBalance, row.decimals, row.ticker, true)} ${row.ticker}`
+  // the chart change states its period, which follows the range picked under the chart
+  const periodLabel =
+    chartWindow === 3_600
+      ? t('accounts.periodHour')
+      : chartWindow === 86_400
+        ? t('accounts.periodDay')
+        : chartWindow === 604_800
+          ? t('accounts.periodWeek')
+          : chartWindow === 2_592_000
+            ? t('accounts.periodMonth')
+            : chartWindow === 31_536_000
+              ? t('accounts.periodYear')
+              : t('accounts.periodAll')
+  const lockedSats =
+    isBitcoin && typeof row.spendableBalance === 'number' ? Math.max(0, safeBitcoinBalance - row.spendableBalance) : 0
   const maskedBalance = isBitcoin ? prettyBitcoinHide(safeBitcoinBalance, bitcoinUnit) : `•••• ${row.ticker}`
   const chartColor = useTokenColor(accountChartColorToken(row.ticker), config.theme)
   const chartTheme = useResolvedChartTheme(config.theme)
@@ -146,12 +159,10 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
   )
   const canRenderChart =
     marketChart.status === 'ready' && marketChart.data.length >= 2 && typeof ResizeObserver !== 'undefined'
-  const accountTicker = accountTickerForAssetTicker(row.ticker)
   const sourceAssetId = row.sourceAsset?.assetId ?? (!isBitcoin ? row.assetId : undefined)
   // the same send Home's account picker opens for this account
   const sendInfo = sendInfoForRow(row)
   const sendAccount = sendInfo.account
-  const tokenLogoTicker = tokenLogoTickerForTicker(accountTicker ?? row.ticker)
   const activityAssetFilter = isBitcoin ? 'btc' : row.assetId
   const hasAssetSwaps = txs.some(
     (tx) =>
@@ -254,7 +265,7 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
 
   return (
     <>
-      <Header text='' back />
+      <Header text={rowName} back />
       <Content className='asset-detail-content'>
         <Padded>
           <motion.div
@@ -264,69 +275,90 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
             animate='animate'
           >
             <motion.section className='asset-detail-hero' variants={prefersReduced ? undefined : walletLoadInChild}>
-              <motion.div className='asset-detail-identity' variants={prefersReduced ? undefined : walletLoadInChild}>
-                <span className='asset-detail-logo' aria-hidden='true'>
-                  {tokenLogoTicker ? (
-                    <TokenLogo ticker={tokenLogoTicker} />
-                  ) : (
-                    <AssetAvatar icon={row.icon} name={rowName} ticker={row.ticker} size={40} />
-                  )}
-                </span>
-                <div>
-                  <h1 className='asset-detail-name'>{rowName}</h1>
-                </div>
-              </motion.div>
-
-              <motion.div
-                className='asset-detail-price-row'
-                layout
-                variants={prefersReduced ? undefined : walletLoadInChild}
-              >
-                <AnimatePresence mode='popLayout' initial={false}>
-                  <motion.div
-                    key={`${priceText}-${marketFiat}`}
-                    className={`asset-detail-price${currentUnitPrice === undefined ? ' asset-detail-price--unavailable' : ''}`}
-                    initial={prefersReduced ? false : { opacity: 0, y: 8, filter: 'blur(2px)' }}
-                    animate={prefersReduced ? undefined : { opacity: 1, y: 0, filter: 'blur(0px)' }}
-                    exit={prefersReduced ? undefined : { opacity: 0, y: -8, filter: 'blur(2px)' }}
-                    transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
-                  >
-                    <Figure value={priceText} />
-                  </motion.div>
-                </AnimatePresence>
-                {marketChart.status === 'ready' && marketChart.data.length >= 2 ? (
-                  <DeltaBadge value={chartDelta} />
-                ) : null}
-              </motion.div>
+              <div className='asset-detail-value'>
+                {formattedFiat === undefined || fiatValue === undefined ? (
+                  <span className='asset-detail-price--unavailable'>{t('accounts.valueUnavailable')}</span>
+                ) : (
+                  <PrivacyAmount masked={prettyFiatHide(fiatValue, marketFiat, { bitcoinUnit })}>
+                    <Figure value={formattedFiat} />
+                  </PrivacyAmount>
+                )}
+              </div>
               <p className='asset-detail-holding-line'>
                 <span className='sr-only'>{t('common.balance')}</span>
                 <PrivacyAmount masked={maskedBalance}>
-                  <span className='asset-detail-holding-amount'>{formattedBalance}</span>
+                  <span className='asset-detail-holding-amount'>
+                    {isBitcoin ? <QuietZeros sats={safeBitcoinBalance} unit={bitcoinUnit} /> : formattedBalance}
+                  </span>
                 </PrivacyAmount>
-                <span className='asset-detail-holding-sep' aria-hidden='true'>
-                  ·
-                </span>
-                <span className='sr-only'>{t('common.value')}</span>
-                {formattedFiat === undefined || fiatValue === undefined ? (
-                  t('accounts.valueUnavailable')
-                ) : (
-                  <PrivacyAmount masked={prettyFiatHide(fiatValue, marketFiat, { bitcoinUnit })}>
-                    {formattedFiat}
-                  </PrivacyAmount>
-                )}
+                {lockedSats > 0 ? (
+                  <>
+                    <span className='asset-detail-holding-sep' aria-hidden='true'>
+                      ·
+                    </span>
+                    <span>
+                      <QuietZeros sats={lockedSats} unit={bitcoinUnit} /> {t('accounts.lockedSuffix')}
+                    </span>
+                  </>
+                ) : null}
               </p>
             </motion.section>
 
             <motion.div className='asset-detail-actions' variants={prefersReduced ? undefined : walletLoadInChild}>
-              <HomeQuickActions
-                onReceive={handleReceive}
-                onSend={handleSend}
-                receiveDisabled={!isBitcoin && !sourceAssetId}
-                sendDisabled={rawBalance === BigInt(0) || (!isBitcoin && !sendAccount && !sourceAssetId)}
-              />
+              <div
+                className='home-actions asset-detail-actions-row'
+                role='toolbar'
+                aria-label={t('wallet.walletActions')}
+              >
+                <button
+                  type='button'
+                  className='button outline'
+                  onClick={handleReceive}
+                  data-testid='home-action-receive'
+                  disabled={!isBitcoin && !sourceAssetId}
+                >
+                  <Glyph name='arrowDownLeft' size={18} strokeWidth={2} />
+                  <span className='home-actions__label'>{t('wallet.receive')}</span>
+                </button>
+                <button
+                  type='button'
+                  className='button dark'
+                  onClick={handleSend}
+                  data-testid='home-action-send'
+                  disabled={rawBalance === BigInt(0) || (!isBitcoin && !sendAccount && !sourceAssetId)}
+                >
+                  <Glyph name='arrowUpRight' size={18} strokeWidth={2} />
+                  <span className='home-actions__label'>{t('wallet.send')}</span>
+                </button>
+                <button type='button' className='button outline' onClick={handleSwap} data-testid='asset-detail-swap'>
+                  <Glyph name='swap' size={18} strokeWidth={2} />
+                  <span className='home-actions__label'>{t('wallet.swap')}</span>
+                </button>
+              </div>
             </motion.div>
 
             <motion.section className='asset-detail-panel' variants={prefersReduced ? undefined : walletLoadInChild}>
+              <SegmentedControl
+                options={['price', 'activity']}
+                selected={pane}
+                onChange={(value) => {
+                  hapticSubtle()
+                  setPane(value as AssetPane)
+                }}
+                getLabel={(value) => (value === 'price' ? t('accounts.price') : t('wallet.activity'))}
+              />
+              {pane === 'price' ? (
+                <div className='asset-detail-price-line'>
+                  <span className='asset-detail-price-label'>{t('accounts.assetPrice', { name: rowName })}</span>
+                  <span className='asset-detail-price-now'>{priceText}</span>
+                  {marketChart.status === 'ready' && marketChart.data.length >= 2 ? (
+                    <span className={`asset-detail-change ${chartDelta >= 0 ? 'is-up' : 'is-down'}`}>
+                      {chartDelta >= 0 ? '+' : ''}
+                      {prettyNumber(chartDelta, 2)}% {periodLabel}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
               {pane === 'price' ? (
                 <div className='asset-detail-chart-section'>
                   <div
@@ -404,15 +436,6 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
                   </AnimatePresence>
                 </div>
               )}
-              <SegmentedControl
-                options={['price', 'activity']}
-                selected={pane}
-                onChange={(value) => {
-                  hapticSubtle()
-                  setPane(value as AssetPane)
-                }}
-                getLabel={(value) => (value === 'price' ? t('accounts.price') : t('wallet.activity'))}
-              />
               <div className='asset-detail-panel-controls'>
                 {pane === 'price' ? (
                   <div className='asset-detail-range-tabs' role='tablist' aria-label={t('accounts.priceChartRange')}>
@@ -440,59 +463,30 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
               </div>
             </motion.section>
 
-            <motion.div className='asset-detail-more' variants={prefersReduced ? undefined : walletLoadInChild}>
-              <button type='button' onClick={handleSwap} className='home-section-action asset-detail-swap'>
-                <Glyph name='swap' size={17} strokeWidth={2} />
-                {t('wallet.swap')}
-              </button>
-              {showAdvanceAction ? (
+            {showAdvanceAction ? (
+              <motion.div variants={prefersReduced ? undefined : walletLoadInChild}>
                 <button
                   type='button'
+                  className='asset-detail-borrow focusable'
                   onClick={handleAdvance}
-                  className='home-section-action asset-detail-swap'
                   data-testid='asset-detail-advance'
                 >
-                  <Glyph name='dollar' size={17} strokeWidth={2} />
-                  {t('usdc.advanceTitle')}
+                  <span className='asset-detail-borrow__well' aria-hidden='true'>
+                    <Glyph name='dollar' size={17} strokeWidth={2} />
+                  </span>
+                  <span className='asset-detail-borrow__text'>
+                    <span className='asset-detail-borrow__title'>{t('usdc.advanceTitle')}</span>
+                    <span className='asset-detail-borrow__line'>{t('usdc.advanceAssetLine')}</span>
+                  </span>
+                  <Glyph name='chevronRight' size={18} strokeWidth={2} className='asset-detail-borrow__chev' />
                 </button>
-              ) : null}
-            </motion.div>
+              </motion.div>
+            ) : null}
           </motion.div>
         </Padded>
       </Content>
       <SwapComingSoonSheet isOpen={swapSheetOpen} onClose={() => setSwapSheetOpen(false)} />
     </>
-  )
-}
-
-function DeltaBadge({ value }: { value: number }) {
-  const prefersReduced = useReducedMotion()
-  const isUp = value >= 0
-  const directionKey = isUp ? 'up' : 'down'
-  const arrowRotation = isUp ? 0 : 180
-
-  return (
-    <motion.span
-      key={directionKey}
-      className={`asset-detail-delta ${isUp ? 'asset-detail-delta--up' : 'asset-detail-delta--down'}`}
-      initial={prefersReduced ? false : { opacity: 0, y: 8, scale: 0.96 }}
-      animate={prefersReduced ? undefined : { opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
-    >
-      <motion.span
-        key={`${directionKey}-arrow`}
-        className='asset-detail-delta__arrow'
-        initial={prefersReduced ? false : { rotate: isUp ? 180 : 0, scale: 0.9 }}
-        animate={prefersReduced ? undefined : { rotate: arrowRotation, scale: 1 }}
-        transition={{ duration: 0.26, ease: [0.86, 0, 0.07, 1] }}
-      >
-        ↑
-      </motion.span>
-      <span>
-        {isUp ? '+' : ''}
-        {prettyNumber(value, 2)}%
-      </span>
-    </motion.span>
   )
 }
 

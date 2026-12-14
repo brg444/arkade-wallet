@@ -22,7 +22,11 @@ import {
 
 /** The price is one figure drawn in two spans (its cents in grey), so it is matched by its whole text. */
 const price = (text: string) =>
-  screen.getByText((_, el) => Boolean(el?.classList.contains('asset-detail-price')) && el?.textContent === text)
+  screen.getByText((_, el) => Boolean(el?.classList.contains('asset-detail-price-now')) && el?.textContent === text)
+
+/** Your holding is drawn the same way (its cents in grey), so it is matched by its whole text too. */
+const value = (text: string) =>
+  screen.getByText((_, el) => Boolean(el?.classList.contains('asset-detail-value')) && el?.textContent === text)
 
 vi.mock('liveline', () => ({
   Liveline: ({ data }: { data: unknown[] }) => <div data-testid='liveline-chart' data-point-count={data.length} />,
@@ -186,7 +190,7 @@ describe('Account detail screen', () => {
     expect(screen.getByRole('heading', { name: 'USD' })).toBeInTheDocument()
     expect(price('$1.00')).toBeInTheDocument()
     expect(screen.getByText('100.00 USD')).toBeInTheDocument()
-    expect(screen.getByText('$100.00')).toBeInTheDocument()
+    expect(value('$100.00')).toBeInTheDocument()
     expect(screen.getByTestId('liveline-chart')).toBeInTheDocument()
     expect(Number(screen.getByTestId('liveline-chart').getAttribute('data-point-count'))).toBeGreaterThan(3)
     fireEvent.click(screen.getByRole('tab', { name: 'Activity' }))
