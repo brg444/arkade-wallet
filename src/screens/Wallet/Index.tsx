@@ -31,9 +31,8 @@ import { usePortfolioBalanceDisplay } from '../../hooks/usePortfolioBalanceDispl
 import { usePortfolioFiat } from '../../hooks/usePortfolioFiat'
 import { ContractDesk, ContractList, paneButton, useContractPane } from '../../components/Contract'
 import { useHomeContracts } from './HomeContracts'
-import { DollarsHome, EarnProtectHome, openCount, PredictHome } from './HomeFeatures'
-import ContactsSection from './ContactsSection'
-import { readContacts } from '../../lib/contacts'
+import { HomeFeatures } from './HomeFeatures'
+import HomeRecent from './HomeRecent'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import { BackupContext } from '@/providers/backup'
 import { useTranslation } from '../../providers/language'
@@ -62,7 +61,6 @@ export default function Wallet() {
   const pane = useContractPane()
   const { totalSats, totalFiat } = usePortfolioFiat()
   const funded = totalSats > 0 || totalFiat > 0
-  const contacts = useMemo(readContacts, [])
 
   const [error, setError] = useState(false)
   const [homeScrolled, setHomeScrolled] = useState(false)
@@ -285,34 +283,17 @@ export default function Wallet() {
             <HomeQuickActions onReceive={handleReceive} onSend={handleSend} />
           </WalletStaggerChild>
           {notices}
-          {contacts.length ? (
-            <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
-              <ContactsSection contacts={contacts} />
-            </WalletStaggerChild>
-          ) : null}
           <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
             <AssetsSection />
           </WalletStaggerChild>
-          {enabled.predict ? (
+          {enabled.predict || enabled.earn || enabled.protect || enabled.dollars ? (
             <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
-              <PredictHome open={openCount(contracts, 'predict')} />
+              <HomeFeatures enabled={enabled} contracts={contracts} />
             </WalletStaggerChild>
           ) : null}
-          {enabled.earn || enabled.protect ? (
-            <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
-              <EarnProtectHome
-                earn={enabled.earn}
-                protect={enabled.protect}
-                openEarn={openCount(contracts, 'earn')}
-                openProtect={openCount(contracts, 'protect')}
-              />
-            </WalletStaggerChild>
-          ) : null}
-          {enabled.dollars ? (
-            <WalletStaggerChild animate={shouldStagger} className='home-stack__section'>
-              <DollarsHome open={openCount(contracts, 'dollars')} />
-            </WalletStaggerChild>
-          ) : null}
+          <WalletStaggerChild animate={shouldStagger} className='home-stack__section home-stack__recent'>
+            <HomeRecent />
+          </WalletStaggerChild>
         </WalletStaggerContainer>
       </Padded>
       {picker}

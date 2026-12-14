@@ -161,7 +161,7 @@ describe('Wallet screen', () => {
     expect(navigate).not.toHaveBeenCalledWith(Pages.AppAssetDetail)
   })
 
-  it('shows Earn and Protect only when enabled, after Predict, each row opening its own screen', async () => {
+  it('shows Earn and Protect only when enabled, after Predict, each tile opening its own screen', async () => {
     const user = userEvent.setup()
     const navigate = vi.fn()
     const home = () => (
@@ -179,7 +179,8 @@ describe('Wallet screen', () => {
     const { unmount } = render(home())
     expect(screen.queryByTestId('home-action-earn')).not.toBeInTheDocument()
     expect(screen.queryByTestId('home-action-protect')).not.toBeInTheDocument()
-    expect(screen.queryByText('Do more with Bitcoin')).not.toBeInTheDocument()
+    // Predict alone, or Predict with Borrow, shares the one section
+    expect(screen.getByText('Do more with Bitcoin')).toBeInTheDocument()
     unmount()
 
     vi.stubEnv('VITE_SOVEREIGN_ENABLED', 'true')
@@ -190,8 +191,13 @@ describe('Wallet screen', () => {
       const protectRow = screen.getByTestId('home-action-protect')
       expect(predictRow.compareDocumentPosition(earnRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       expect(earnRow.compareDocumentPosition(protectRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-      expect(screen.getByText('Earn and Protect')).toBeInTheDocument()
+      expect(screen.getAllByText('Do more with Bitcoin')).toHaveLength(1)
       expect(within(protectRow).getByText('Cover a fall in price')).toBeInTheDocument()
+      // Three tiles put the first full width over a pair; two or four share rows
+      const tiles = document.querySelectorAll('.feature-tile')
+      const wide = document.querySelectorAll('.feature-tile--wide')
+      expect(wide.length).toBe(tiles.length === 3 ? 1 : 0)
+      if (tiles.length === 3) expect(predictRow).toHaveClass('feature-tile--wide')
 
       await user.click(protectRow)
       expect(navigate).toHaveBeenCalledWith(Pages.Sovereign)

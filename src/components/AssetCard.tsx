@@ -3,7 +3,12 @@ import TokenLogo, { tokenLogoTickerForTicker } from './TokenLogo'
 import { truncatedAssetId } from '../lib/assets'
 import { hapticLight } from '../lib/haptics'
 import { PrivacyAmount, maskedFiat } from './PrivacyAmount'
-import { prettyBitcoinAmount, prettyBitcoinHide, prettyCurrencyAssetAmount } from '../lib/format'
+import {
+  formatBitcoinAmountParts,
+  prettyBitcoinAmount,
+  prettyBitcoinHide,
+  prettyCurrencyAssetAmount,
+} from '../lib/format'
 import { useContext } from 'react'
 import { ConfigContext } from '../providers/config'
 import { WalletContext } from '../providers/wallet'
@@ -29,7 +34,23 @@ interface AssetCardProps {
   /** The row is not an Arkade asset (the Arbitrum USDC account), so there is
    * no asset id to verify and its ticker is trusted as given. */
   trusted?: boolean
+  /** Leave out the balance line when the value beside it already says the same (USD shown in USD). */
+  hideBalanceLine?: boolean
   onClick?: () => void
+}
+
+/** A Bitcoin amount with its trailing zeros quieter, so the significant digits read first. */
+function QuietZeros({ sats, unit }: { sats: number; unit: Parameters<typeof prettyBitcoinAmount>[1] }) {
+  const parts = formatBitcoinAmountParts(sats, unit)
+  const match = /^(.*\.\d*[1-9])(0+)$/.exec(parts.amount)
+  if (!match) return <>{prettyBitcoinAmount(sats, unit)}</>
+  return (
+    <>
+      {match[1]}
+      <span className='quiet-zeros'>{match[2]}</span>
+      {parts.unit ? ` ${parts.unit}` : null}
+    </>
+  )
 }
 
 /**
@@ -47,6 +68,7 @@ export default function AssetCard({
   fiatText,
   exactAmount = false,
   trusted = false,
+  hideBalanceLine = false,
   onClick,
 }: AssetCardProps) {
   const { config } = useContext(ConfigContext)
@@ -100,9 +122,11 @@ export default function AssetCard({
             {assetName}
             {trustedTicker === undefined ? <UnverifiedBadge /> : null}
           </span>
-          <PrivacyAmount className='asset-card__balance' masked={maskedBalance}>
-            {leftSecondary}
-          </PrivacyAmount>
+          {hideBalanceLine ? null : (
+            <PrivacyAmount className='asset-card__balance' masked={maskedBalance}>
+              {isBitcoin ? <QuietZeros sats={Number(rawBalance)} unit={bitcoinUnit} /> : leftSecondary}
+            </PrivacyAmount>
+          )}
         </div>
       </div>
       {fiatText ? (
