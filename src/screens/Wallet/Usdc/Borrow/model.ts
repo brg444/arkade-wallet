@@ -1,6 +1,7 @@
 import type { ContractRowData, ContractStatus } from '../../../../components/Contract'
 import type { NclCatalogEntry } from '../../../../lib/borrow/live'
 import { nclCapCents, nclRepaymentCents, type NclPositionRecord } from '../../../../lib/borrow/types'
+import { copy } from './copy'
 
 /**
  * Borrow dollars: the tokenized non-callable series (NCL V1) shown as a Bitcoin-backed loan.
@@ -218,6 +219,70 @@ export const lockOptions = (
     if (out.length === 2) break
   }
   return out
+}
+
+/** Format a short countdown clock (`m:ss`). */
+export const countdownClock = (seconds: number): string => {
+  const clamped = Math.max(0, Math.floor(seconds))
+  return `${Math.floor(clamped / 60)}:${String(clamped % 60).padStart(2, '0')}`
+}
+
+/**
+ * Translate raw desk / verifier / network errors into plain borrower English without hiding
+ * real causes (paused opens / HTTP 409, below-minimum amount, offline, audit or price failures).
+ */
+export const describeBorrowError = (raw: string, context: 'preview' | 'firm' | 'repay'): string => {
+  const text = raw.toLowerCase()
+  if (text.includes('unlock your usd account')) return raw
+  if (text.includes('satora')) return raw
+  if (
+    context !== 'repay' &&
+    (text.includes('409') ||
+      text.includes('accepting_opens') ||
+      text.includes('paused') ||
+      text.includes('draining') ||
+      text.includes('not accepting'))
+  ) {
+    return copy.refusedPaused
+  }
+  if (
+    text.includes('below min') ||
+    text.includes('minimum') ||
+    text.includes('too small') ||
+    text.includes('min_loan')
+  ) {
+    return copy.refusedMin
+  }
+  if (
+    text.includes('failed to fetch') ||
+    text.includes('networkerror') ||
+    text.includes('load failed') ||
+    text.includes('timeout') ||
+    text.includes('aborted') ||
+    text.includes('offline') ||
+    text.includes('econnrefused')
+  ) {
+    return copy.refusedOffline
+  }
+  if (text.includes('expired')) return context === 'repay' ? copy.repayExpired : copy.expired
+  // "No verified market maker quote" means no desk answered in time, not a failed check
+  if (/no (verified )?market maker quote/.test(text)) {
+    return context === 'repay' ? copy.repayRefused : copy.refusedNoDesk
+  }
+  if (text.includes('audit') || text.includes('verif') || text.includes('pinned') || text.includes('emulator')) {
+    return copy.refusedAudit
+  }
+  if (context !== 'repay' && (text.includes('spot') || text.includes('price'))) return copy.refusedPrice
+  if (
+    text.includes('quote') ||
+    text.includes('market maker') ||
+    text.includes('desk') ||
+    text.includes('capacity') ||
+    text.includes('liquidity')
+  ) {
+    return context === 'repay' ? copy.repayRefused : copy.refusedNoDesk
+  }
+  return context === 'repay' ? copy.repayRefused : copy.refusedOther
 }
 
 /** What comes back at maturity, in dollars, if Bitcoin closes at this price. */

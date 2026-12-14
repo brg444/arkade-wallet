@@ -8,11 +8,13 @@ import { nclAvailable, nclConfig, normalizeSovereignNetwork } from '../../../../
 import {
   arkAddressToPkScriptHex,
   auditNclSeriesLive,
+  buildDiscoveredNclPosition,
   cancelNclIntentAfterDeadline,
   clearNclExitIntentState,
   executeNclExit,
   executeNclOpen,
   fetchNclSeriesCatalog,
+  reconcileLiveNclPosition,
   redeemNclLongAtMaturity,
   requestBestNclExitQuote,
   requestBestNclOpenPreview,
@@ -30,7 +32,13 @@ import {
   type VerifiedNclExitQuote,
   type VerifiedNclOpenQuote,
 } from '../../../../lib/borrow/ncl'
-import { toNclPositionBase, type NclPositionRecord } from '../../../../lib/borrow/types'
+import { loadNclPositions } from '../../../../lib/borrow/storage'
+import {
+  isNclTerminalStatus,
+  normalizeBorrowPubkey,
+  toNclPositionBase,
+  type NclPositionRecord,
+} from '../../../../lib/borrow/types'
 import { loadUsdcSwaps, removeUnfundedUsdcSwap, saveUsdcSwap, type UsdcSwapRecord } from '../../../../lib/usdc/swaps'
 import { AspContext } from '../../../../providers/asp'
 import { FiatContext } from '../../../../providers/fiat'
@@ -142,16 +150,74 @@ export function useNcl(onOpened?: (id: string) => void) {
       if (next.length > 0) {
         setSelectedSeriesId((prev) => (next.some((e) => e.series.seriesId === prev) ? prev : next[0]!.series.seriesId))
       }
-      if (svcWallet && aspInfo.url && next.length > 0) {
+      if (svcWallet && aspInfo.url) {
         const { offchainAddr } = await getReceivingAddresses(svcWallet)
         if (offchainAddr) {
           const userPkScriptHex = arkAddressToPkScriptHex(offchainAddr)
+          const userPayoutKeyHex = userPkScriptHex.slice(4)
+          const userPkHex = normalizeBorrowPubkey(bytesToHex(await svcWallet.identity.xOnlyPublicKey()))
+          let scanCatalog = next
+          const knownLongAssets = new Set(next.map((e) => e.series.assetIds.longAssetId.toLowerCase()))
+          const walletVtxos = await svcWallet.getVtxos({ withRecoverable: false, withUnrolled: false }).catch(() => [])
+          const hasUnmatchedAsset = walletVtxos.some(
+            (v) =>
+              !v.isSpent &&
+              !v.spentBy &&
+              !v.isUnrolled &&
+              (v.assets ?? []).some(
+                (a) =>
+                  BigInt(a.amount) > BigInt(0) &&
+                  a.assetId.toLowerCase() !== (cfg.pinnedUsdAssetId ?? '') &&
+                  !knownLongAssets.has(a.assetId.toLowerCase()),
+              ),
+          )
+          if (hasUnmatchedAsset) {
+            const withExpired = await fetchNclSeriesCatalog({
+              deskUrls: cfg.deskUrls,
+              pins: {
+                network,
+                serverKeyHex,
+                pinnedEmulatorKeyHex,
+                ...(cfg.pinnedOracles ? { pinnedOracles: cfg.pinnedOracles } : {}),
+                ...(cfg.pinnedBackups ? { pinnedBackups: cfg.pinnedBackups } : {}),
+              },
+              pinnedUsdAssetId: cfg.pinnedUsdAssetId,
+              pinnedUsdDecimals: cfg.pinnedUsdDecimals,
+              includeExpired: true,
+            }).catch(() => ({ entries: next }))
+            scanCatalog = withExpired.entries
+          }
           const scanned = await scanUserNclLongBalances({
             arkServerUrl: aspInfo.url,
             userPkScriptHex,
-            catalog: next,
+            catalog: scanCatalog,
+            wallet: svcWallet,
           })
           setLongBalances(scanned)
+
+          // Seed-only loan recovery: persist any unrecorded live Long token holdings (active or matured)
+          // under `discovered:<seriesId>` so loans reappear cleanly after reinstall or seed restore.
+          if (userPkHex && scanned.size > 0 && recordNclPosition) {
+            const existing = loadNclPositions({ network, walletPubkey: userPkHex })
+            const entryBySeries = new Map(scanCatalog.map((e) => [e.series.seriesId, e]))
+            const nowSec = Math.floor(Date.now() / 1000)
+            for (const [seriesId, balance] of scanned) {
+              if (balance <= BigInt(0)) continue
+              const hasActiveLocal = existing.some((p) => p.seriesId === seriesId && !isNclTerminalStatus(p.status))
+              if (hasActiveLocal) continue
+              const entry = entryBySeries.get(seriesId)
+              if (!entry) continue
+              recordNclPosition(
+                buildDiscoveredNclPosition({
+                  entry,
+                  longBalanceSats: balance,
+                  userPkHex,
+                  userPayoutKeyHex,
+                  nowSec,
+                }),
+              )
+            }
+          }
         }
       }
     } catch (err) {
@@ -169,6 +235,7 @@ export function useNcl(onOpened?: (id: string) => void) {
     pinnedEmulatorKeyHex,
     svcWallet,
     aspInfo.url,
+    recordNclPosition,
   ])
 
   useEffect(() => {
@@ -625,7 +692,7 @@ export function useNcl(onOpened?: (id: string) => void) {
           redeemSettlementCents: res.settlementCents.toString(),
           updatedAt: Math.floor(Date.now() / 1000),
         })
-        toast.success('Matured tokens redeemed')
+        toast.success(res.payoutSats > BigInt(0) ? 'Matured tokens redeemed' : 'Loan settled at maturity')
         void refreshCatalog()
       } catch (err) {
         setActionError(err instanceof Error ? err.message : 'Maturity redemption failed')
@@ -705,9 +772,45 @@ export function useNcl(onOpened?: (id: string) => void) {
     [aspInfo.url, cfg.emulatorUrl, busy, forgetPendingSwap, recordNclPosition, refreshCatalog],
   )
 
+  const checkLoanStatus = useCallback(
+    async (pos: NclPositionRecord) => {
+      if (!aspInfo.url || busy) return
+      setBusy(true)
+      setActionError('')
+      try {
+        const updated = await reconcileLiveNclPosition({
+          position: pos,
+          arkServerUrl: aspInfo.url,
+          markSwapFunded: (swapId, fillTxid) => {
+            const existing = loadUsdcSwaps().find((s) => s.id === swapId)
+            if (!existing || existing.funded) return
+            const next: UsdcSwapRecord = {
+              ...existing,
+              funded: true,
+              arkadeTxid: fillTxid,
+              updatedAt: Date.now(),
+            }
+            saveUsdcSwap(next)
+            recordSwap(next)
+          },
+          onRecord: (rec) => recordNclPosition?.(rec),
+        })
+        if (updated.status === 'open') toast.success('Loan is active')
+        else if (updated.status === 'exited') toast.success('Early repayment settled')
+        void refreshCatalog()
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : 'Status check failed')
+      } finally {
+        setBusy(false)
+      }
+    },
+    [aspInfo.url, busy, recordNclPosition, recordSwap, refreshCatalog],
+  )
+
   return {
     enabled,
     satoraActive,
+    pinnedUsdAssetId: cfg.pinnedUsdAssetId ?? null,
     walletSpotCents,
     entries,
     selectedEntry,
@@ -739,5 +842,6 @@ export function useNcl(onOpened?: (id: string) => void) {
     confirmEarlyExit,
     redeemAtMaturity,
     cancelExpiredIntent,
+    checkLoanStatus,
   }
 }

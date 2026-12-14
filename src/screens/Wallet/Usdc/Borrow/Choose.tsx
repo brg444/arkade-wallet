@@ -17,6 +17,7 @@ import {
   bitcoin,
   capFor,
   dayShort,
+  describeBorrowError,
   dollars,
   durationOptions,
   fill,
@@ -28,7 +29,7 @@ import {
 
 type Ncl = ReturnType<typeof useNcl>
 
-export interface BorrowSelection {
+interface BorrowSelection {
   option: LockOption | null
   /** The same Strike 1 rank, keep-all, for the cap explainer's comparison. */
   uncapped: LockOption | null
@@ -48,15 +49,7 @@ const parseCents = (text: string): bigint | null => {
  * Collateral and upside open a sheet each; the rate and what you repay update in place. Each
  * choice is a standard series in the desks' catalog; the screen only picks one.
  */
-export default function BorrowChoose({
-  ncl,
-  now,
-  onReview,
-}: {
-  ncl: Ncl
-  now: number
-  onReview: (selection: BorrowSelection) => void
-}) {
+export default function BorrowChoose({ ncl, now, onReview }: { ncl: Ncl; now: number; onReview: () => void }) {
   const { balance } = useContext(WalletContext)
   const spendableSats = BigInt(Math.max(0, balance ?? 0))
   const [expiry, setExpiry] = useState<number | null>(null)
@@ -112,6 +105,7 @@ export default function BorrowChoose({
   // What the desks can fill now, when they say: the hint never promises more than that
   const deskMaxCents = option?.entry.maxLoanCents ?? null
   const overDesk = deskMaxCents !== null && loanCents > deskMaxCents
+  const opensPaused = option?.entry.acceptingOpens === false
   const deskLimits = deskMaxCents !== null && (maxFromBalance === null || deskMaxCents < maxFromBalance)
   const aprOf = (opts: LockOption[]) => {
     const o = opts[Math.min(rank, opts.length - 1)]
@@ -139,10 +133,12 @@ export default function BorrowChoose({
       <Button
         label={copy.review}
         loading={ncl.firmLoading}
-        disabled={!option || loanCents <= BigInt(0) || overDesk || !preview || ncl.previewLoading || ncl.busy}
+        disabled={
+          !option || opensPaused || loanCents <= BigInt(0) || overDesk || !preview || ncl.previewLoading || ncl.busy
+        }
         onClick={() => {
           hapticLight()
-          onReview(selection)
+          onReview()
         }}
         testId='borrow-review'
       />
@@ -182,14 +178,18 @@ export default function BorrowChoose({
                       ? ` · ${fill(copy.upTo, { usd: dollars(maxFromBalance, false), btc: bitcoin(spendableSats) })}`
                       : ''}
                 </p>
-                {overDesk ? (
+                {opensPaused ? (
+                  <div data-testid='borrow-paused'>
+                    <ErrorMessage error text={copy.opensPaused} />
+                  </div>
+                ) : overDesk ? (
                   <div data-testid='borrow-over-desk'>
                     <ErrorMessage error text={fill(copy.overDesk, { usd: dollars(deskMaxCents!, false) })} />
                   </div>
                 ) : null}
-                {ncl.previewError && !ncl.previewLoading && option && !overDesk ? (
+                {ncl.previewError && !ncl.previewLoading && option && !overDesk && !opensPaused ? (
                   <div data-testid='borrow-error'>
-                    <ErrorMessage error text={copy.refusedNoDesk} />
+                    <ErrorMessage error text={describeBorrowError(ncl.previewError, 'preview')} />
                   </div>
                 ) : null}
               </section>

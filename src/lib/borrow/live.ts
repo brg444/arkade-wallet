@@ -24,6 +24,7 @@ import {
   RestIndexerProvider,
   setArkPsbtField,
   Transaction,
+  VtxoScript,
   type ArkTxInput,
   type ExtendedVirtualCoin,
   type ExtensionPacket,
@@ -90,6 +91,7 @@ import {
 } from './ncl'
 import { saveNclPosition } from './storage'
 import {
+  nclRepaymentCents,
   normalizeBorrowPubkey,
   toNclPositionBase,
   type NclFundingAttemptedPosition,
@@ -141,6 +143,8 @@ export interface NclCatalogEntry {
   spotCents: number | null
   /** The largest loan any desk advertising this series says it can fill now, when desks report it. */
   maxLoanCents?: bigint | null
+  /** False when every desk advertising this series has paused new opens (e.g. `accepting_opens: false` / draining). */
+  acceptingOpens?: boolean
 }
 
 export interface NclPreviewQuoteSummary {
@@ -179,6 +183,7 @@ interface NclWireCatalogResponse {
   usd_decimals?: number
   spot_cents?: string | null
   draining?: boolean
+  accepting_opens?: boolean
   /** The most this desk can lend on one loan right now (its cap and its float), integer cents. */
   max_loan_cents?: string | null
   series?: NclWireSeriesDescriptor[]
@@ -228,6 +233,7 @@ export const fetchNclSeriesCatalog = async (opts: {
           typeof body.max_loan_cents === 'string' && /^[0-9]{1,15}$/.test(body.max_loan_cents)
             ? BigInt(body.max_loan_cents)
             : null
+        const deskAcceptingOpens = body.accepting_opens !== false && body.draining !== true
 
         for (const wire of body.series ?? []) {
           let verified: BoundNclSeriesClient
@@ -257,6 +263,7 @@ export const fetchNclSeriesCatalog = async (opts: {
               usdDecimals,
               spotCents,
               maxLoanCents,
+              acceptingOpens: deskAcceptingOpens,
             })
           } else {
             if (!existing.deskUrls.includes(deskUrl)) existing.deskUrls.push(deskUrl)
@@ -266,6 +273,7 @@ export const fetchNclSeriesCatalog = async (opts: {
             if (maxLoanCents !== null && (existing.maxLoanCents ?? BigInt(-1)) < maxLoanCents) {
               existing.maxLoanCents = maxLoanCents
             }
+            if (deskAcceptingOpens) existing.acceptingOpens = true
             if (!existing.usdAssetId && usdAssetId) {
               existing.usdAssetId = usdAssetId
               existing.usdDecimals = usdDecimals
@@ -431,7 +439,8 @@ export const requestBestNclOpenPreview = async (opts: {
         })
         const body = (await res.json().catch(() => ({}))) as NclWireOpenQuote & { error?: string }
         if (!res.ok) {
-          errors.push({ deskUrl, error: body.error ?? `HTTP ${res.status}` })
+          const msg = body.error ? (res.status === 409 ? `HTTP 409: ${body.error}` : body.error) : `HTTP ${res.status}`
+          errors.push({ deskUrl, error: msg })
           return
         }
         valid.push({
@@ -530,7 +539,8 @@ export const requestBestNclOpenQuote = async (opts: {
         })
         const body = (await res.json().catch(() => ({}))) as NclWireOpenQuote & { error?: string }
         if (!res.ok) {
-          errors.push({ deskUrl, error: body.error ?? `HTTP ${res.status}` })
+          const msg = body.error ? (res.status === 409 ? `HTTP 409: ${body.error}` : body.error) : `HTTP ${res.status}`
+          errors.push({ deskUrl, error: msg })
           return
         }
         const verified = bindAndVerifyNclOpenQuote({
@@ -620,7 +630,8 @@ export const requestBestNclExitQuote = async (opts: {
         })
         const body = (await res.json().catch(() => ({}))) as NclWireExitQuote & { error?: string }
         if (!res.ok) {
-          errors.push({ deskUrl, error: body.error ?? `HTTP ${res.status}` })
+          const msg = body.error ? (res.status === 409 ? `HTTP 409: ${body.error}` : body.error) : `HTTP ${res.status}`
+          errors.push({ deskUrl, error: msg })
           return
         }
         if (opts.preview) {
@@ -1149,22 +1160,32 @@ const buildNclCovenantV3 = (input: {
   return { arkTx, checkpoints, signIndexes }
 }
 
-const fetchPrevTxMap = async (
-  indexer: RestIndexerProvider,
+const fetchPrevTxDetailsMap = async (
+  indexer: Pick<RestIndexerProvider, 'getVirtualTxs'>,
   txids: readonly string[],
-): Promise<Map<string, Uint8Array>> => {
+): Promise<Map<string, { bytes: Uint8Array; tx: Transaction }>> => {
   const unique = [...new Set(txids)]
-  const out = new Map<string, Uint8Array>()
+  const out = new Map<string, { bytes: Uint8Array; tx: Transaction }>()
   if (unique.length === 0) return out
   const res = await indexer.getVirtualTxs(unique)
   for (const raw of res.txs ?? []) {
     try {
       const tx = Transaction.fromPSBT(base64.decode(raw))
-      out.set(tx.id.toLowerCase(), tx.toBytes(true, true))
+      out.set(tx.id.toLowerCase(), { bytes: tx.toBytes(true, true), tx })
     } catch {
       continue
     }
   }
+  return out
+}
+
+const fetchPrevTxMap = async (
+  indexer: Pick<RestIndexerProvider, 'getVirtualTxs'>,
+  txids: readonly string[],
+): Promise<Map<string, Uint8Array>> => {
+  const details = await fetchPrevTxDetailsMap(indexer, txids)
+  const out = new Map<string, Uint8Array>()
+  for (const [txid, entry] of details) out.set(txid, entry.bytes)
   return out
 }
 
@@ -1377,17 +1398,106 @@ export const fetchNclQuorumFixingLive = async (opts: {
   return { quorum: selectNclQuorumFixing(fixings, opts.expectedOracles), fixings }
 }
 
+const bytesEqual = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((v, idx) => v === b[idx])
+
+const verifyTapTreeMatchesOutput = (
+  expectedPkScript: Uint8Array,
+  tapTree: Uint8Array,
+  tapLeafScript: ArkTxInput['tapLeafScript'],
+): boolean => {
+  try {
+    const decoded = VtxoScript.decode(tapTree)
+    if (!bytesEqual(decoded.pkScript, expectedPkScript)) return false
+    const [cb, leafScript] = tapLeafScript
+    return decoded.leaves.some(
+      ([decodedCb, candidateScript]) =>
+        bytesEqual(candidateScript, leafScript) &&
+        decodedCb.version === cb.version &&
+        bytesEqual(decodedCb.internalKey, cb.internalKey) &&
+        decodedCb.merklePath.length === cb.merklePath.length &&
+        decodedCb.merklePath.every((hash, i) => bytesEqual(hash, cb.merklePath[i]!)),
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Resolve and cryptographically verify the Taproot spending script (`forfeit` leaf + `tapTree`)
+ * for a user's Long token VTXO against the coin's actual `prevTx` output script.
+ *
+ * Supports both 3-leaf `DelegateVtxo.Script` (the wallet's default mode) and 2-leaf
+ * `DefaultVtxo.Script` (and any rotated HD wallet address) by preferring the wallet's own
+ * annotated VTXO script metadata, falling back to `DefaultVtxo.Script` with the operator's live
+ * `unilateralExitDelay` only when byte-verified against `expectedPkScript`. Fails closed otherwise.
+ */
+export const resolveNclLongCoinSpendingScript = (opts: {
+  expectedPkScript: Uint8Array
+  walletCoin?: Pick<ExtendedVirtualCoin, 'forfeitTapLeafScript' | 'tapTree'>
+  knownScriptByPkScript?: ReadonlyMap<string, { tapLeafScript: ArkTxInput['tapLeafScript']; tapTree: Uint8Array }>
+  userPkHex: string
+  serverKey: Uint8Array
+  exitDelays: readonly bigint[]
+}): { tapLeafScript: ArkTxInput['tapLeafScript']; tapTree: Uint8Array } => {
+  if (
+    opts.walletCoin?.forfeitTapLeafScript &&
+    opts.walletCoin?.tapTree &&
+    verifyTapTreeMatchesOutput(opts.expectedPkScript, opts.walletCoin.tapTree, opts.walletCoin.forfeitTapLeafScript)
+  ) {
+    return {
+      tapLeafScript: opts.walletCoin.forfeitTapLeafScript,
+      tapTree: opts.walletCoin.tapTree,
+    }
+  }
+
+  const expectedHex = bytesToHex(opts.expectedPkScript).toLowerCase()
+  const known = opts.knownScriptByPkScript?.get(expectedHex)
+  if (known && verifyTapTreeMatchesOutput(opts.expectedPkScript, known.tapTree, known.tapLeafScript)) {
+    return known
+  }
+
+  const xOnlyServer = opts.serverKey.length === 33 ? opts.serverKey.subarray(1) : opts.serverKey
+  const seenDelays = new Set<bigint>()
+  for (const delay of opts.exitDelays) {
+    if (delay <= BigInt(0) || seenDelays.has(delay)) continue
+    seenDelays.add(delay)
+    try {
+      const candidate = new DefaultVtxo.Script({
+        pubKey: hexToBytes(opts.userPkHex),
+        serverPubKey: xOnlyServer,
+        csvTimelock: { value: delay, type: 'seconds' },
+      })
+      const tapTree = candidate.encode()
+      const tapLeafScript = candidate.forfeit()
+      if (verifyTapTreeMatchesOutput(opts.expectedPkScript, tapTree, tapLeafScript)) {
+        return { tapLeafScript, tapTree }
+      }
+    } catch {
+      continue
+    }
+  }
+
+  throw new Error('Cannot verify Taproot spending script for Long token VTXO; refresh your wallet and try again.')
+}
+
 /**
  * Permissionless post-maturity 2-of-3 quorum redemption (`NclVaultV1.redeemLong`):
  * burns the user's Long tokens for a matured series and delivers pro-rata pure BTC straight to the user's Arkade wallet.
+ *
+ * When the verified 2-of-3 oracle fixing settles at or below Strike 1 (`payoutSats === 0`), returns
+ * cleanly with `{ txid: '', payoutSats: 0n, settlementCents }` so the UI can mark the loan settled.
  */
 export const redeemNclLongAtMaturity = async (opts: {
   arkServerUrl: string
   emulatorUrl: string
-  svcWallet: ServiceWorkerWallet
+  svcWallet: Pick<ServiceWorkerWallet, 'identity'> & Partial<Pick<ServiceWorkerWallet, 'getVtxos' | 'getAddress'>>
   position: NclPositionRecord
   oracleUrls: readonly [string | undefined, string | undefined, string | undefined]
   fetchFn?: FetchLike
+  arkProvider?: Pick<RestArkProvider, 'getInfo' | 'finalizeTx'>
+  indexerProvider?: Pick<RestIndexerProvider, 'getVtxos' | 'getVirtualTxs'>
+  emulatorProvider?: Pick<RestEmulatorProvider, 'getInfo' | 'submitTx'>
+  emulatorPubkeyOverride?: string
 }): Promise<{ txid: string; payoutSats: bigint; settlementCents: bigint }> => {
   assertV1ProgramVersion(opts.position.programVersion)
   const { quorum } = await fetchNclQuorumFixingLive({
@@ -1400,12 +1510,17 @@ export const redeemNclLongAtMaturity = async (opts: {
     throw new Error('2-of-3 oracle fixing quorum is not yet available for this maturity')
   }
 
-  const ark = new RestArkProvider(opts.arkServerUrl)
-  const indexer = new RestIndexerProvider(opts.arkServerUrl)
-  const emulator = new RestEmulatorProvider(opts.emulatorUrl)
+  const strike1 = BigInt(opts.position.strike1Cents)
+  if (quorum.fixing.cents <= strike1) {
+    return { txid: '', payoutSats: BigInt(0), settlementCents: quorum.fixing.cents }
+  }
+
+  const ark = opts.arkProvider ?? new RestArkProvider(opts.arkServerUrl)
+  const indexer = opts.indexerProvider ?? new RestIndexerProvider(opts.arkServerUrl)
+  const emulator = opts.emulatorProvider ?? new RestEmulatorProvider(opts.emulatorUrl)
   const [arkInfo, emuInfo] = await Promise.all([ark.getInfo(), emulator.getInfo()])
 
-  const pinnedEmulatorHex = resolvePinnedEmulatorPubkeyHex(opts.position.network)
+  const pinnedEmulatorHex = resolvePinnedEmulatorPubkeyHex(opts.position.network, opts.emulatorPubkeyOverride)
   if (!pinnedEmulatorHex || emuInfo.signerPubkey.toLowerCase() !== pinnedEmulatorHex) {
     throw new Error('Emulator key does not match wallet pin')
   }
@@ -1415,7 +1530,7 @@ export const redeemNclLongAtMaturity = async (opts: {
 
   const boundSeries = bindNclSeriesClient({
     network: opts.position.network,
-    strike1: BigInt(opts.position.strike1Cents),
+    strike1,
     strike2: BigInt(opts.position.strike2Cents),
     expiry: BigInt(opts.position.expiry),
     laneCount: opts.position.bindTxids.length || 1,
@@ -1432,26 +1547,81 @@ export const redeemNclLongAtMaturity = async (opts: {
     emulatorKey,
   })
 
-  // Find user's spendable Long token VTXOs.
+  // Find user's spendable Long token VTXOs from BOTH wallet-annotated VTXOs (covers 3-leaf DelegateVtxo,
+  // 2-leaf DefaultVtxo, and rotated HD addresses) and the indexer at `userPkScriptHex`.
   const userPkScriptHex = `5120${opts.position.userPayoutKeyHex}`
-  const [vaultPage, userPage] = await Promise.all([
+  const longAssetLower = opts.position.longAssetId.toLowerCase()
+  const [vaultPage, userPage, walletVtxos] = await Promise.all([
     indexer.getVtxos({ scripts: [bytesToHex(boundSeries.vaultPkScript)], spendableOnly: true }),
     indexer.getVtxos({ scripts: [userPkScriptHex], spendableOnly: true }),
+    typeof opts.svcWallet.getVtxos === 'function'
+      ? opts.svcWallet
+          .getVtxos({ withRecoverable: false, withUnrolled: false })
+          .catch(() => [] as ExtendedVirtualCoin[])
+      : Promise.resolve([] as ExtendedVirtualCoin[]),
   ])
-  const longCoins = (userPage.vtxos ?? []).filter(
-    (c) =>
-      !c.isSpent &&
-      !c.spentBy &&
-      !c.isUnrolled &&
-      c.assets?.length === 1 &&
-      c.assets[0]!.assetId.toLowerCase() === opts.position.longAssetId.toLowerCase() &&
-      BigInt(c.assets[0]!.amount) > BigInt(0),
-  )
+
+  const walletCoinByOutpoint = new Map<string, ExtendedVirtualCoin>()
+  const knownScriptByPkScript = new Map<string, { tapLeafScript: ArkTxInput['tapLeafScript']; tapTree: Uint8Array }>()
+  for (const v of walletVtxos) {
+    if (isVtxoSpent(v) || v.isSwept || v.isUnrolled) continue
+    walletCoinByOutpoint.set(`${v.txid.toLowerCase()}:${v.vout}`, v)
+    if (v.forfeitTapLeafScript && v.tapTree) {
+      try {
+        const pkHex = bytesToHex(VtxoScript.decode(v.tapTree).pkScript).toLowerCase()
+        if (!knownScriptByPkScript.has(pkHex)) {
+          knownScriptByPkScript.set(pkHex, { tapLeafScript: v.forfeitTapLeafScript, tapTree: v.tapTree })
+        }
+      } catch {
+        // ignore malformed wallet tapTree entries
+      }
+    }
+  }
+
+  type SpendableLongCoin = {
+    txid: string
+    vout: number
+    value: number
+    longAmount: bigint
+    walletCoin?: ExtendedVirtualCoin
+  }
+  const longCoinMap = new Map<string, SpendableLongCoin>()
+  for (const v of walletVtxos) {
+    if (isVtxoSpent(v) || v.isSwept || v.isUnrolled) continue
+    if (v.assets?.length !== 1) continue
+    const a = v.assets[0]!
+    if (a.assetId.toLowerCase() !== longAssetLower || BigInt(a.amount) <= BigInt(0)) continue
+    longCoinMap.set(`${v.txid.toLowerCase()}:${v.vout}`, {
+      txid: v.txid,
+      vout: v.vout,
+      value: v.value,
+      longAmount: BigInt(a.amount),
+      walletCoin: v,
+    })
+  }
+  for (const c of userPage.vtxos ?? []) {
+    if (c.isSpent || c.spentBy || c.isUnrolled) continue
+    if (c.assets?.length !== 1) continue
+    const a = c.assets[0]!
+    if (a.assetId.toLowerCase() !== longAssetLower || BigInt(a.amount) <= BigInt(0)) continue
+    const key = `${c.txid.toLowerCase()}:${c.vout}`
+    if (!longCoinMap.has(key)) {
+      longCoinMap.set(key, {
+        txid: c.txid,
+        vout: c.vout,
+        value: c.value,
+        longAmount: BigInt(a.amount),
+        walletCoin: walletCoinByOutpoint.get(key),
+      })
+    }
+  }
+
+  const longCoins = [...longCoinMap.values()]
   if (longCoins.length === 0) throw new Error('No spendable Long tokens found for this series')
-  const burnQty = longCoins.reduce((s, c) => s + BigInt(c.assets![0]!.amount), BigInt(0))
+  const burnQty = longCoins.reduce((s, c) => s + c.longAmount, BigInt(0))
   const payoutSats = nclLongPayoff(burnQty, boundSeries.strike1, boundSeries.strike2, quorum.fixing.cents)
   if (payoutSats <= BigInt(0)) {
-    throw new Error('Settlement price ended at or below the strike; no BTC comes back (you keep the dollars).')
+    return { txid: '', payoutSats: BigInt(0), settlementCents: quorum.fixing.cents }
   }
 
   const vaultCoins = (vaultPage.vtxos ?? [])
@@ -1467,8 +1637,8 @@ export const redeemNclLongAtMaturity = async (opts: {
   const vaultCoin = vaultCoins[0]
   if (!vaultCoin) throw new Error('No vault coin large enough to satisfy redemption; wait for pool merge')
 
-  const prevMap = await fetchPrevTxMap(indexer, [vaultCoin.txid, ...longCoins.map((c) => c.txid)])
-  const vaultPrev = prevMap.get(vaultCoin.txid.toLowerCase())
+  const prevDetails = await fetchPrevTxDetailsMap(indexer, [vaultCoin.txid, ...longCoins.map((c) => c.txid)])
+  const vaultPrev = prevDetails.get(vaultCoin.txid.toLowerCase())
   if (!vaultPrev) throw new Error('Failed to load vault previous transaction')
 
   const rem = BigInt(vaultCoin.value) - payoutSats
@@ -1478,20 +1648,53 @@ export const redeemNclLongAtMaturity = async (opts: {
   const recipientSats = payoutSats + tokenSatsIn - vaultTopUp
   if (recipientSats < NCL_DUST_SATS) throw new Error('Redemption output below dust')
 
-  const userVtxoScript = new DefaultVtxo.Script({
-    pubKey: hexToBytes(opts.position.userPkHex),
-    serverPubKey: serverKey.length === 33 ? serverKey.subarray(1) : serverKey,
-    csvTimelock: { value: BigInt(opts.position.exitDelay), type: 'seconds' },
+  let recipientScript = hexToBytes(userPkScriptHex)
+  if (typeof opts.svcWallet.getAddress === 'function') {
+    try {
+      const liveAddr = await opts.svcWallet.getAddress()
+      if (liveAddr) recipientScript = ArkAddress.decode(liveAddr).pkScript
+    } catch {
+      // fall back to recorded userPayoutKeyHex script
+    }
+  }
+
+  const candidateExitDelays: bigint[] = [
+    ...(arkInfo.unilateralExitDelay && arkInfo.unilateralExitDelay > BigInt(0) ? [arkInfo.unilateralExitDelay] : []),
+    BigInt(opts.position.exitDelay),
+  ]
+  const resolvedLongSpends = longCoins.map((c) => {
+    const prev = prevDetails.get(c.txid.toLowerCase())
+    if (!prev) throw new Error(`Missing prevTx for Long coin ${c.txid}`)
+    const prevOut = prev.tx.getOutput(c.vout)
+    if (!prevOut?.script) throw new Error(`Missing output script for Long coin ${c.txid}:${c.vout}`)
+    const resolved = resolveNclLongCoinSpendingScript({
+      expectedPkScript: prevOut.script,
+      walletCoin: c.walletCoin,
+      knownScriptByPkScript,
+      userPkHex: opts.position.userPkHex,
+      serverKey,
+      exitDelays: candidateExitDelays,
+    })
+    return {
+      kind: 'signed' as const,
+      txid: c.txid,
+      vout: c.vout,
+      value: BigInt(c.value),
+      prevTx: prev.bytes,
+      tapLeafScript: resolved.tapLeafScript,
+      tapTree: resolved.tapTree,
+    }
   })
+
   const outputs: { script: Uint8Array; amount: bigint }[] = [
     ...(vaultOutSats > BigInt(0) ? [{ script: boundSeries.vaultPkScript, amount: vaultOutSats }] : []),
-    { script: hexToBytes(userPkScriptHex), amount: recipientSats },
+    { script: recipientScript, amount: recipientSats },
   ]
   const assetPacket = Packet.create([
     AssetGroup.create(
       AssetId.fromString(opts.position.longAssetId),
       null,
-      longCoins.map((c, idx) => AssetInput.create(1 + idx, BigInt(c.assets![0]!.amount))),
+      longCoins.map((c, idx) => AssetInput.create(1 + idx, c.longAmount)),
       [],
       [],
     ),
@@ -1518,21 +1721,9 @@ export const redeemNclLongAtMaturity = async (opts: {
         txid: vaultCoin.txid,
         vout: vaultCoin.vout,
         value: BigInt(vaultCoin.value),
-        prevTx: vaultPrev,
+        prevTx: vaultPrev.bytes,
       },
-      ...longCoins.map((c) => {
-        const prev = prevMap.get(c.txid.toLowerCase())
-        if (!prev) throw new Error(`Missing prevTx for Long coin ${c.txid}`)
-        return {
-          kind: 'signed' as const,
-          txid: c.txid,
-          vout: c.vout,
-          value: BigInt(c.value),
-          prevTx: prev,
-          tapLeafScript: userVtxoScript.forfeit(),
-          tapTree: userVtxoScript.encode(),
-        }
-      }),
+      ...resolvedLongSpends,
     ],
     outputs,
     packets: [assetPacket],
@@ -1551,10 +1742,15 @@ export const redeemNclLongAtMaturity = async (opts: {
   )
   const txid = Transaction.fromPSBT(base64.decode(emuRes.signedArkTx)).id
   if (emuRes.signedCheckpointTxs?.length) {
+    const userXOnlyHex = bytesToHex(await opts.svcWallet.identity.xOnlyPublicKey()).toLowerCase()
     const finalCheckpoints = await Promise.all(
       emuRes.signedCheckpointTxs.map(async (rawCp, idx) => {
         if (!signIndexes.includes(idx)) return rawCp
         const cpTx = Transaction.fromPSBT(base64.decode(rawCp))
+        const alreadySignedByUser = (cpTx.getInput(0).tapScriptSig ?? []).some(
+          ([{ pubKey }]) => bytesToHex(pubKey).toLowerCase() === userXOnlyHex,
+        )
+        if (alreadySignedByUser) return rawCp
         const signed = await opts.svcWallet.identity.sign(cpTx, [0])
         return base64.encode(signed.toPSBT())
       }),
@@ -1565,13 +1761,81 @@ export const redeemNclLongAtMaturity = async (opts: {
 }
 
 /**
+ * Reconstruct a local `discovered:<seriesId>` open position from verified catalog metadata
+ * and live spendable Long token VTXOs so seed-only restores & reinstalls recover active/matured loans.
+ */
+export const buildDiscoveredNclPosition = (opts: {
+  entry: NclCatalogEntry
+  longBalanceSats: bigint
+  userPkHex: string
+  userPayoutKeyHex: string
+  nowSec?: number
+}): NclOpenPosition => {
+  const { entry, longBalanceSats } = opts
+  const { series } = entry
+  assertV1ProgramVersion(series.programVersion, { requireExplicit: true })
+  const nowSec = opts.nowSec ?? Math.floor(Date.now() / 1000)
+  const normalizedPk = normalizeBorrowPubkey(opts.userPkHex)
+  const payoutKey = normalizeBorrowPubkey(opts.userPayoutKeyHex) || normalizedPk
+  const estimatedLoanCents = entry.bestIndicative
+    ? (longBalanceSats * entry.bestIndicative.advanceCentsPerBtc) / BigInt(100_000_000)
+    : nclRepaymentCents(longBalanceSats, series.strike1)
+  const createdAt = Math.min(nowSec, Math.max(0, Number(series.expiry) - 86_400))
+  return {
+    id: `discovered:${series.seriesId}`,
+    programVersion: series.programVersion,
+    network: series.network,
+    walletPubkey: normalizedPk,
+    seriesId: series.seriesId,
+    symbol: series.symbol,
+    deskUrl: entry.bestIndicative?.bestDeskUrl ?? entry.deskUrls[0] ?? '',
+    mmId: 'discovered',
+    payoutRail: entry.usdAssetId ? 'usd' : 'btc',
+    strike1Cents: series.strike1.toString(),
+    strike2Cents: series.strike2.toString(),
+    expiry: Number(series.expiry),
+    longAssetId: series.assetIds.longAssetId,
+    shortAssetId: series.assetIds.shortAssetId,
+    controlAssetId: series.assetIds.controlAssetId,
+    vaultAddress: series.vaultAddress,
+    mintAddress: series.mintAddress,
+    genesisTxid: series.genesisTxid,
+    placeholderBurnTxid: series.placeholderBurnTxid,
+    bindTxids: series.bindTxids,
+    genesisVaultPkScriptHex: series.genesisVaultPkScriptHex,
+    oracles: series.oracles,
+    backupPkA: series.backupPkA,
+    backupPkB: series.backupPkB,
+    emergencyDelay: Number(series.emergencyDelay),
+    loanAmountCents: (estimatedLoanCents > BigInt(0) ? estimatedLoanCents : BigInt(1)).toString(),
+    btcNotionalSats: longBalanceSats.toString(),
+    payoutAmount: '0',
+    payoutAssetId: entry.usdAssetId,
+    payoutPkScriptHex: `5120${payoutKey}`,
+    userPkHex: normalizedPk,
+    userPayoutKeyHex: payoutKey,
+    intentAddress: series.vaultAddress,
+    intentPkScriptHex: bytesToHex(series.vaultPkScript),
+    deadline: createdAt,
+    exitDelay: 12_800,
+    status: 'open',
+    discovered: true,
+    createdAt,
+    updatedAt: nowSec,
+  }
+}
+
+/**
  * Scan user's spendable Arkade VTXOs for live NCL Long token balances per seriesId.
- * Allows seed-only recovery of fungible Long holdings even without localStorage history.
+ * Combines wallet-annotated VTXOs (covering DelegateVtxo + rotated HD addresses) with the
+ * indexer query at `userPkScriptHex` so seed-only recovery never misses Long holdings.
  */
 export const scanUserNclLongBalances = async (opts: {
   arkServerUrl: string
   userPkScriptHex: string
   catalog: readonly NclCatalogEntry[]
+  wallet?: Pick<ServiceWorkerWallet, 'getVtxos'>
+  indexerProvider?: Pick<RestIndexerProvider, 'getVtxos'>
 }): Promise<Map<string, bigint>> => {
   const balances = new Map<string, bigint>()
   if (opts.catalog.length === 0) return balances
@@ -1579,15 +1843,36 @@ export const scanUserNclLongBalances = async (opts: {
   for (const entry of opts.catalog) {
     assetToSeries.set(entry.series.assetIds.longAssetId.toLowerCase(), entry.series.seriesId)
   }
-  const indexer = new RestIndexerProvider(opts.arkServerUrl)
+  const seenOutpoints = new Set<string>()
+  const addCoin = (
+    txid: string,
+    vout: number,
+    assets: readonly { assetId: string; amount: number | string | bigint }[] | undefined,
+  ) => {
+    const key = `${txid.toLowerCase()}:${vout}`
+    if (seenOutpoints.has(key)) return
+    seenOutpoints.add(key)
+    for (const a of assets ?? []) {
+      const seriesId = assetToSeries.get(a.assetId.toLowerCase())
+      if (!seriesId) continue
+      const amount = BigInt(a.amount)
+      if (amount > BigInt(0)) balances.set(seriesId, (balances.get(seriesId) ?? BigInt(0)) + amount)
+    }
+  }
+  if (opts.wallet) {
+    const walletVtxos = await opts.wallet
+      .getVtxos({ withRecoverable: false, withUnrolled: false })
+      .catch(() => [] as ExtendedVirtualCoin[])
+    for (const v of walletVtxos) {
+      if (isVtxoSpent(v) || v.isSwept || v.isUnrolled) continue
+      addCoin(v.txid, v.vout, v.assets)
+    }
+  }
+  const indexer = opts.indexerProvider ?? new RestIndexerProvider(opts.arkServerUrl)
   const page = await indexer.getVtxos({ scripts: [opts.userPkScriptHex.toLowerCase()], spendableOnly: true })
   for (const v of page.vtxos ?? []) {
     if (v.isSpent || v.spentBy || v.isUnrolled) continue
-    for (const a of v.assets ?? []) {
-      const seriesId = assetToSeries.get(a.assetId.toLowerCase())
-      if (!seriesId) continue
-      balances.set(seriesId, (balances.get(seriesId) ?? BigInt(0)) + BigInt(a.amount))
-    }
+    addCoin(v.txid, v.vout, v.assets)
   }
   return balances
 }

@@ -7,27 +7,13 @@ import Glyph from '../../../../icons/Glyph'
 import { hapticLight } from '../../../../lib/haptics'
 import type { useNcl } from './useNcl'
 import { copy } from './copy'
-import { bitcoin, dayLong, dollars, fill, percent } from './model'
+import { bitcoin, countdownClock, dayLong, describeBorrowError, dollars, fill, percent } from './model'
 import './Borrow.css'
 
 type Ncl = ReturnType<typeof useNcl>
 
-const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
-
 /** What stopped the firm rate, in the borrower's words: what happened, that nothing was sent, what to do. */
-export const refusal = (raw: string) => {
-  const text = raw.toLowerCase()
-  if (text.includes('unlock your usd account')) return raw
-  if (text.includes('satora')) return raw
-  if (text.includes('expired')) return copy.expired
-  // "No verified market maker quote" means no desk answered in time, not a failed check
-  if (/no (verified )?market maker quote/.test(text)) return copy.refusedNoDesk
-  if (text.includes('audit') || text.includes('verif') || text.includes('pinned') || text.includes('emulator'))
-    return copy.refusedAudit
-  if (text.includes('spot') || text.includes('price')) return copy.refusedPrice
-  if (text.includes('quote') || text.includes('market maker') || text.includes('desk')) return copy.refusedNoDesk
-  return copy.refusedOther
-}
+export const refusal = (raw: string) => describeBorrowError(raw, 'firm')
 
 /**
  * Review loan: the firm rate the wallet verified, held for a short while, with every term, the
@@ -126,7 +112,11 @@ export default function BorrowReview({
     ) : (
       <Button
         label={
-          busy ? copy.opening : quote ? fill(copy.borrow, { usd: dollars(quote.loanAmountCents, false) }) : copy.review
+          busy
+            ? copy.opening
+            : quote
+              ? fill(copy.borrow, { usd: dollars(receivedCents, conversionFeeCents > BigInt(0)) })
+              : copy.review
         }
         loading={busy}
         disabled={state !== 'held' || !understood}
@@ -167,7 +157,7 @@ export default function BorrowReview({
                   {copy.noLiquidations}
                 </span>
                 <span className='advance-review__chip cx-num'>
-                  {fill(copy.rateHeld, { clock: clock(secondsLeft) })}
+                  {fill(copy.rateHeld, { clock: countdownClock(secondsLeft) })}
                 </span>
               </span>
             </section>

@@ -1,6 +1,5 @@
 /** Borrow dollars copy, English only like the other contract features. */
 export const copy = {
-  title: 'Borrow dollars',
   amountLabel: 'How much do you want to borrow?',
   toBorrow: 'to borrow',
   upTo: 'up to {usd} with your {btc}',
@@ -24,9 +23,7 @@ export const copy = {
   endsAt: 'If Bitcoin ends at',
   capped: 'Capped',
   givenToDesk: 'Goes to the desk',
-  allUpsideNote: 'Keep full Bitcoin exposure.',
   capRise: 'Cap +{pct}%',
-  capNote: 'You give up gains above {price}.',
   capAt: 'Cap at {price}',
   lock: 'Collateral',
   covers: 'Covers a fall to {price}',
@@ -64,9 +61,14 @@ export const copy = {
   expired: 'This rate is no longer held. Get a fresh one.',
   freshRate: 'Get a fresh rate',
   refusedNoDesk: 'No desk can lend this amount right now. Nothing was sent. Try a smaller amount or another duration.',
+  refusedPaused:
+    'New loans are temporarily paused while desks rebalance. Your existing loans and repayments keep working normally.',
+  refusedMin: 'This amount is below the minimum loan size. Try a larger amount.',
+  refusedOffline: 'Couldn’t reach the lending desk. Check your connection and try again.',
   refusedPrice: 'The desk’s Bitcoin price is too far from the wallet’s. Nothing was sent. Try again in a moment.',
   refusedAudit: 'The wallet couldn’t verify this loan’s contract, so it stopped. Nothing was sent.',
   refusedOther: 'The wallet couldn’t get a firm rate. Nothing was sent. Try again in a moment.',
+  opensPaused: 'New loans are temporarily paused. Your existing loans and repayments keep working normally.',
 
   safeTitle: 'Is this safe?',
   safeLiquidatedQ: 'Can my Bitcoin be liquidated?',
@@ -106,7 +108,12 @@ export const copy = {
   actionWord: 'Action needed',
   actionOpenDetail: 'The desk didn’t open the loan in time. Get your locked Bitcoin back.',
   actionRepayDetail: 'The repayment didn’t go through in time. Restore your loan, then try again.',
-  actionOther: 'The wallet couldn’t confirm this loan. Check again in a moment.',
+  actionOpenWait:
+    'Waiting to confirm with the desk. If it doesn’t go through, you can get your Bitcoin back in {clock}.',
+  actionRepayWait: 'Waiting to confirm your repayment. If it doesn’t go through, you can restore your loan in {clock}.',
+  actionOther: 'The wallet couldn’t confirm this loan. Check status to refresh from the desk.',
+  checkStatus: 'Check status',
+  checkingStatus: 'Checking status…',
   getBitcoinBack: 'Get your Bitcoin back',
   restoreLoan: 'Restore your loan',
   returnedWord: 'Returned, your Bitcoin came back',

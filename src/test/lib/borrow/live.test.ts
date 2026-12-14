@@ -1,6 +1,17 @@
-import { ArkAddress, asset, Extension, Transaction } from '@arkade-os/sdk'
+import {
+  ArkAddress,
+  asset,
+  CSVMultisigTapscript,
+  DefaultVtxo,
+  DelegateVtxo,
+  Extension,
+  SingleKey,
+  Transaction,
+  VtxoScript,
+} from '@arkade-os/sdk'
 import { schnorr, secp256k1 } from '@noble/curves/secp256k1.js'
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
+import { base64 } from '@scure/base'
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   bindAndVerifyNclExitQuote,
@@ -33,12 +44,15 @@ import {
   type NclWireSeriesDescriptor,
 } from '../../../lib/borrow/ncl'
 import {
+  buildDiscoveredNclPosition,
   executeNclExit,
   fetchNclSeriesCatalog,
   isDefiniteNclPreSendError,
   reconcileLiveNclPosition,
+  redeemNclLongAtMaturity,
   requestBestNclExitQuote,
   requestBestNclOpenQuote,
+  scanUserNclLongBalances,
 } from '../../../lib/borrow/live'
 import { clearNclPositions, loadNclPositions, NCL_POSITIONS_KEY, saveNclPosition } from '../../../lib/borrow/storage'
 import { NATIVE_SERIES_PROGRAM_VERSION, NCL_V1_PROGRAM_VERSION, type NclPositionBase } from '../../../lib/borrow/types'
@@ -1349,5 +1363,445 @@ describe('NCL V1 wallet verifier, multi-MM ranking, 2-of-3 quorum & storage', ()
     })
     expect(healed.status).toBe('open')
     expect('exitQuoteId' in healed).toBe(false)
+  })
+
+  it('redeems matured Long tokens with exact Taproot scripts & witnesses for both DelegateVtxo and DefaultVtxo, fails closed on mismatch, and handles 0-payout maturity cleanly', async () => {
+    const userPriv = privKey(10)
+    const userIdentity = SingleKey.fromHex(bytesToHex(userPriv))
+    const userXOnly = await userIdentity.xOnlyPublicKey()
+    const userXOnlyHex = bytesToHex(userXOnly).toLowerCase()
+    const delegatePubKey = xOnlyPub(55)
+    const serverXOnly = SERVER_KEY
+
+    // Build a real 2-of-3 quorum fixing from the recorded DIA print (~$58,728.26 BTC/USD).
+    const settlementCents = diaCentsOf(RECORDED_DIA.price)
+    const fixDigest = btcUsdFixDigest({
+      expiry: BigInt(RECORDED_DIA.expiry),
+      cents: settlementCents,
+      time: BigInt(RECORDED_DIA.time),
+    })
+    const makeOraclePayload = (key: Uint8Array, pkHex: string) => ({
+      expiry: RECORDED_DIA.expiry,
+      price: settlementCents.toString(),
+      time: RECORDED_DIA.time,
+      raw: RECORDED_DIA.price.toString(),
+      nonce: RECORDED_DIA.nonce.toString(),
+      intentExpiry: RECORDED_DIA.intentExpiry,
+      sig: RECORDED_DIA.sig,
+      oracleSig: bytesToHex(schnorr.sign(fixDigest, key)),
+      oraclePk: pkHex,
+    })
+    const oracleFetch = async (input: string | URL) => {
+      const url = String(input)
+      if (url.startsWith('https://oracle-a.test')) {
+        return new Response(JSON.stringify(makeOraclePayload(ORACLE_A_KEY, ORACLE_A_HEX)), { status: 200 })
+      }
+      if (url.startsWith('https://oracle-b.test')) {
+        return new Response(JSON.stringify(makeOraclePayload(ORACLE_B_KEY, ORACLE_B_HEX)), { status: 200 })
+      }
+      return new Response('{}', { status: 503 })
+    }
+
+    const checkpointTapscript = CSVMultisigTapscript.encode({
+      pubkeys: [serverXOnly],
+      timelock: { value: BigInt(12_800), type: 'seconds' },
+    }).script
+
+    const buildSeriesAndPos = (
+      strike1: bigint,
+      userScript: VtxoScript,
+    ): { series: ReturnType<typeof bindNclSeriesClient>; pos: NclPositionRecord } => {
+      const series = bindNclSeriesClient({
+        network: 'mutinynet',
+        strike1,
+        strike2: BigInt(8_000_000),
+        expiry: BigInt(RECORDED_DIA.expiry),
+        laneCount: 1,
+        active: true,
+        genesisTxid: GENESIS_TXID,
+        placeholderBurnTxid: BURN_TXID,
+        bindTxids: [BIND_TXID_0],
+        genesisVaultPkScriptHex: GENESIS_VAULT_SCRIPT,
+        oracles: [ORACLE_A_HEX, ORACLE_B_HEX, ORACLE_C_HEX],
+        backupPkA: BACKUP_A_HEX,
+        backupPkB: BACKUP_B_HEX,
+        emergencyDelay: NCL_MIN_EMERGENCY_DELAY_S,
+        serverKey: serverXOnly,
+        emulatorKey: EMULATOR_KEY,
+      })
+      const pos: NclPositionRecord = {
+        id: 'ee'.repeat(32),
+        programVersion: NCL_V1_PROGRAM_VERSION,
+        seriesId: series.seriesId,
+        symbol: series.symbol,
+        network: 'mutinynet',
+        walletPubkey: userXOnlyHex,
+        deskUrl: 'https://desk.example',
+        mmId: 'mm-1',
+        payoutRail: 'btc',
+        strike1Cents: strike1.toString(),
+        strike2Cents: '8000000',
+        expiry: RECORDED_DIA.expiry,
+        longAssetId: series.assetIds.longAssetId,
+        shortAssetId: series.assetIds.shortAssetId,
+        controlAssetId: series.assetIds.controlAssetId,
+        vaultAddress: series.vaultAddress,
+        mintAddress: series.mintAddress,
+        genesisTxid: GENESIS_TXID,
+        placeholderBurnTxid: BURN_TXID,
+        bindTxids: [BIND_TXID_0],
+        genesisVaultPkScriptHex: GENESIS_VAULT_SCRIPT,
+        oracles: [ORACLE_A_HEX, ORACLE_B_HEX, ORACLE_C_HEX],
+        backupPkA: BACKUP_A_HEX,
+        backupPkB: BACKUP_B_HEX,
+        emergencyDelay: Number(NCL_MIN_EMERGENCY_DELAY_S),
+        loanAmountCents: '25000',
+        btcNotionalSats: '100000',
+        payoutAmount: '50000',
+        payoutAssetId: null,
+        payoutPkScriptHex: bytesToHex(userScript.pkScript),
+        userPkHex: userXOnlyHex,
+        userPayoutKeyHex: bytesToHex(userScript.tweakedPublicKey),
+        intentAddress: 'tark1open',
+        intentPkScriptHex: `5120${'66'.repeat(32)}`,
+        deadline: RECORDED_DIA.expiry - 86_400,
+        exitDelay: 12_800, // Deliberately different from operator's live unilateralExitDelay!
+        status: 'open',
+        createdAt: RECORDED_DIA.expiry - 86_400,
+        updatedAt: RECORDED_DIA.expiry - 86_400,
+      }
+      return { series, pos }
+    }
+
+    const makePrevPsbt = (pkScript: Uint8Array, amount: bigint, seedByte: number) => {
+      const tx = new Transaction({ version: 3, allowUnknownOutputs: true })
+      tx.addInput({ txid: seedByte.toString(16).padStart(2, '0').repeat(32), index: 0 })
+      tx.addOutput({ script: pkScript, amount })
+      return { tx, psbtB64: base64.encode(tx.toPSBT()) }
+    }
+
+    // --- Case 1: 3-leaf DelegateVtxo.Script with 7-day unilateralExitDelay (wallet default!) ---
+    const delegateDelay = BigInt(605_184)
+    const delegateScript = new DelegateVtxo.Script({
+      pubKey: userXOnly,
+      serverPubKey: serverXOnly,
+      delegatePubKey,
+      csvTimelock: { value: delegateDelay, type: 'seconds' },
+    })
+    const delegateAddr = new ArkAddress(serverXOnly, delegateScript.tweakedPublicKey, 'tark').encode()
+    const { series: delSeries, pos: delPos } = buildSeriesAndPos(BigInt(2_500_000), delegateScript)
+    const vaultPrev = makePrevPsbt(delSeries.vaultPkScript, BigInt(100_000), 0x1a)
+    const longPrev = makePrevPsbt(delegateScript.pkScript, BigInt(330), 0x2b)
+    const expectedPayout = nclLongPayoff(BigInt(100_000), BigInt(2_500_000), BigInt(8_000_000), settlementCents)
+
+    let submittedDelegateArkTx: Transaction | null = null
+    let submittedDelegateCheckpoint1: Transaction | null = null
+    let finalizeCalled = 0
+    const delegateRes = await redeemNclLongAtMaturity({
+      arkServerUrl: 'http://127.0.0.1:1',
+      emulatorUrl: 'http://127.0.0.1:2',
+      position: delPos,
+      oracleUrls: ['https://oracle-a.test', 'https://oracle-b.test', undefined],
+      fetchFn: oracleFetch,
+      emulatorPubkeyOverride: EMULATOR_KEY_HEX,
+      svcWallet: {
+        identity: userIdentity,
+        getAddress: async () => delegateAddr,
+        getVtxos: async () => [
+          {
+            txid: longPrev.tx.id,
+            vout: 0,
+            value: 330,
+            isSpent: false,
+            isUnrolled: false,
+            isSwept: false,
+            status: { confirmed: true, isLeaf: false },
+            virtualStatus: { state: 'settled' },
+            createdAt: new Date(),
+            assets: [{ assetId: delSeries.assetIds.longAssetId, amount: 100_000 }],
+            forfeitTapLeafScript: delegateScript.forfeit(),
+            intentTapLeafScript: delegateScript.forfeit(),
+            tapTree: delegateScript.encode(),
+          } as never,
+        ],
+      },
+      arkProvider: {
+        getInfo: async () =>
+          ({
+            signerPubkey: SERVER_KEY_HEX,
+            checkpointTapscript: bytesToHex(checkpointTapscript),
+            unilateralExitDelay: delegateDelay,
+          }) as never,
+        finalizeTx: async () => {
+          finalizeCalled += 1
+        },
+      },
+      indexerProvider: {
+        getVtxos: async (query) => {
+          const scripts = (query as { scripts?: string[] } | undefined)?.scripts
+          if (scripts?.[0] === bytesToHex(delSeries.vaultPkScript)) {
+            return {
+              vtxos: [{ txid: vaultPrev.tx.id, vout: 0, value: 100_000, isSpent: false, isUnrolled: false }],
+            } as never
+          }
+          return { vtxos: [] } as never
+        },
+        getVirtualTxs: async () => ({ txs: [vaultPrev.psbtB64, longPrev.psbtB64] }) as never,
+      },
+      emulatorProvider: {
+        getInfo: async () => ({ signerPubkey: EMULATOR_KEY_HEX }) as never,
+        submitTx: async (arkTxB64, cpB64s) => {
+          submittedDelegateArkTx = Transaction.fromPSBT(base64.decode(arkTxB64))
+          submittedDelegateCheckpoint1 = Transaction.fromPSBT(base64.decode(cpB64s[1]!))
+          return { signedArkTx: arkTxB64, signedCheckpointTxs: cpB64s } as never
+        },
+      },
+    })
+
+    expect(delegateRes.payoutSats).toBe(expectedPayout)
+    expect(delegateRes.settlementCents).toBe(settlementCents)
+    expect(finalizeCalled).toBe(1)
+    expect(submittedDelegateArkTx).not.toBeNull()
+    expect(submittedDelegateCheckpoint1).not.toBeNull()
+    // Checkpoint[1] spends the user's 3-leaf DelegateVtxo directly: prove exact 3-leaf control block (depth 2) + Schnorr sig!
+    const delCpInput = submittedDelegateCheckpoint1!.getInput(0)
+    expect(delCpInput.tapLeafScript).toHaveLength(1)
+    const [delCpCb, delCpLeaf] = delCpInput.tapLeafScript![0]!
+    const [expectedDelCb, expectedDelLeaf] = delegateScript.forfeit()
+    expect(bytesToHex(delCpLeaf)).toBe(bytesToHex(expectedDelLeaf))
+    expect(delCpCb.merklePath.length).toBe(2)
+    expect(delCpCb.merklePath.map(bytesToHex)).toEqual(expectedDelCb.merklePath.map(bytesToHex))
+    expect(delCpInput.tapScriptSig).toHaveLength(1)
+    // ArkTx input[1] spends checkpoint[1] and carries the forfeit leaf + Schnorr sig.
+    const delLongInput = submittedDelegateArkTx!.getInput(1)
+    expect(delLongInput.tapLeafScript).toHaveLength(1)
+    expect(bytesToHex(delLongInput.tapLeafScript![0]![1])).toBe(bytesToHex(expectedDelLeaf))
+    expect(delLongInput.tapScriptSig).toHaveLength(1)
+    // Exact maturity economics: Long gets longPayoff + 330 carrier sats; vault keeps exact remainder.
+    expect(submittedDelegateArkTx!.getOutput(0).amount).toBe(BigInt(100_000) - expectedPayout)
+    expect(submittedDelegateArkTx!.getOutput(1).amount).toBe(expectedPayout + BigInt(330))
+    expect(bytesToHex(submittedDelegateArkTx!.getOutput(1).script!)).toBe(bytesToHex(delegateScript.pkScript))
+
+    // --- Case 2: 2-leaf DefaultVtxo.Script resolved via operator unilateralExitDelay (86,016s != pos.exitDelay 12,800s) ---
+    const defaultDelay = BigInt(86_016)
+    const defaultScript = new DefaultVtxo.Script({
+      pubKey: userXOnly,
+      serverPubKey: serverXOnly,
+      csvTimelock: { value: defaultDelay, type: 'seconds' },
+    })
+    const defaultAddr = new ArkAddress(serverXOnly, defaultScript.tweakedPublicKey, 'tark').encode()
+    const { series: defSeries, pos: defPos } = buildSeriesAndPos(BigInt(2_500_000), defaultScript)
+    const defLongPrev = makePrevPsbt(defaultScript.pkScript, BigInt(330), 0x3c)
+    let submittedDefaultArkTx: Transaction | null = null
+    let finalizedDefaultCheckpoints: string[] = []
+    await redeemNclLongAtMaturity({
+      arkServerUrl: 'http://127.0.0.1:1',
+      emulatorUrl: 'http://127.0.0.1:2',
+      position: defPos,
+      oracleUrls: ['https://oracle-a.test', 'https://oracle-b.test', undefined],
+      fetchFn: oracleFetch,
+      emulatorPubkeyOverride: EMULATOR_KEY_HEX,
+      svcWallet: {
+        identity: userIdentity,
+        getAddress: async () => defaultAddr,
+        getVtxos: async () => [], // Forces fallback to DefaultVtxo with live arkInfo.unilateralExitDelay!
+      },
+      arkProvider: {
+        getInfo: async () =>
+          ({
+            signerPubkey: SERVER_KEY_HEX,
+            checkpointTapscript: bytesToHex(checkpointTapscript),
+            unilateralExitDelay: defaultDelay,
+          }) as never,
+        finalizeTx: async (_txid, cps) => {
+          finalizedDefaultCheckpoints = cps
+        },
+      },
+      indexerProvider: {
+        getVtxos: async (query) => {
+          const scripts = (query as { scripts?: string[] } | undefined)?.scripts
+          if (scripts?.[0] === bytesToHex(defSeries.vaultPkScript)) {
+            return {
+              vtxos: [{ txid: vaultPrev.tx.id, vout: 0, value: 100_000, isSpent: false, isUnrolled: false }],
+            } as never
+          }
+          return {
+            vtxos: [
+              {
+                txid: defLongPrev.tx.id,
+                vout: 0,
+                value: 330,
+                isSpent: false,
+                isUnrolled: false,
+                assets: [{ assetId: defSeries.assetIds.longAssetId, amount: 100_000 }],
+              },
+            ],
+          } as never
+        },
+        getVirtualTxs: async () => ({ txs: [vaultPrev.psbtB64, defLongPrev.psbtB64] }) as never,
+      },
+      emulatorProvider: {
+        getInfo: async () => ({ signerPubkey: EMULATOR_KEY_HEX }) as never,
+        submitTx: async (arkTxB64, cpB64s) => {
+          submittedDefaultArkTx = Transaction.fromPSBT(base64.decode(arkTxB64))
+          // Simulate arkd returning server-only checkpoint without user's tapScriptSig so finalize signs once.
+          const strippedCps = cpB64s.map((raw, idx) => {
+            if (idx !== 1) return raw
+            const cp = Transaction.fromPSBT(base64.decode(raw))
+            cp.updateInput(0, { tapScriptSig: [] })
+            return base64.encode(cp.toPSBT())
+          })
+          return { signedArkTx: arkTxB64, signedCheckpointTxs: strippedCps } as never
+        },
+      },
+    })
+    const defLongInput = submittedDefaultArkTx!.getInput(1)
+    const [expectedDefCb, expectedDefLeaf] = defaultScript.forfeit()
+    expect(bytesToHex(defLongInput.tapLeafScript![0]![1])).toBe(bytesToHex(expectedDefLeaf))
+    expect(defLongInput.tapScriptSig).toHaveLength(1)
+    const finalizedCp1 = Transaction.fromPSBT(base64.decode(finalizedDefaultCheckpoints[1]!))
+    const [defCpCb, defCpLeaf] = finalizedCp1.getInput(0).tapLeafScript![0]!
+    expect(bytesToHex(defCpLeaf)).toBe(bytesToHex(expectedDefLeaf))
+    expect(defCpCb.merklePath.length).toBe(1)
+    expect(defCpCb.merklePath.map(bytesToHex)).toEqual(expectedDefCb.merklePath.map(bytesToHex))
+    expect(finalizedCp1.getInput(0).tapScriptSig).toHaveLength(1)
+
+    // --- Case 3: Fail-closed when Long coin sits on a DelegateVtxo script without wallet tapTree metadata ---
+    let signCallsOnMismatch = 0
+    let submitCallsOnMismatch = 0
+    await expect(
+      redeemNclLongAtMaturity({
+        arkServerUrl: 'http://127.0.0.1:1',
+        emulatorUrl: 'http://127.0.0.1:2',
+        position: delPos,
+        oracleUrls: ['https://oracle-a.test', 'https://oracle-b.test', undefined],
+        fetchFn: oracleFetch,
+        emulatorPubkeyOverride: EMULATOR_KEY_HEX,
+        svcWallet: {
+          identity: {
+            ...userIdentity,
+            sign: async (tx: Transaction, idx?: number[]) => {
+              signCallsOnMismatch += 1
+              return userIdentity.sign(tx, idx)
+            },
+          } as never,
+          getVtxos: async () => [], // Missing DelegateVtxo metadata -> MUST fail closed!
+        },
+        arkProvider: {
+          getInfo: async () =>
+            ({
+              signerPubkey: SERVER_KEY_HEX,
+              checkpointTapscript: bytesToHex(checkpointTapscript),
+              unilateralExitDelay: delegateDelay,
+            }) as never,
+          finalizeTx: async () => {},
+        },
+        indexerProvider: {
+          getVtxos: async (query) => {
+            const scripts = (query as { scripts?: string[] } | undefined)?.scripts
+            if (scripts?.[0] === bytesToHex(delSeries.vaultPkScript)) {
+              return {
+                vtxos: [{ txid: vaultPrev.tx.id, vout: 0, value: 100_000, isSpent: false, isUnrolled: false }],
+              } as never
+            }
+            return {
+              vtxos: [
+                {
+                  txid: longPrev.tx.id,
+                  vout: 0,
+                  value: 330,
+                  isSpent: false,
+                  isUnrolled: false,
+                  assets: [{ assetId: delSeries.assetIds.longAssetId, amount: 100_000 }],
+                },
+              ],
+            } as never
+          },
+          getVirtualTxs: async () => ({ txs: [vaultPrev.psbtB64, longPrev.psbtB64] }) as never,
+        },
+        emulatorProvider: {
+          getInfo: async () => ({ signerPubkey: EMULATOR_KEY_HEX }) as never,
+          submitTx: async () => {
+            submitCallsOnMismatch += 1
+            throw new Error('should not submit')
+          },
+        },
+      }),
+    ).rejects.toThrow(/Cannot verify Taproot spending script/)
+    expect(signCallsOnMismatch).toBe(0)
+    expect(submitCallsOnMismatch).toBe(0)
+
+    // --- Case 4: Verified 2-of-3 quorum at/below Strike 1 cleanly returns 0 payout without throwing ---
+    const { pos: underwaterPos } = buildSeriesAndPos(settlementCents + BigInt(100_000), delegateScript)
+    let submitCallsOnZero = 0
+    const zeroRes = await redeemNclLongAtMaturity({
+      arkServerUrl: 'http://127.0.0.1:1',
+      emulatorUrl: 'http://127.0.0.1:2',
+      position: underwaterPos,
+      oracleUrls: ['https://oracle-a.test', 'https://oracle-b.test', undefined],
+      fetchFn: oracleFetch,
+      svcWallet: { identity: userIdentity },
+      emulatorProvider: {
+        getInfo: async () => ({ signerPubkey: EMULATOR_KEY_HEX }) as never,
+        submitTx: async () => {
+          submitCallsOnZero += 1
+          throw new Error('should not submit')
+        },
+      },
+    })
+    expect(zeroRes).toEqual({ txid: '', payoutSats: BigInt(0), settlementCents })
+    expect(submitCallsOnZero).toBe(0)
+
+    // --- Case 5: Seed-only recovery discovers Long tokens on DelegateVtxo VTXOs ---
+    const discoveredCatalogEntry = {
+      series: delSeries,
+      deskUrls: ['https://desk.example'],
+      bestIndicative: {
+        openingLtv: 0.5,
+        simpleApr: 0.08,
+        advanceCentsPerBtc: BigInt(2_400_000),
+        repaymentCentsPerBtc: BigInt(2_500_000),
+        capCentsPerBtc: BigInt(8_000_000),
+        daysToMaturity: 90,
+        bestDeskUrl: 'https://desk.example',
+      },
+      usdAssetId: PINNED_USD_ASSET_ID,
+      usdDecimals: 6,
+      spotCents: 5_000_000,
+    }
+    const scanned = await scanUserNclLongBalances({
+      arkServerUrl: 'http://127.0.0.1:1',
+      userPkScriptHex: bytesToHex(delegateScript.pkScript),
+      catalog: [discoveredCatalogEntry],
+      wallet: {
+        getVtxos: async () => [
+          {
+            txid: longPrev.tx.id,
+            vout: 0,
+            value: 330,
+            isSpent: false,
+            isUnrolled: false,
+            isSwept: false,
+            assets: [{ assetId: delSeries.assetIds.longAssetId, amount: 100_000 }],
+          } as never,
+        ],
+      },
+      indexerProvider: { getVtxos: async () => ({ vtxos: [] }) as never },
+    })
+    expect(scanned.get(delSeries.seriesId)).toBe(BigInt(100_000))
+    const recovered = buildDiscoveredNclPosition({
+      entry: discoveredCatalogEntry,
+      longBalanceSats: scanned.get(delSeries.seriesId)!,
+      userPkHex: userXOnlyHex,
+      userPayoutKeyHex: bytesToHex(delegateScript.tweakedPublicKey),
+      nowSec: NOW_SEC,
+    })
+    expect(recovered.id).toBe(`discovered:${delSeries.seriesId}`)
+    expect(recovered.programVersion).toBe(NCL_V1_PROGRAM_VERSION)
+    expect(recovered.walletPubkey).toBe(userXOnlyHex)
+    expect(recovered.network).toBe('mutinynet')
+    expect(recovered.discovered).toBe(true)
+    expect(recovered.status).toBe('open')
+    expect(recovered.btcNotionalSats).toBe('100000')
   })
 })

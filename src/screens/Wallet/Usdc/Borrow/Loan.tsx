@@ -11,6 +11,7 @@ import type { useNcl } from './useNcl'
 import { copy } from './copy'
 import {
   bitcoin,
+  countdownClock,
   dayLong,
   dayShort,
   dollars,
@@ -53,7 +54,9 @@ export default function Loan({
   const day = Math.min(days, Math.max(1, Math.ceil((now - pos.createdAt) / 86_400)))
   const spotCents = ncl.walletSpotCents
   const lockedUsd = spotCents > 0 ? dollars(Math.round((Number(terms.lockedSats) / 1e8) * spotCents)) : ''
-  const usdReady = Boolean(ncl.entries.find((e) => e.series.seriesId === pos.seriesId)?.usdAssetId)
+  const entry = ncl.entries.find((e) => e.series.seriesId === pos.seriesId)
+  // Never gate early USD repayment on the active open catalog (catalog may be loading or opens paused).
+  const usdReady = Boolean(entry?.usdAssetId || pos.payoutRail === 'usd' || pos.payoutAssetId || ncl.pinnedUsdAssetId)
   const emergencyDays = Math.max(1, Math.round((pos.emergencyDelay || 30 * 86_400) / 86_400))
   const capPrice = terms.capCents !== null ? dollars(terms.strike2Cents, false) : null
 
@@ -261,7 +264,16 @@ export default function Loan({
     detail = pos.status === 'exiting' ? copy.waitingRepayDetail : copy.waitingOpenDetail
   } else {
     word = copy.actionWord
-    detail = canCancelExit ? copy.actionRepayDetail : canCancelOpen ? copy.actionOpenDetail : copy.actionOther
+    const isExitAction = pos.status === 'exiting' || (pos.status === 'recovery_needed' && pos.recoveryKind === 'exit')
+    const pendingDeadline = isExitAction ? pos.exitDeadline : pos.deadline
+    const secsUntilCancel = Math.max(0, pendingDeadline - now)
+    detail = canCancelExit
+      ? copy.actionRepayDetail
+      : canCancelOpen
+        ? copy.actionOpenDetail
+        : secsUntilCancel > 0
+          ? fill(isExitAction ? copy.actionRepayWait : copy.actionOpenWait, { clock: countdownClock(secsUntilCancel) })
+          : copy.actionOther
     foot = canCancelExit ? (
       <Button
         label={copy.restoreLoan}
@@ -278,7 +290,15 @@ export default function Loan({
         onClick={() => void ncl.cancelExpiredIntent(pos, 'open')}
         testId='borrow-refund'
       />
-    ) : null
+    ) : (
+      <Button
+        label={ncl.busy ? copy.checkingStatus : copy.checkStatus}
+        loading={ncl.busy}
+        disabled={ncl.busy}
+        onClick={() => void ncl.checkLoanStatus(pos)}
+        testId='borrow-check-status'
+      />
+    )
   }
 
   return (

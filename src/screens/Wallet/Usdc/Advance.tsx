@@ -62,7 +62,14 @@ export default function UsdcAdvance({ back }: { back: () => void }) {
     setReviewOpen(false)
     setView({ kind: 'loan', id })
   })
-  const now = useNow(reviewOpen || ncl.exitQuote !== null)
+  const trackedLoan = view.kind === 'loan' ? ncl.positions.find((pos) => pos.id === view.id) : undefined
+  const fastTick =
+    reviewOpen ||
+    ncl.exitQuote !== null ||
+    trackedLoan?.status === 'funding_attempted' ||
+    trackedLoan?.status === 'exiting' ||
+    trackedLoan?.status === 'recovery_needed'
+  const now = useNow(fastTick)
 
   // Home and the desktop pane open a loan on arrival.
   const requested = useRef<string | null>(null)
@@ -84,7 +91,6 @@ export default function UsdcAdvance({ back }: { back: () => void }) {
     setView({ kind: 'loan', id: id.startsWith('ncl:') ? id.slice(4) : id })
   }
   const rows = ncl.positions.map((pos) => loanRow(pos, now))
-  const trackedLoan = view.kind === 'loan' ? ncl.positions.find((pos) => pos.id === view.id) : undefined
   const shown = trackedLoan ? 'track' : view.kind === 'list' && !desktop ? 'list' : 'choose'
   const list = <ContractList rows={rows} onSelect={select} testId='collateral-positions' />
   const emergencyDays = ncl.selectedEntry

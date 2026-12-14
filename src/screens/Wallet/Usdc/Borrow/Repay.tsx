@@ -8,13 +8,11 @@ import type { NclPositionRecord } from '../../../../lib/borrow/types'
 import { WalletContext } from '../../../../providers/wallet'
 import type { useNcl } from './useNcl'
 import { copy } from './copy'
-import { bitcoin, dayShort, dollars, fill, loanTerms } from './model'
+import { bitcoin, countdownClock, dayShort, describeBorrowError, dollars, fill, loanTerms } from './model'
 import './Borrow.css'
 
 type Ncl = ReturnType<typeof useNcl>
 export type RepayMode = 'usd_repay' | 'cashless'
-
-const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 
 /**
  * Repay: with dollars, the desk takes the repayment in USD and every locked sat comes back;
@@ -206,7 +204,7 @@ export default function Repay({
 
         {state === 'refused' ? (
           <div data-testid='borrow-repay-refused'>
-            <ErrorMessage error text={copy.repayRefused} />
+            <ErrorMessage error text={describeBorrowError(ncl.actionError, 'repay')} />
           </div>
         ) : state === 'expired' ? (
           <ErrorMessage error text={copy.repayExpired} />
@@ -223,7 +221,7 @@ export default function Repay({
               <span className='advance-review__label'>{what}</span>
               <span className='advance-review__meta'>
                 <span className='advance-review__chip cx-num'>
-                  {fill(copy.priceHeld, { clock: clock(secondsLeft) })}
+                  {fill(copy.priceHeld, { clock: countdownClock(secondsLeft) })}
                 </span>
               </span>
             </section>
