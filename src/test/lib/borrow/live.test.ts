@@ -31,7 +31,7 @@ import {
   type NclWireExitQuote,
   type NclWireOpenQuote,
   type NclWireSeriesDescriptor,
-} from '../../lib/usdc/ncl'
+} from '../../../lib/borrow/ncl'
 import {
   executeNclExit,
   fetchNclSeriesCatalog,
@@ -39,8 +39,9 @@ import {
   reconcileLiveNclPosition,
   requestBestNclExitQuote,
   requestBestNclOpenQuote,
-} from '../../lib/usdc/nclLive'
-import { clearNclPositions, loadNclPositions, saveNclPosition } from '../../lib/usdc/nclStorage'
+} from '../../../lib/borrow/live'
+import { clearNclPositions, loadNclPositions, NCL_POSITIONS_KEY, saveNclPosition } from '../../../lib/borrow/storage'
+import { NATIVE_SERIES_PROGRAM_VERSION, NCL_V1_PROGRAM_VERSION, type NclPositionBase } from '../../../lib/borrow/types'
 
 const { AssetGroup, AssetId, AssetInput, AssetOutput, AssetRef, Packet } = asset
 
@@ -927,12 +928,14 @@ describe('NCL V1 wallet verifier, multi-MM ranking, 2-of-3 quorum & storage', ()
     expect(quorum?.fixing.cents).toBe(cents)
   })
 
-  it('prevents terminal status regression and preserves active NCL positions on eviction', () => {
-    const mk = (id: string, status: NclPositionRecord['status'], createdAt: number): NclPositionRecord => ({
+  it('prevents terminal status regression, preserves active NCL positions on eviction, scopes by (network, walletPubkey), and migrates legacy rows', () => {
+    const baseOf = (id: string, createdAt: number, over?: Partial<NclPositionBase>): NclPositionBase => ({
       id,
+      programVersion: NCL_V1_PROGRAM_VERSION,
       seriesId: '0123456789abcdef',
       symbol: 'NCL-20270326-K25000',
       network: 'mutinynet',
+      walletPubkey: USER_PK_HEX,
       deskUrl: 'https://mm1.test',
       mmId: 'mm-1',
       payoutRail: 'btc',
@@ -963,18 +966,74 @@ describe('NCL V1 wallet verifier, multi-MM ranking, 2-of-3 quorum & storage', ()
       intentPkScriptHex: USER_PAYOUT_SCRIPT,
       deadline: NOW_SEC + 180,
       exitDelay: 12_800,
-      status,
       createdAt,
       updatedAt: createdAt,
+      ...over,
     })
 
-    saveNclPosition(mk('term-1', 'redeemed', 100))
-    saveNclPosition(mk('term-1', 'open', 101))
+    saveNclPosition({
+      ...baseOf('term-1', 100),
+      status: 'redeemed',
+      redeemTxid: 'aa'.repeat(32),
+      redeemPayoutSats: '1000',
+    })
+    saveNclPosition({ ...baseOf('term-1', 101), status: 'open' })
     expect(loadNclPositions().find((p) => p.id === 'term-1')?.status).toBe('redeemed')
 
-    saveNclPosition(mk('active-old', 'open', 1))
+    // Scoping isolates positions by network and walletPubkey (accepting compressed 33-byte pubkey input too).
+    const otherPkHex = bytesToHex(xOnlyPub(42))
+    saveNclPosition({
+      ...baseOf('other-wallet', 102, { walletPubkey: otherPkHex, userPkHex: otherPkHex }),
+      status: 'open',
+    })
+    saveNclPosition({ ...baseOf('mainnet-pos', 103, { network: 'bitcoin' }), status: 'open' })
+    expect(loadNclPositions({ network: 'mutinynet', walletPubkey: USER_PK_HEX }).map((p) => p.id)).toEqual(['term-1'])
+    expect(loadNclPositions({ network: 'mutinynet', walletPubkey: `02${USER_PK_HEX}` }).map((p) => p.id)).toEqual([
+      'term-1',
+    ])
+    expect(loadNclPositions({ network: 'mutinynet', walletPubkey: otherPkHex }).map((p) => p.id)).toEqual([
+      'other-wallet',
+    ])
+    expect(loadNclPositions({ network: 'bitcoin', walletPubkey: USER_PK_HEX }).map((p) => p.id)).toEqual([
+      'mainnet-pos',
+    ])
+
+    // Legacy pre-versioning / pre-scoping / cancelling rows migrate losslessly while preserving explicit native version.
+    localStorage.setItem(
+      NCL_POSITIONS_KEY,
+      JSON.stringify([
+        {
+          ...baseOf('legacy-open', 200),
+          programVersion: undefined,
+          walletPubkey: undefined,
+          status: 'cancelling',
+          exitIntentPkScriptHex: `5120${'88'.repeat(32)}`,
+        },
+        {
+          ...baseOf('native-row', 201),
+          programVersion: NATIVE_SERIES_PROGRAM_VERSION,
+          status: 'open',
+        },
+      ]),
+    )
+    const migrated = loadNclPositions({ network: 'mutinynet', walletPubkey: USER_PK_HEX })
+    const legacy = migrated.find((p) => p.id === 'legacy-open')!
+    expect(legacy.programVersion).toBe(NCL_V1_PROGRAM_VERSION)
+    expect(legacy.walletPubkey).toBe(USER_PK_HEX)
+    expect(legacy.status).toBe('recovery_needed')
+    if (legacy.status === 'recovery_needed') expect(legacy.recoveryKind).toBe('exit')
+    expect(migrated.find((p) => p.id === 'native-row')?.programVersion).toBe(NATIVE_SERIES_PROGRAM_VERSION)
+
+    clearNclPositions()
+    saveNclPosition({ ...baseOf('active-old', 1), status: 'open' })
     for (let i = 0; i < 105; i++) {
-      saveNclPosition(mk(`done-${i}`, 'exited', 1000 + i))
+      saveNclPosition({
+        ...baseOf(`done-${i}`, 1000 + i),
+        status: 'exited',
+        exitTxid: `${i.toString(16).padStart(64, '0')}`,
+        exitMode: 'cashless',
+        exitMinBtcOutSats: '20000',
+      })
     }
     const stored = loadNclPositions()
     expect(stored).toHaveLength(100)
@@ -1115,9 +1174,11 @@ describe('NCL V1 wallet verifier, multi-MM ranking, 2-of-3 quorum & storage', ()
     const marked: [string, string][] = []
     const pendingPos: NclPositionRecord = {
       id: verified.quoteId,
+      programVersion: NCL_V1_PROGRAM_VERSION,
       seriesId: series.seriesId,
       symbol: series.symbol,
       network: 'mutinynet',
+      walletPubkey: USER_PK_HEX,
       deskUrl: 'https://mm1.test',
       mmId: 'mm-satora',
       payoutRail: 'btc',
@@ -1174,9 +1235,11 @@ describe('NCL V1 wallet verifier, multi-MM ranking, 2-of-3 quorum & storage', ()
 
     const baseOpenPos: NclPositionRecord = {
       id: '99'.repeat(32),
+      programVersion: NCL_V1_PROGRAM_VERSION,
       seriesId: 'ab'.repeat(8),
       symbol: 'NCL-20270115-K24000',
       network: 'mutinynet',
+      walletPubkey: USER_PK_HEX,
       deskUrl: 'https://desk.example',
       mmId: 'desk:test',
       payoutRail: 'usd',
@@ -1252,8 +1315,8 @@ describe('NCL V1 wallet verifier, multi-MM ranking, 2-of-3 quorum & storage', ()
     ).rejects.toThrow('Insufficient balance')
     const afterPreSendFail = loadNclPositions().find((p) => p.id === baseOpenPos.id)!
     expect(afterPreSendFail.status).toBe('open')
-    expect(afterPreSendFail.exitQuoteId).toBeUndefined()
-    expect(afterPreSendFail.exitIntentPkScriptHex).toBeUndefined()
+    expect('exitQuoteId' in afterPreSendFail).toBe(false)
+    expect('exitIntentPkScriptHex' in afterPreSendFail).toBe(false)
 
     // 2. Uncertain network error keeps status 'exiting' (H-3 safety), and reconcile restores it once past deadline + 60s with 0 VTXOs
     const fakeWalletTimeout = {
@@ -1270,7 +1333,9 @@ describe('NCL V1 wallet verifier, multi-MM ranking, 2-of-3 quorum & storage', ()
     ).rejects.toThrow('network timeout')
     const stuckExiting = loadNclPositions().find((p) => p.id === baseOpenPos.id)!
     expect(stuckExiting.status).toBe('exiting')
-    expect(stuckExiting.exitIntentPkScriptHex).toBe(mockExitQuote.intentPkScriptHex)
+    if (stuckExiting.status === 'exiting') {
+      expect(stuckExiting.exitIntentPkScriptHex).toBe(mockExitQuote.intentPkScriptHex)
+    }
 
     const healed = await reconcileLiveNclPosition({
       position: stuckExiting,
@@ -1283,7 +1348,6 @@ describe('NCL V1 wallet verifier, multi-MM ranking, 2-of-3 quorum & storage', ()
       checkScriptFunded: async () => false,
     })
     expect(healed.status).toBe('open')
-    expect(healed.exitQuoteId).toBeUndefined()
-    expect(healed.exitIntentPkScriptHex).toBeUndefined()
+    expect('exitQuoteId' in healed).toBe(false)
   })
 })

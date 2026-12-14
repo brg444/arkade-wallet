@@ -18,12 +18,29 @@ import nclMintV1ArtifactJson from './artifacts/ncl_mint_v1.artifact.json'
 import nclOpenIntentV1ArtifactJson from './artifacts/ncl_open_intent_v1.artifact.json'
 import nclVaultV1ArtifactJson from './artifacts/ncl_vault_v1.artifact.json'
 import { isTestnetUnusedOracleKey, type SovereignNetwork } from './config'
+import {
+  isNclTerminalStatus,
+  NATIVE_SERIES_PROGRAM_VERSION,
+  NCL_V1_PROGRAM_VERSION,
+  nclCapCents,
+  nclRepaymentCents,
+  type NclPositionRecord,
+  type NclPositionStatus,
+  type NclProgramVersion,
+} from './types'
 
 const { AssetId, AssetRefType } = asset
 
-export const NCL_V1_PROGRAM_VERSION = 'ncl_v1' as const
-export const NATIVE_SERIES_PROGRAM_VERSION = 'series_native_v1' as const
-export type NclProgramVersion = typeof NCL_V1_PROGRAM_VERSION | typeof NATIVE_SERIES_PROGRAM_VERSION
+export {
+  isNclTerminalStatus,
+  NATIVE_SERIES_PROGRAM_VERSION,
+  NCL_V1_PROGRAM_VERSION,
+  nclCapCents,
+  nclRepaymentCents,
+  type NclPositionRecord,
+  type NclPositionStatus,
+  type NclProgramVersion,
+}
 
 export const NCL_DUST_SATS = BigInt(330)
 export const NCL_MIN_MINT_SATS = BigInt(10_000)
@@ -236,12 +253,6 @@ export const nclShortPayoff = (qSats: bigint, strike1: bigint, strike2: bigint, 
   if (stCents <= strike1) return qSats
   return seriesShortPayoff({ kind: 0, qty: qSats, strike1, strike2, price: stCents })
 }
-
-export const nclRepaymentCents = (btcNotionalSats: bigint, strike1: bigint): bigint =>
-  (strike1 * btcNotionalSats) / SATS
-
-export const nclCapCents = (btcNotionalSats: bigint, strike2: bigint): bigint | null =>
-  strike2 > BigInt(0) ? (strike2 * btcNotionalSats) / SATS : null
 
 /**
  * Wallet-computed Opening LTV = Loan Amount / (BTC Notional * Wallet BTC/USD Spot).
@@ -1747,82 +1758,3 @@ export const selectNclQuorumFixing = (
   }
   return null
 }
-
-// -----------------------------------------------------------------------------
-// Persisted Wallet NCL Position Record
-// -----------------------------------------------------------------------------
-
-export type NclPositionStatus =
-  | 'funding_attempted'
-  | 'open'
-  | 'exiting'
-  | 'exited'
-  | 'redeemed'
-  | 'cancelling'
-  | 'cancelled'
-  | 'recovery_needed'
-
-export interface NclPositionRecord {
-  /** Primary key (`quoteId` of the opening quote, or `discovered:<seriesId>` for wallet-scanned tokens). */
-  id: string
-  /** Explicit program version (`ncl_v1` or `series_native_v1`); missing only on legacy pre-versioning V1 rows. */
-  programVersion?: NclProgramVersion
-  seriesId: string
-  symbol: string
-  network: SovereignNetwork
-  deskUrl: string
-  mmId: string
-  payoutRail: 'btc' | 'usd'
-  strike1Cents: string
-  strike2Cents: string
-  expiry: number
-  longAssetId: string
-  shortAssetId: string
-  controlAssetId: string
-  vaultAddress: string
-  mintAddress: string
-  genesisTxid: string
-  placeholderBurnTxid: string
-  bindTxids: string[]
-  genesisVaultPkScriptHex: string
-  oracles: [string, string, string]
-  backupPkA: string
-  backupPkB: string
-  emergencyDelay: number
-  loanAmountCents: string
-  btcNotionalSats: string
-  payoutAmount: string
-  payoutAssetId: string | null
-  payoutPkScriptHex: string
-  userPkHex: string
-  userPayoutKeyHex: string
-  intentAddress: string
-  intentPkScriptHex: string
-  deadline: number
-  exitDelay: number
-  status: NclPositionStatus
-  /** Linked Satora Arbitrum USDC swap ID when Rail A BTC fills atomically into a Satora VHTLC. */
-  swapId?: string
-  /** Expected net USDC target amount in 6-decimal base units for a Satora-bridged loan. */
-  satoraTargetUsdc?: string
-  fundingTxid?: string
-  fillTxid?: string
-  exitQuoteId?: string
-  exitIntentAddress?: string
-  exitIntentPkScriptHex?: string
-  exitDeadline?: number
-  exitMode?: 'cashless' | 'usd_repay'
-  exitMinBtcOutSats?: string
-  exitTxid?: string
-  redeemTxid?: string
-  redeemPayoutSats?: string
-  /** The 2-of-3 quorum closing price the redemption settled at (cents per Bitcoin). */
-  redeemSettlementCents?: string
-  cancelTxid?: string
-  error?: string
-  createdAt: number
-  updatedAt: number
-}
-
-export const isNclTerminalStatus = (status: NclPositionStatus): boolean =>
-  status === 'exited' || status === 'redeemed' || status === 'cancelled'

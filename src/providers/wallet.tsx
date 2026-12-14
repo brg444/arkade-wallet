@@ -75,9 +75,10 @@ import {
 } from '../lib/mnemonic'
 import { deleteDeviceKey } from '../lib/deviceKey'
 import { passkeyMnemonic } from '../lib/passkey'
+import { normalizeSovereignNetwork as normalizeBorrowNetwork } from '../lib/borrow/config'
+import { clearNclPositions, loadNclPositions, subscribeNclPositions } from '../lib/borrow/storage'
 import { usdcAvailable } from '../lib/usdc/config'
 import { clearUsdcSession, setUsdcSessionFromMnemonic } from '../lib/usdc/keys'
-import { loadNclPositions } from '../lib/usdc/nclStorage'
 import { loadUsdcSwaps, subscribeUsdcSwaps, wipeSatoraData } from '../lib/usdc/swaps'
 import { normalizePredictNetwork } from '../lib/predict/constants'
 import { readPredictPositionsForWallet, subscribePredictPositions } from '../lib/predict/storage'
@@ -343,10 +344,12 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     const bump = () => setExternalActivityVersion((version) => version + 1)
     const unsubUsdc = subscribeUsdcSwaps(bump)
+    const unsubBorrow = subscribeNclPositions(bump)
     const unsubPredict = subscribePredictPositions(bump)
     const unsubSovereign = subscribeSovereignPositions(bump)
     return () => {
       unsubUsdc()
+      unsubBorrow()
       unsubPredict()
       unsubSovereign()
     }
@@ -376,13 +379,15 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialized, aspInfo.network, wallet.passkeyPrf, externalActivityVersion])
 
-  // Borrow dollars (NCL) positions live in their own store; read again whenever history or swaps
-  // move, which is when a lock, fill, repayment or redemption can first be matched to a row.
+  // Borrow dollars (NCL) positions live in their own store; read again whenever history, swaps,
+  // or borrow storage move, scoped to the active (network, walletPubkey).
   const borrowPositions = useMemo(() => {
-    if (!initialized || walletWiped.current) return []
-    return loadNclPositions()
+    if (!initialized || walletWiped.current || !sovereignSignerPubkey) return []
+    const borrowNetwork = normalizeBorrowNetwork(aspInfo.network)
+    if (!borrowNetwork) return []
+    return loadNclPositions({ network: borrowNetwork, walletPubkey: sovereignSignerPubkey })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialized, aspInfo.network, history, usdcSwaps, externalActivityVersion])
+  }, [initialized, aspInfo.network, sovereignSignerPubkey, history, usdcSwaps, externalActivityVersion])
 
   const predictPositions = useMemo(() => {
     if (!initialized || walletWiped.current || predictLookupKeys.length === 0) return []
@@ -1673,6 +1678,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     // Satora keeps USD swap secrets in its own IndexedDB: emptied through the client's own
     // handles while it is still alive, then dropped. Never fatal, like the swap records below.
     await wipeSatoraData()
+    clearNclPositions()
     await deleteDeviceKey()
     clearUsdcSession()
     clearNostrBackup?.()

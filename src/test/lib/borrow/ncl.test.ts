@@ -18,8 +18,12 @@ import {
   type NclPositionRecord,
   type NclWireOpenQuote,
   type NclWireSeriesDescriptor,
-} from '../../../lib/usdc/ncl'
-import { cancelNclIntentAfterDeadline, redeemNclLongAtMaturity } from '../../../lib/usdc/nclLive'
+} from '../../../lib/borrow/ncl'
+import {
+  cancelNclIntentAfterDeadline,
+  reconcileLiveNclPosition,
+  redeemNclLongAtMaturity,
+} from '../../../lib/borrow/live'
 
 // Recorded DIA BTC/USD registry samples, in contract key order.
 const samples = [
@@ -318,6 +322,7 @@ describe('V1 vs native program distinction and explicit programVersion checks', 
       seriesId: bound.seriesId,
       symbol: bound.symbol,
       network: 'regtest',
+      walletPubkey: bytesToHex(userPk),
       deskUrl: 'https://desk.example',
       mmId: 'desk:native',
       payoutRail: 'btc',
@@ -369,6 +374,13 @@ describe('V1 vs native program distinction and explicit programVersion checks', 
         svcWallet: {} as never,
         position: nativeRecord,
         oracleUrls: [undefined, undefined, undefined],
+      }),
+    ).rejects.toMatchObject({ code: 'program_version_mismatch' })
+
+    await expect(
+      reconcileLiveNclPosition({
+        position: { ...nativeRecord, status: 'funding_attempted' },
+        arkServerUrl: 'http://127.0.0.1:1',
       }),
     ).rejects.toMatchObject({ code: 'program_version_mismatch' })
   })

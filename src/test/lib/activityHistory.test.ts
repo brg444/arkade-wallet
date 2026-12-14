@@ -16,7 +16,7 @@ import { readAllTransactionActivityMetadata, saveTransactionActivityMetadata } f
 import type { ExitRecord } from '../../lib/exitHistory'
 import type { WalletAssetSwap } from '../../lib/swapRepository'
 import type { UsdcSwapRecord } from '../../lib/usdc/swaps'
-import type { NclPositionRecord } from '../../lib/usdc/ncl'
+import type { NclPositionRecord } from '../../lib/borrow/types'
 import type { PredictPosition } from '../../lib/predict/storage'
 import { lnurlActivityResolver, sentActivityResolver, type SentPayment } from '@arkade-os/lnurl-client/arkade'
 import type { StoredPayment } from '@arkade-os/lnurl-client'

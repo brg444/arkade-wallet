@@ -1,5 +1,5 @@
-import type { NclPositionRecord } from '../../../lib/usdc/ncl'
-import type { NclCatalogEntry } from '../../../lib/usdc/nclLive'
+import type { NclCatalogEntry } from '../../../lib/borrow/live'
+import { NCL_V1_PROGRAM_VERSION, type NclPositionRecord } from '../../../lib/borrow/types'
 
 /** A fixed Borrow dollars catalog and loan record, priced like the retail mocks (spot $46,458). */
 export const NOW = 1_796_000_000
@@ -50,12 +50,14 @@ export const sampleCatalog = (now = NOW): NclCatalogEntry[] =>
     ]
   })
 
-export const samplePosition = (over: Partial<NclPositionRecord> = {}): NclPositionRecord =>
+export const samplePosition = (over: Record<string, unknown> = {}): NclPositionRecord =>
   ({
     id: 'q1',
+    programVersion: NCL_V1_PROGRAM_VERSION,
     seriesId: 'c0-105',
     symbol: 'NCL-2027-03-26-K23400-C80000',
     network: 'mutinynet',
+    walletPubkey: 'aa'.repeat(32),
     deskUrl: 'https://desk.ncl.test',
     mmId: 'mm-a',
     payoutRail: 'usd',
@@ -64,6 +66,8 @@ export const samplePosition = (over: Partial<NclPositionRecord> = {}): NclPositi
     expiry: in3m,
     loanAmountCents: '100000',
     btcNotionalSats: '4373000',
+    userPkHex: 'aa'.repeat(32),
+    userPayoutKeyHex: 'aa'.repeat(32),
     emergencyDelay: 30 * DAY,
     deadline: NOW + 180,
     exitDelay: 2_048,

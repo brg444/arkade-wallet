@@ -5,10 +5,9 @@ import Figure from '../../../../components/Figure'
 import SheetModal from '../../../../components/SheetModal'
 import Glyph from '../../../../icons/Glyph'
 import { hapticLight } from '../../../../lib/haptics'
-import type { useNcl } from '../Advance/useNcl'
+import type { useNcl } from './useNcl'
 import { copy } from './copy'
 import { bitcoin, dayLong, dollars, fill, percent } from './model'
-import '../Advance/Choose.css'
 import './Borrow.css'
 
 type Ncl = ReturnType<typeof useNcl>

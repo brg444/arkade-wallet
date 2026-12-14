@@ -4,16 +4,7 @@ import { toast } from '../../../../components/Toast'
 import { getReceivingAddresses } from '../../../../lib/asp'
 import { consoleError } from '../../../../lib/logs'
 import { Currencies } from '../../../../lib/types'
-import { nclAvailable, nclConfig, normalizeSovereignNetwork } from '../../../../lib/usdc/config'
-import {
-  NCL_MIN_OPENING_LTV,
-  NCL_SATORA_MIN_COIN_EXPIRY_MARGIN_S,
-  verifyNclSatoraSwapBinding,
-  type BoundNclSeriesClient,
-  type NclPositionRecord,
-  type VerifiedNclExitQuote,
-  type VerifiedNclOpenQuote,
-} from '../../../../lib/usdc/ncl'
+import { nclAvailable, nclConfig, normalizeSovereignNetwork } from '../../../../lib/borrow/config'
 import {
   arkAddressToPkScriptHex,
   auditNclSeriesLive,
@@ -30,7 +21,16 @@ import {
   selectWalletFundingCoins,
   type NclCatalogEntry,
   type NclPreviewQuoteSummary,
-} from '../../../../lib/usdc/nclLive'
+} from '../../../../lib/borrow/live'
+import {
+  NCL_MIN_OPENING_LTV,
+  NCL_SATORA_MIN_COIN_EXPIRY_MARGIN_S,
+  verifyNclSatoraSwapBinding,
+  type BoundNclSeriesClient,
+  type VerifiedNclExitQuote,
+  type VerifiedNclOpenQuote,
+} from '../../../../lib/borrow/ncl'
+import { toNclPositionBase, type NclPositionRecord } from '../../../../lib/borrow/types'
 import { loadUsdcSwaps, removeUnfundedUsdcSwap, saveUsdcSwap, type UsdcSwapRecord } from '../../../../lib/usdc/swaps'
 import { AspContext } from '../../../../providers/asp'
 import { FiatContext } from '../../../../providers/fiat'
@@ -618,12 +618,11 @@ export function useNcl(onOpened?: (id: string) => void) {
           oracleUrls: cfg.oracleUrls,
         })
         recordNclPosition?.({
-          ...pos,
+          ...toNclPositionBase(pos),
           status: 'redeemed',
           redeemTxid: res.txid,
           redeemPayoutSats: res.payoutSats.toString(),
           redeemSettlementCents: res.settlementCents.toString(),
-          error: undefined,
           updatedAt: Math.floor(Date.now() / 1000),
         })
         toast.success('Matured tokens redeemed')
@@ -652,19 +651,38 @@ export function useNcl(onOpened?: (id: string) => void) {
         const nowSec = Math.floor(Date.now() / 1000)
         if (res.outcome === 'already_filled') {
           if (target === 'open') {
-            recordNclPosition?.({ ...pos, status: 'open', fillTxid: res.txid, error: undefined, updatedAt: nowSec })
+            recordNclPosition?.({
+              ...toNclPositionBase(pos),
+              status: 'open',
+              fillTxid: res.txid,
+              updatedAt: nowSec,
+            })
             toast.success('Loan is active')
           } else {
-            recordNclPosition?.({ ...pos, status: 'exited', exitTxid: res.txid, error: undefined, updatedAt: nowSec })
+            const exitMode =
+              pos.status === 'exiting' || (pos.status === 'recovery_needed' && pos.recoveryKind === 'exit')
+                ? pos.exitMode
+                : 'cashless'
+            const exitMinBtcOutSats =
+              pos.status === 'exiting' || (pos.status === 'recovery_needed' && pos.recoveryKind === 'exit')
+                ? pos.exitMinBtcOutSats
+                : pos.btcNotionalSats
+            recordNclPosition?.({
+              ...toNclPositionBase(pos),
+              status: 'exited',
+              exitTxid: res.txid,
+              exitMode,
+              exitMinBtcOutSats,
+              updatedAt: nowSec,
+            })
             toast.success('Early repayment already settled')
           }
         } else if (target === 'open') {
           if (pos.swapId) await forgetPendingSwap(pos.swapId)
           recordNclPosition?.({
-            ...pos,
+            ...toNclPositionBase(pos),
             status: 'cancelled',
             ...(res.outcome === 'cancelled' ? { cancelTxid: res.txid } : {}),
-            error: undefined,
             updatedAt: nowSec,
           })
           toast.success(res.outcome === 'cancelled' ? 'Locked Bitcoin refunded' : 'Cancelled unfunded loan')

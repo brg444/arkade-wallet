@@ -88,7 +88,13 @@ import {
   type VerifiedNclOpenQuote,
   type VerifiedNclOracleFixing,
 } from './ncl'
-import { saveNclPosition } from './nclStorage'
+import { saveNclPosition } from './storage'
+import {
+  normalizeBorrowPubkey,
+  toNclPositionBase,
+  type NclFundingAttemptedPosition,
+  type NclOpenPosition,
+} from './types'
 
 const { AssetGroup, AssetId, AssetInput, AssetOutput, Packet } = asset
 const MAX_INDEXER_PAGES = 20
@@ -108,16 +114,9 @@ export const isDefiniteNclPreSendError = (err: unknown): boolean => {
 export const clearNclExitIntentState = (
   pos: NclPositionRecord,
   updatedAt = Math.floor(Date.now() / 1000),
-): NclPositionRecord => ({
-  ...pos,
+): NclOpenPosition => ({
+  ...toNclPositionBase(pos),
   status: 'open',
-  exitQuoteId: undefined,
-  exitIntentAddress: undefined,
-  exitIntentPkScriptHex: undefined,
-  exitDeadline: undefined,
-  exitMode: undefined,
-  exitMinBtcOutSats: undefined,
-  error: undefined,
   updatedAt,
 })
 
@@ -698,12 +697,13 @@ const recordFromVerifiedOpen = (
   quote: VerifiedNclOpenQuote,
   nowSec: number,
   satora?: { swapId: string; targetUsdc: string },
-): NclPositionRecord => ({
+): NclFundingAttemptedPosition => ({
   id: quote.quoteId,
   programVersion: series.programVersion,
   seriesId: series.seriesId,
   symbol: series.symbol,
   network: series.network,
+  walletPubkey: normalizeBorrowPubkey(quote.userPkHex),
   deskUrl: quote.deskUrl,
   mmId: quote.mmId,
   payoutRail: quote.payoutRail,
@@ -776,12 +776,17 @@ export const executeNclOpen = async (opts: {
 
   try {
     const fundingTxid = await sendOffChain(opts.wallet, Number(opts.quote.btcNotionalSats), opts.quote.intentAddress)
-    record = saveNclPosition({ ...record, fundingTxid, updatedAt: Math.floor(Date.now() / 1000) })
+    record = saveNclPosition({
+      ...toNclPositionBase(record),
+      status: 'funding_attempted',
+      fundingTxid,
+      updatedAt: Math.floor(Date.now() / 1000),
+    })
     opts.onRecord?.(record)
   } catch (err) {
     if (isDefiniteNclPreSendError(err)) {
       record = saveNclPosition({
-        ...record,
+        ...toNclPositionBase(record),
         status: 'cancelled',
         error: err instanceof Error ? err.message : 'Insufficient funds',
         updatedAt: Math.floor(Date.now() / 1000),
@@ -790,7 +795,8 @@ export const executeNclOpen = async (opts: {
       throw err
     }
     record = saveNclPosition({
-      ...record,
+      ...toNclPositionBase(record),
+      status: 'funding_attempted',
       error: err instanceof Error ? err.message : 'Funding uncertain',
       updatedAt: Math.floor(Date.now() / 1000),
     })
@@ -812,10 +818,9 @@ export const executeNclOpen = async (opts: {
         if (body.status === 'filled' && body.fill_txid) {
           if (opts.satora) opts.satora.markSwapFunded(opts.satora.swapId, body.fill_txid)
           record = saveNclPosition({
-            ...record,
+            ...toNclPositionBase(record),
             status: 'open',
             fillTxid: body.fill_txid,
-            error: undefined,
             updatedAt: Math.floor(Date.now() / 1000),
           })
           opts.onRecord?.(record)
@@ -829,8 +834,9 @@ export const executeNclOpen = async (opts: {
   }
 
   record = saveNclPosition({
-    ...record,
+    ...toNclPositionBase(record),
     status: 'recovery_needed',
+    recoveryKind: 'open',
     error: 'Desk did not fill before deadline; you can cancel and reclaim your Bitcoin.',
     updatedAt: Math.floor(Date.now() / 1000),
   })
@@ -856,15 +862,12 @@ export const reconcileLiveNclPosition = async (opts: {
   checkScriptFunded?: (pkScriptHex: string) => Promise<boolean>
 }): Promise<NclPositionRecord> => {
   const { position } = opts
+  assertV1ProgramVersion(position.programVersion)
   const fetchFn = opts.fetchFn ?? fetch
   const now = opts.nowSec ?? Math.floor(Date.now() / 1000)
 
   // 1. Interrupted early exit reconciliation
-  if (
-    !position.exitTxid &&
-    position.exitIntentPkScriptHex &&
-    (position.status === 'exiting' || position.status === 'recovery_needed')
-  ) {
+  if (position.status === 'exiting' || (position.status === 'recovery_needed' && position.recoveryKind === 'exit')) {
     if (position.exitQuoteId) {
       try {
         const res = await fetchFn(`${position.deskUrl}/api/v1/ncl/exit/quote/${position.exitQuoteId}`, {
@@ -875,10 +878,15 @@ export const reconcileLiveNclPosition = async (opts: {
           const body = (await res.json().catch(() => ({}))) as { status?: string; fill_txid?: string | null }
           if (body.status === 'filled' && body.fill_txid) {
             const updated = saveNclPosition({
-              ...position,
+              ...toNclPositionBase(position),
               status: 'exited',
               exitTxid: body.fill_txid,
-              error: undefined,
+              exitMode: position.exitMode,
+              exitMinBtcOutSats: position.exitMinBtcOutSats,
+              exitQuoteId: position.exitQuoteId,
+              exitIntentAddress: position.exitIntentAddress,
+              exitIntentPkScriptHex: position.exitIntentPkScriptHex,
+              exitDeadline: position.exitDeadline,
               updatedAt: now,
             })
             opts.onRecord?.(updated)
@@ -889,8 +897,12 @@ export const reconcileLiveNclPosition = async (opts: {
         // transient desk error; fall through to indexer check only if past deadline + grace
       }
     }
-    const exitDeadline = position.exitDeadline ?? 0
-    if (exitDeadline > 0 && now >= exitDeadline + 60 && (opts.checkScriptFunded || opts.arkServerUrl)) {
+    if (
+      position.exitDeadline > 0 &&
+      position.exitIntentPkScriptHex &&
+      now >= position.exitDeadline + 60 &&
+      (opts.checkScriptFunded || opts.arkServerUrl)
+    ) {
       try {
         const funded = opts.checkScriptFunded
           ? await opts.checkScriptFunded(position.exitIntentPkScriptHex)
@@ -913,7 +925,11 @@ export const reconcileLiveNclPosition = async (opts: {
   }
 
   // 2. Interrupted open reconciliation
-  if (position.fillTxid || (position.status !== 'funding_attempted' && position.status !== 'recovery_needed')) {
+  if (
+    position.fillTxid ||
+    (position.status !== 'funding_attempted' &&
+      !(position.status === 'recovery_needed' && position.recoveryKind === 'open'))
+  ) {
     return position
   }
   const res = await fetchFn(`${position.deskUrl}/api/v1/ncl/quote/${position.id}`, {
@@ -925,10 +941,9 @@ export const reconcileLiveNclPosition = async (opts: {
   if (body.status === 'filled' && body.fill_txid) {
     if (position.swapId) opts.markSwapFunded?.(position.swapId, body.fill_txid)
     const updated = saveNclPosition({
-      ...position,
+      ...toNclPositionBase(position),
       status: 'open',
       fillTxid: body.fill_txid,
-      error: undefined,
       updatedAt: now,
     })
     opts.onRecord?.(updated)
@@ -952,16 +967,19 @@ export const executeNclExit = async (opts: {
   assertV1ProgramVersion(opts.position.programVersion)
   assertV1ProgramVersion(opts.quote.programVersion, { requireExplicit: true })
   const fetchFn = opts.fetchFn ?? fetch
-  let record = saveNclPosition({
-    ...opts.position,
-    status: 'exiting',
+  const exitFields = {
     exitQuoteId: opts.quote.quoteId,
     exitIntentAddress: opts.quote.intentAddress,
     exitIntentPkScriptHex: opts.quote.intentPkScriptHex,
     exitDeadline: opts.quote.deadline,
     exitMode: opts.quote.mode,
     exitMinBtcOutSats: opts.quote.netBtcOutSats.toString(),
-    error: undefined,
+  }
+  const base = toNclPositionBase(opts.position)
+  let record = saveNclPosition({
+    ...base,
+    ...exitFields,
+    status: 'exiting',
     updatedAt: Math.floor(Date.now() / 1000),
   })
   opts.onRecord?.(record)
@@ -981,7 +999,9 @@ export const executeNclExit = async (opts: {
       throw err
     }
     record = saveNclPosition({
-      ...record,
+      ...base,
+      ...exitFields,
+      status: 'exiting',
       error: err instanceof Error ? err.message : 'Exit funding uncertain',
       updatedAt: Math.floor(Date.now() / 1000),
     })
@@ -1001,10 +1021,10 @@ export const executeNclExit = async (opts: {
         const body = (await res.json()) as { status?: string; fill_txid?: string | null }
         if (body.status === 'filled' && body.fill_txid) {
           record = saveNclPosition({
-            ...record,
+            ...base,
+            ...exitFields,
             status: 'exited',
             exitTxid: body.fill_txid,
-            error: undefined,
             updatedAt: Math.floor(Date.now() / 1000),
           })
           opts.onRecord?.(record)
@@ -1018,8 +1038,10 @@ export const executeNclExit = async (opts: {
   }
 
   record = saveNclPosition({
-    ...record,
+    ...base,
+    ...exitFields,
     status: 'recovery_needed',
+    recoveryKind: 'exit',
     error: 'Exit quote expired unfilled; you can cancel and reclaim your tokens.',
     updatedAt: Math.floor(Date.now() / 1000),
   })
@@ -1179,10 +1201,13 @@ export const cancelNclIntentAfterDeadline = async (opts: {
   const emulatorKey = hexToBytes(pinnedEmulatorHex)
   const checkpoint = CSVMultisigTapscript.decode(hexToBytes(arkInfo.checkpointTapscript))
 
-  const deadline =
-    opts.target === 'open' ? opts.position.deadline : (opts.position.exitDeadline ?? opts.position.deadline)
-  const scriptHex =
-    opts.target === 'open' ? opts.position.intentPkScriptHex : (opts.position.exitIntentPkScriptHex ?? '')
+  const exitPos =
+    opts.position.status === 'exiting' ||
+    (opts.position.status === 'recovery_needed' && opts.position.recoveryKind === 'exit')
+      ? opts.position
+      : null
+  const deadline = opts.target === 'open' ? opts.position.deadline : (exitPos?.exitDeadline ?? opts.position.deadline)
+  const scriptHex = opts.target === 'open' ? opts.position.intentPkScriptHex : (exitPos?.exitIntentPkScriptHex ?? '')
   if (!scriptHex) throw new Error('No exit intent script recorded')
 
   const boundSeries = bindNclSeriesClient({
@@ -1224,7 +1249,7 @@ export const cancelNclIntentAfterDeadline = async (opts: {
           network: opts.position.network,
           userPk: hexToBytes(opts.position.userPkHex),
           userPayoutKey: hexToBytes(opts.position.userPayoutKeyHex),
-          minBtcOut: BigInt(opts.position.exitMinBtcOutSats ?? opts.position.btcNotionalSats),
+          minBtcOut: BigInt(exitPos?.exitMinBtcOutSats ?? opts.position.btcNotionalSats),
           deadline: BigInt(deadline),
           serverKey,
           emulatorKey,
@@ -1242,8 +1267,8 @@ export const cancelNclIntentAfterDeadline = async (opts: {
     const statusUrl =
       opts.target === 'open'
         ? `${opts.position.deskUrl}/api/v1/ncl/quote/${opts.position.id}`
-        : opts.position.exitQuoteId
-          ? `${opts.position.deskUrl}/api/v1/ncl/exit/quote/${opts.position.exitQuoteId}`
+        : exitPos?.exitQuoteId
+          ? `${opts.position.deskUrl}/api/v1/ncl/exit/quote/${exitPos.exitQuoteId}`
           : ''
     if (statusUrl) {
       try {

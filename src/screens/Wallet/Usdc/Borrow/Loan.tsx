@@ -6,8 +6,8 @@ import { ContractBody, KeyValue, Notice, Status } from '../../../../components/C
 import Padded from '../../../../components/Padded'
 import Glyph from '../../../../icons/Glyph'
 import { hapticLight } from '../../../../lib/haptics'
-import type { NclPositionRecord } from '../../../../lib/usdc/ncl'
-import type { useNcl } from '../Advance/useNcl'
+import type { NclPositionRecord } from '../../../../lib/borrow/types'
+import type { useNcl } from './useNcl'
 import { copy } from './copy'
 import {
   bitcoin,
@@ -24,7 +24,6 @@ import {
 } from './model'
 import Repay, { type RepayMode } from './Repay'
 import { SafeSheet } from './Sheets'
-import '../Advance/Choose.css'
 import './Borrow.css'
 
 type Ncl = ReturnType<typeof useNcl>
@@ -81,12 +80,13 @@ export default function Loan({
   )
 
   const canCancelOpen =
-    (pos.status === 'funding_attempted' || pos.status === 'recovery_needed') && !pos.fillTxid && now >= pos.deadline
+    (pos.status === 'funding_attempted' || (pos.status === 'recovery_needed' && pos.recoveryKind === 'open')) &&
+    !pos.fillTxid &&
+    now >= pos.deadline
   const canCancelExit =
-    (pos.status === 'exiting' || pos.status === 'recovery_needed') &&
+    (pos.status === 'exiting' || (pos.status === 'recovery_needed' && pos.recoveryKind === 'exit')) &&
     Boolean(pos.exitIntentPkScriptHex) &&
-    !pos.exitTxid &&
-    now >= (pos.exitDeadline ?? 0)
+    now >= pos.exitDeadline
 
   // While it runs: the repayment leads, then the term and every number of the loan.
   if (status === 'open') {

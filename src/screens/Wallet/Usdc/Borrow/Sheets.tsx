@@ -3,7 +3,6 @@ import SheetModal from '../../../../components/SheetModal'
 import { hapticLight } from '../../../../lib/haptics'
 import { copy } from './copy'
 import { fill } from './model'
-import '../Advance/Choose.css'
 import './Borrow.css'
 
 /** Is this safe? The four questions a borrower asks, answered in a drawer. */

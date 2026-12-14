@@ -9,7 +9,7 @@ import type { ExitRecord } from './exitHistory'
 import type { WalletAssetSwap } from './swapRepository'
 import { arkTransactionToTx, sortLocalTxs, txidOfArkTransaction } from './transactionHistory'
 import { Currencies, type AdvanceTxActivity, type PredictTxActivity, type SovereignTxActivity, type Tx } from './types'
-import type { NclPositionRecord } from './usdc/ncl'
+import type { NclPositionRecord } from './borrow/types'
 import { USDC_DECIMALS } from './usdc/config'
 import { swapPhase, type UsdcSwapRecord } from './usdc/swaps'
 import type { PredictPosition } from './predict/storage'
@@ -561,9 +561,9 @@ const applyBorrowPositions = (rows: Tx[], positions: NclPositionRecord[]): Tx[] 
       if (fill !== undefined) tag(fill, pos, pos.payoutRail === 'usd' ? 'dollars' : 'advance')
     }
 
-    const redeemed = byTxid(pos.redeemTxid, 'received')
+    const redeemed = pos.status === 'redeemed' ? byTxid(pos.redeemTxid, 'received') : undefined
     if (redeemed !== undefined) tag(redeemed, pos, 'returned')
-    const exited = byTxid(pos.exitTxid, 'received')
+    const exited = pos.status === 'exited' ? byTxid(pos.exitTxid, 'received') : undefined
     if (exited !== undefined) tag(exited, pos, 'settledEarly')
     const cancelled = byTxid(pos.cancelTxid, 'received')
     if (cancelled !== undefined) tag(cancelled, pos, 'refund')

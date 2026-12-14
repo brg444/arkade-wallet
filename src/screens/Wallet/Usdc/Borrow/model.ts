@@ -1,6 +1,6 @@
 import type { ContractRowData, ContractStatus } from '../../../../components/Contract'
-import { nclCapCents, nclRepaymentCents, type NclPositionRecord } from '../../../../lib/usdc/ncl'
-import type { NclCatalogEntry } from '../../../../lib/usdc/nclLive'
+import type { NclCatalogEntry } from '../../../../lib/borrow/live'
+import { nclCapCents, nclRepaymentCents, type NclPositionRecord } from '../../../../lib/borrow/types'
 
 /**
  * Borrow dollars: the tokenized non-callable series (NCL V1) shown as a Bitcoin-backed loan.
@@ -122,9 +122,7 @@ export const loanStatus = (pos: NclPositionRecord, nowSec: number): ContractStat
     case 'funding_attempted':
       return pos.error || nowSec >= pos.deadline ? 'action' : 'waiting'
     case 'exiting':
-      return pos.error || (pos.exitDeadline && nowSec >= pos.exitDeadline) ? 'action' : 'waiting'
-    case 'cancelling':
-      return 'waiting'
+      return pos.error || nowSec >= pos.exitDeadline ? 'action' : 'waiting'
   }
 }
 

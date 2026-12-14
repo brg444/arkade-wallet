@@ -12,7 +12,7 @@ import { AspContext } from '../providers/asp'
 import { getPredictConfig } from '../lib/predict/constants'
 import { isSovereignEnabled } from '../lib/sovereign/storage'
 import { setEarnProtectTab, useEarnProtectTab, type EarnProtectTab } from '../lib/sovereign/tab'
-import { nclAvailable, normalizeSovereignNetwork } from '../lib/usdc/config'
+import { nclAvailable, normalizeSovereignNetwork } from '../lib/borrow/config'
 import { UsdcContext } from '../providers/usdc'
 import UsersRound from '../icons/UsersRound'
 

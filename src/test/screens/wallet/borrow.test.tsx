@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { NclPositionRecord, VerifiedNclExitQuote, VerifiedNclOpenQuote } from '../../../lib/usdc/ncl'
-import type { NclCatalogEntry, NclPreviewQuoteSummary } from '../../../lib/usdc/nclLive'
+import type { NclCatalogEntry, NclPreviewQuoteSummary } from '../../../lib/borrow/live'
+import type { VerifiedNclExitQuote, VerifiedNclOpenQuote } from '../../../lib/borrow/ncl'
+import type { NclPositionRecord } from '../../../lib/borrow/types'
 import { AspContext } from '../../../providers/asp'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
@@ -24,7 +25,7 @@ import { sampleCatalog, samplePosition } from './borrowFixtures'
 // The NCL hook talks to desks, the indexer and the wallet; these screens only read what it holds,
 // so a stand-in with the same shape drives them from a fixed catalog.
 const hook = vi.hoisted(() => ({ impl: null as unknown as (onOpened?: (id: string) => void) => unknown }))
-vi.mock('../../../screens/Wallet/Usdc/Advance/useNcl', () => ({
+vi.mock('../../../screens/Wallet/Usdc/Borrow/useNcl', () => ({
   useNcl: (onOpened?: (id: string) => void) => hook.impl(onOpened),
 }))
 

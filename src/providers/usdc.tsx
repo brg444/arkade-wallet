@@ -7,10 +7,16 @@ import {
 } from '../lib/bootCache'
 import { consoleError } from '../lib/logs'
 import { hasMnemonic } from '../lib/mnemonic'
+import { nclConfig, normalizeSovereignNetwork } from '../lib/borrow/config'
+import { loadNclPositions, saveNclPosition, subscribeNclPositions } from '../lib/borrow/storage'
+import {
+  needsNclReconcile,
+  normalizeBorrowPubkey,
+  type NclPositionRecord,
+  type NclPositionScope,
+} from '../lib/borrow/types'
 import { fetchUsdcTransfers, readUsdcBalance, type UsdcTransfer } from '../lib/usdc/chain'
-import { nclConfig, normalizeSovereignNetwork, usdcAvailable } from '../lib/usdc/config'
-import type { NclPositionRecord } from '../lib/usdc/ncl'
-import { loadNclPositions, NCL_POSITIONS_KEY, saveNclPosition, subscribeNclPositions } from '../lib/usdc/nclStorage'
+import { usdcAvailable } from '../lib/usdc/config'
 import { getUsdcSession, onUsdcSession, type UsdcSession } from '../lib/usdc/keys'
 import {
   UsdcStoreWiped,
@@ -73,10 +79,24 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
   const [liveState, setLiveState] = useState<{ address: string; network: string; balance: bigint }>()
   const [transfers, setTransfers] = useState<UsdcTransfer[]>([])
   const [swaps, setSwaps] = useState<UsdcSwapRecord[]>(loadUsdcSwaps)
-  const [nclPositions, setNclPositions] = useState<NclPositionRecord[]>(loadNclPositions)
+  const [nclPositions, setNclPositions] = useState<NclPositionRecord[]>([])
   const advancing = useRef(false)
   const reconciledFor = useRef<string>()
   const { authState, storedHome, svcWallet, wallet } = useContext(WalletContext)
+
+  const borrowNetwork = normalizeSovereignNetwork(aspInfo.network)
+  const borrowWalletPubkey = normalizeBorrowPubkey(wallet.pubkey)
+  const borrowScope = useMemo<NclPositionScope | undefined>(
+    () =>
+      borrowNetwork && borrowWalletPubkey ? { network: borrowNetwork, walletPubkey: borrowWalletPubkey } : undefined,
+    [borrowNetwork, borrowWalletPubkey],
+  )
+  const borrowScopeRef = useRef<NclPositionScope | undefined>(borrowScope)
+  borrowScopeRef.current = borrowScope
+  const loadScopedNclPositions = useCallback(
+    () => (borrowScopeRef.current ? loadNclPositions(borrowScopeRef.current) : []),
+    [],
+  )
 
   const available = usdcAvailable(aspInfo.network, hasMnemonic() || Boolean(wallet.passkeyPrf))
   const liveAddress = available ? session?.address : undefined
@@ -107,14 +127,15 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
   }, [session])
 
   // Borrow dollars (NCL) positions run on both mainnet (USD/Satora or BTC) and Mutinynet
-  // (Arkade USD asset or BTC, where no Arbitrum session exists). Hide only while locked.
+  // (Arkade USD asset or BTC, where no Arbitrum session exists). Scoped to (network, walletPubkey);
+  // hidden while locked.
   useEffect(() => {
-    if (authState === 'locked') {
+    if (authState === 'locked' || !borrowScope) {
       setNclPositions([])
       return
     }
-    setNclPositions(loadNclPositions())
-  }, [authState, session])
+    setNclPositions(loadNclPositions(borrowScope))
+  }, [authState, session, borrowScope])
 
   // Persist the public USD deposit address once unlocked so USD Receive opens immediately during boot sync.
   useEffect(() => {
@@ -127,26 +148,19 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
     })
   }, [liveAddress, available, wallet.pubkey, aspInfo.network])
 
-  // pick up swap writes/removals from both this tab and other tabs, plus cross-tab collateral position updates
+  // pick up swap and borrow-loan writes/removals from both this tab and other tabs
   useEffect(() => {
     const unsubSwaps = subscribeUsdcSwaps(() => {
       if (getUsdcSession()) setSwaps(loadUsdcSwaps())
     })
     const unsubNcl = subscribeNclPositions(() => {
-      if (authStateRef.current !== 'locked') setNclPositions(loadNclPositions())
+      if (authStateRef.current !== 'locked') setNclPositions(loadScopedNclPositions())
     })
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === NCL_POSITIONS_KEY && authStateRef.current !== 'locked') {
-        setNclPositions(loadNclPositions())
-      }
-    }
-    window.addEventListener('storage', onStorage)
     return () => {
       unsubSwaps()
       unsubNcl()
-      window.removeEventListener('storage', onStorage)
     }
-  }, [])
+  }, [loadScopedNclPositions])
 
   const refresh = useCallback(async () => {
     if (!liveAddress) return
@@ -224,10 +238,13 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
     setSwaps(saveUsdcSwap(record))
   }, [])
 
-  const recordNclPosition = useCallback((record: NclPositionRecord) => {
-    saveNclPosition(record)
-    setNclPositions(loadNclPositions())
-  }, [])
+  const recordNclPosition = useCallback(
+    (record: NclPositionRecord) => {
+      saveNclPosition(record)
+      setNclPositions(loadScopedNclPositions())
+    },
+    [loadScopedNclPositions],
+  )
 
   // Serializes swap-driving and unlock reconcile across tabs (Web Locks) and
   // within this tab (`advancing`), so reconcile never overlaps with an active
@@ -394,23 +411,17 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
 
   // Reconciles any interrupted NCL borrow positions across reloads/crashes:
   // marks filled vaults + linked Satora swaps funded, or settles interrupted open/exit intents.
-  const needsNclReconcile = (pos: NclPositionRecord) =>
-    (!pos.fillTxid && (pos.status === 'funding_attempted' || pos.status === 'recovery_needed')) ||
-    (!pos.exitTxid &&
-      Boolean(pos.exitIntentPkScriptHex) &&
-      (pos.status === 'exiting' || pos.status === 'recovery_needed'))
   const hasPendingNcl = nclPositions.some(needsNclReconcile)
   useEffect(() => {
-    const sovereignNet = normalizeSovereignNetwork(aspInfo.network)
-    if (!sovereignNet) return
-    const emulatorUrl = nclConfig(sovereignNet).emulatorUrl
+    if (!borrowNetwork || !borrowScope) return
+    const emulatorUrl = nclConfig(borrowNetwork).emulatorUrl
     if (!hasPendingNcl || !arkServerUrl || !emulatorUrl || authState === 'locked') return
     let cancelled = false
     const reconcilePositions = async () => {
       const generation = satoraWipeCount()
-      const { reconcileLiveNclPosition } = await import('../lib/usdc/nclLive')
+      const { reconcileLiveNclPosition } = await import('../lib/borrow/live')
       if (cancelled || satoraWipeCount() !== generation) return
-      const pendingNcl = loadNclPositions().filter(needsNclReconcile)
+      const pendingNcl = loadNclPositions(borrowScope).filter(needsNclReconcile)
       for (const pos of pendingNcl) {
         if (cancelled || satoraWipeCount() !== generation) return
         if (pos.swapId && isFunding(pos.swapId)) continue
@@ -430,7 +441,7 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
               if (satoraWipeCount() === generation) setSwaps(updated)
             },
             onRecord: () => {
-              if (satoraWipeCount() === generation) setNclPositions(loadNclPositions())
+              if (satoraWipeCount() === generation) setNclPositions(loadScopedNclPositions())
             },
           })
         } catch (err) {
@@ -442,7 +453,7 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
       try {
         const ran = await runExclusive('skip', reconcilePositions)
         if (ran && !cancelled) {
-          setNclPositions(loadNclPositions())
+          setNclPositions(loadScopedNclPositions())
           if (getUsdcSession()) setSwaps(loadUsdcSwaps())
         }
       } catch (err) {
@@ -455,7 +466,7 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
       cancelled = true
       clearInterval(id)
     }
-  }, [hasPendingNcl, arkServerUrl, aspInfo.network, authState, runExclusive])
+  }, [hasPendingNcl, arkServerUrl, borrowNetwork, borrowScope, authState, runExclusive, loadScopedNclPositions])
 
   const value = useMemo(
     () => ({
