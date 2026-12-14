@@ -37,7 +37,7 @@ import { FlowContext, emptyRecvInfo } from '../../providers/flow'
 import { NavigationContext, Pages } from '../../providers/navigation'
 import { buildConstantMarketSeries, buildCrossRatePoints, fetchHistoricalMarketData } from '../../lib/marketData'
 import { MUTINYNET_USDT_ASSET_ID, accountChartColorToken } from '../../lib/accountAssets'
-import { collateralAdvanceAvailable, nclAvailable, normalizeSovereignNetwork } from '../../lib/usdc/config'
+import { nclAvailable, normalizeSovereignNetwork } from '../../lib/usdc/config'
 import { AspContext } from '../../providers/asp'
 import { WalletContext } from '../../providers/wallet'
 import { useTranslation } from '../../providers/language'
@@ -203,10 +203,7 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
   const advanceNetwork = normalizeSovereignNetwork(aspInfo.network)
   const showAdvanceAction =
     (isBitcoin || row.assetId === MUTINYNET_USDT_ASSET_ID || row.fiatCurrency === Currencies.USD) &&
-    (nclAvailable(advanceNetwork) ||
-      collateralAdvanceAvailable(undefined, advanceNetwork) ||
-      (usdc.collateralPositions?.length ?? 0) > 0 ||
-      (usdc.nclPositions?.length ?? 0) > 0)
+    (nclAvailable(advanceNetwork) || (usdc.nclPositions?.length ?? 0) > 0)
 
   const handleAdvance = () => {
     hapticLight()

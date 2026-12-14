@@ -30,7 +30,7 @@ export type UsdcView = 'overview' | 'receive' | 'send'
 
 export default function Usdc() {
   const { aspInfo } = useContext(AspContext)
-  const { session, address, balance, collateralPositions = [], nclPositions = [], refresh } = useContext(UsdcContext)
+  const { session, address, balance, nclPositions = [], refresh } = useContext(UsdcContext)
   const { authState, initialized } = useContext(WalletContext)
   const { config } = useContext(ConfigContext)
   const { fiatDecimals } = useContext(FiatContext)
@@ -90,7 +90,7 @@ export default function Usdc() {
   if (view === 'send') return <UsdcSend back={back} />
 
   const advanceNetwork = normalizeSovereignNetwork(aspInfo.network)
-  const showAdvanceAction = nclAvailable(advanceNetwork) || collateralPositions.length > 0 || nclPositions.length > 0
+  const showAdvanceAction = nclAvailable(advanceNetwork) || nclPositions.length > 0
 
   // sends go out from the account's own USDC; dollars held on Arkade send
   // from their own screen, one tap away in the breakdown

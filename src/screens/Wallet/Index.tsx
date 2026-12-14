@@ -45,15 +45,12 @@ export default function Wallet() {
   const { backupAndUpdateConfig } = useContext(BackupContext)
   const { isInitialLoad } = useContext(NavigationContext)
   const { nudge, nudgeCheckComplete } = useContext(NudgeContext)
-  const { collateralPositions = [], nclPositions = [] } = useContext(UsdcContext)
+  const { nclPositions = [] } = useContext(UsdcContext)
   const { t } = useTranslation()
   const predictEnabled = getPredictConfig(aspInfo.network, aspInfo.url || undefined).enabled
   const desktop = useIsDesktop()
   const sovereignEnabled = isSovereignEnabled(aspInfo.network)
-  const advanceEnabled =
-    nclAvailable(normalizeSovereignNetwork(aspInfo.network)) ||
-    collateralPositions.length > 0 ||
-    nclPositions.length > 0
+  const advanceEnabled = nclAvailable(normalizeSovereignNetwork(aspInfo.network)) || nclPositions.length > 0
   const enabled = useMemo(
     () => ({ predict: predictEnabled, earn: sovereignEnabled, protect: sovereignEnabled, dollars: advanceEnabled }),
     [predictEnabled, sovereignEnabled, advanceEnabled],

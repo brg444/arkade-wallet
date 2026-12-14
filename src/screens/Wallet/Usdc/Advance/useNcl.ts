@@ -4,7 +4,6 @@ import { toast } from '../../../../components/Toast'
 import { getReceivingAddresses } from '../../../../lib/asp'
 import { consoleError } from '../../../../lib/logs'
 import { Currencies } from '../../../../lib/types'
-import { arkAddressToPkScriptHex, selectWalletFundingCoins } from '../../../../lib/usdc/collateralAdvanceLive'
 import { nclAvailable, nclConfig, normalizeSovereignNetwork } from '../../../../lib/usdc/config'
 import {
   NCL_MIN_OPENING_LTV,
@@ -16,6 +15,7 @@ import {
   type VerifiedNclOpenQuote,
 } from '../../../../lib/usdc/ncl'
 import {
+  arkAddressToPkScriptHex,
   auditNclSeriesLive,
   cancelNclIntentAfterDeadline,
   clearNclExitIntentState,
@@ -27,6 +27,7 @@ import {
   requestBestNclOpenPreview,
   requestBestNclOpenQuote,
   scanUserNclLongBalances,
+  selectWalletFundingCoins,
   type NclCatalogEntry,
   type NclPreviewQuoteSummary,
 } from '../../../../lib/usdc/nclLive'

@@ -25,16 +25,13 @@ export default function DesktopWalletShell({ logoVisible, page }: DesktopWalletS
   const { aspInfo } = useContext(AspContext)
   const { navigate } = useContext(NavigationContext)
   const { setOption, option } = useContext(OptionsContext)
-  const { collateralPositions = [], nclPositions = [] } = useContext(UsdcContext)
+  const { nclPositions = [] } = useContext(UsdcContext)
 
   const { t } = useTranslation()
 
   const predictEnabled = getPredictConfig(aspInfo.network, aspInfo.url || undefined).enabled
   const sovereignEnabled = isSovereignEnabled(aspInfo.network)
-  const advanceEnabled =
-    nclAvailable(normalizeSovereignNetwork(aspInfo.network)) ||
-    collateralPositions.length > 0 ||
-    nclPositions.length > 0
+  const advanceEnabled = nclAvailable(normalizeSovereignNetwork(aspInfo.network)) || nclPositions.length > 0
   const predictActive = page === Pages.Predict
   const sovereignActive = page === Pages.Sovereign
   const advanceActive = page === Pages.Advance
@@ -141,7 +138,7 @@ export default function DesktopWalletShell({ logoVisible, page }: DesktopWalletS
             data-testid='desktop-nav-advance'
             onClick={goToAdvance}
           >
-            <Glyph name='lock' size={20} strokeWidth={1.8} />
+            <Glyph name='dollar' size={20} strokeWidth={1.8} />
             <span>{t('usdc.advanceTitle')}</span>
           </button>
         ) : null}

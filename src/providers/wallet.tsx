@@ -77,7 +77,7 @@ import { deleteDeviceKey } from '../lib/deviceKey'
 import { passkeyMnemonic } from '../lib/passkey'
 import { usdcAvailable } from '../lib/usdc/config'
 import { clearUsdcSession, setUsdcSessionFromMnemonic } from '../lib/usdc/keys'
-import { loadCollateralAdvancePositions } from '../lib/usdc/collateralAdvanceStorage'
+import { loadNclPositions } from '../lib/usdc/nclStorage'
 import { loadUsdcSwaps, subscribeUsdcSwaps, wipeSatoraData } from '../lib/usdc/swaps'
 import { normalizePredictNetwork } from '../lib/predict/constants'
 import { readPredictPositionsForWallet, subscribePredictPositions } from '../lib/predict/storage'
@@ -376,11 +376,11 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialized, aspInfo.network, wallet.passkeyPrf, externalActivityVersion])
 
-  // Get dollars positions live in their own store; read again whenever history or swaps
-  // move, which is when a lock, fill or settlement can first be matched to a row.
-  const advancePositions = useMemo(() => {
+  // Borrow dollars (NCL) positions live in their own store; read again whenever history or swaps
+  // move, which is when a lock, fill, repayment or redemption can first be matched to a row.
+  const borrowPositions = useMemo(() => {
     if (!initialized || walletWiped.current) return []
-    return loadCollateralAdvancePositions()
+    return loadNclPositions()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialized, aspInfo.network, history, usdcSwaps, externalActivityVersion])
 
@@ -466,7 +466,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       usdcSwaps,
       predictPositions,
       sovereignPositions,
-      advancePositions,
+      borrowPositions,
       metadata: history.metadata,
       lnSends: history.lnSends,
       exits: history.exits,
@@ -480,7 +480,7 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
     usdcSwaps,
     predictPositions,
     sovereignPositions,
-    advancePositions,
+    borrowPositions,
     aspInfo.network,
     assetDisplayVersion,
   ])

@@ -16,7 +16,7 @@ import { readAllTransactionActivityMetadata, saveTransactionActivityMetadata } f
 import type { ExitRecord } from '../../lib/exitHistory'
 import type { WalletAssetSwap } from '../../lib/swapRepository'
 import type { UsdcSwapRecord } from '../../lib/usdc/swaps'
-import type { CollateralAdvancePositionRecord } from '../../lib/usdc/collateralAdvance'
+import type { NclPositionRecord } from '../../lib/usdc/ncl'
 import type { PredictPosition } from '../../lib/predict/storage'
 import { lnurlActivityResolver, sentActivityResolver, type SentPayment } from '@arkade-os/lnurl-client/arkade'
 import type { StoredPayment } from '@arkade-os/lnurl-client'
@@ -1421,30 +1421,55 @@ describe('activitiesToTxs — Satora USDC swaps and Predict positions', () => {
   })
 })
 
-describe('Get dollars rows', () => {
-  const advancePos = (over: Partial<CollateralAdvancePositionRecord> = {}): CollateralAdvancePositionRecord =>
+describe('Borrow dollars rows', () => {
+  const borrowPos = (over: Partial<NclPositionRecord> = {}): NclPositionRecord =>
     ({
-      rfqId: 'adv-1',
-      status: 'settled',
-      payoutMode: 'usdc',
-      kind: 0,
-      strikeCents: 2_400_000,
-      limitCents: 0,
-      collateralSats: '100000',
-      premiumSats: '52000',
-      payoutSats: '48000',
-      deadline: 1_700_000_180,
+      id: 'ncl-1',
+      programVersion: 'ncl_v1',
+      seriesId: 'series-1',
+      symbol: 'NCL-20270326-K24000',
+      network: 'bitcoin',
+      deskUrl: 'https://desk.ncl.test',
+      mmId: 'mm-a',
+      payoutRail: 'btc',
+      strike1Cents: '2400000',
+      strike2Cents: '0',
       expiry: 1_709_000_000,
-      createdAt: 1_700_000_000_000,
-      updatedAt: 1_700_000_000_000,
+      longAssetId: `${'11'.repeat(32)}0001`,
+      shortAssetId: `${'11'.repeat(32)}0002`,
+      controlAssetId: `${'11'.repeat(32)}0000`,
+      vaultAddress: 'ark1vault',
+      mintAddress: 'ark1mint',
+      genesisTxid: '11'.repeat(32),
+      placeholderBurnTxid: '22'.repeat(32),
+      bindTxids: ['33'.repeat(32)],
+      genesisVaultPkScriptHex: `5120${'44'.repeat(32)}`,
+      oracles: ['aa'.repeat(32), 'bb'.repeat(32), 'cc'.repeat(32)],
+      backupPkA: 'dd'.repeat(32),
+      backupPkB: 'ee'.repeat(32),
+      emergencyDelay: 2_592_000,
+      loanAmountCents: '100000',
+      btcNotionalSats: '100000',
+      payoutAmount: '48000',
+      payoutAssetId: null,
+      payoutPkScriptHex: `5120${'55'.repeat(32)}`,
+      userPkHex: '66'.repeat(32),
+      userPayoutKeyHex: '77'.repeat(32),
+      intentAddress: 'ark1intent',
+      intentPkScriptHex: `5120${'88'.repeat(32)}`,
+      deadline: 1_700_000_180,
+      exitDelay: 12_800,
+      status: 'redeemed',
+      createdAt: 1_700_000_000,
+      updatedAt: 1_700_000_000,
       ...over,
-    }) as CollateralAdvancePositionRecord
+    }) as NclPositionRecord
 
-  it('labels the lock, the dollars swap and what comes back by exact txid and swap id', () => {
-    const lock = arkTx('adv-lock', { type: 'SENT' as ArkTransaction['type'], amount: 100_000 })
-    const back = arkTx('adv-settle', { amount: 30_000, createdAt: 1_709_000_100_000 })
-    const early = arkTx('adv2-close', { amount: 40_000, createdAt: 1_705_000_000_000 })
-    const bitcoinAdvance = arkTx('adv2-fill', { amount: 48_000, createdAt: 1_700_000_050_000 })
+  it('labels the lock, dollars swap, BTC advance, early repayment, and maturity redemption by exact txid and swap id', () => {
+    const lock = arkTx('ncl-lock', { type: 'SENT' as ArkTransaction['type'], amount: 100_000 })
+    const back = arkTx('ncl-redeem', { amount: 30_000, createdAt: 1_709_000_100_000 })
+    const early = arkTx('ncl2-exit', { amount: 40_000, createdAt: 1_705_000_000_000 })
+    const bitcoinAdvance = arkTx('ncl2-fill', { amount: 48_000, createdAt: 1_700_000_050_000 })
     const unrelated = arkTx('other', { amount: 30_000, createdAt: 1_709_000_100_000 })
     const rows = activitiesToTxs(
       [
@@ -1469,23 +1494,23 @@ describe('Get dollars rows', () => {
             funded: true,
           } as UsdcSwapRecord,
         ],
-        advancePositions: [
-          advancePos({ fundingTxid: 'adv-lock', swapId: 'satora-adv', settleTxid: 'adv-settle' }),
-          advancePos({
-            rfqId: 'adv-2',
-            payoutMode: 'btc',
-            status: 'closed',
-            fillTxid: 'adv2-fill',
-            closeTxid: 'adv2-close',
+        borrowPositions: [
+          borrowPos({ fundingTxid: 'ncl-lock', swapId: 'satora-adv', redeemTxid: 'ncl-redeem' }),
+          borrowPos({
+            id: 'ncl-2',
+            payoutRail: 'btc',
+            status: 'exited',
+            fillTxid: 'ncl2-fill',
+            exitTxid: 'ncl2-exit',
           }),
         ],
       },
     )
     const byId = new Map(rows.map((r) => [r.redeemTxid, r]))
-    expect(byId.get('adv-lock')?.advance?.role).toBe('lock')
-    expect(byId.get('adv-settle')?.advance?.role).toBe('returned')
-    expect(byId.get('adv2-close')?.advance?.role).toBe('settledEarly')
-    expect(byId.get('adv2-fill')?.advance?.role).toBe('advance')
+    expect(byId.get('ncl-lock')?.advance?.role).toBe('lock')
+    expect(byId.get('ncl-redeem')?.advance?.role).toBe('returned')
+    expect(byId.get('ncl2-exit')?.advance?.role).toBe('settledEarly')
+    expect(byId.get('ncl2-fill')?.advance?.role).toBe('advance')
     expect(rows.find((r) => r.historyKey === 'usdc-swap:satora-adv')?.advance?.role).toBe('dollars')
     expect(byId.get('other')?.advance).toBeUndefined()
   })

@@ -947,74 +947,6 @@ export const translations = {
       tileProtect: 'Cover a fall in price',
       tileDollars: 'Borrow against your Bitcoin.',
     },
-    dollars: {
-      actionRecovery: 'Your Bitcoin was sent, but the wallet couldn’t confirm the contract. Check again.',
-      actionUnsure: 'The wallet couldn’t confirm whether your Bitcoin was sent. Check again before anything else.',
-      arkadeSwapDone: 'Your Bitcoin is locked and the dollars are in your wallet.',
-      arkadeSwapPartial:
-        'Your Bitcoin is locked and you got Bitcoin, but the switch to dollars didn’t go through. You can swap it from your wallet anytime.',
-      cameBack: 'Came back',
-      canSettleEarly: 'You can settle early.',
-      cancelled: 'The desk didn’t take it in time. All your Bitcoin came back to your wallet.',
-      checkAgain: 'Check again',
-      closeAck: 'I understand this ends the contract now and {btc} comes back to this wallet.',
-      closeFalls: 'It no longer matters. What comes back is set by this price.',
-      closeLose: 'Nothing more. You keep {kept}, and the contract ends now.',
-      closeRecap: 'End the contract now and take back what’s left of your {btc}.',
-      closeWhat: 'back to you now',
-      closeWhen: 'Now. The contract ends as soon as you confirm.',
-      deskBusy: 'The desk is busy right now. Nothing was sent. Wait a moment and try again.',
-      deskRefused: 'The desk can’t fill {amount} right now. Nothing was sent. Try a smaller amount or another date.',
-      deskTemporary: 'The desk couldn’t price this just now. Nothing was sent. Wait a moment and try again.',
-      emulatorMismatch: 'The desk answered with a key this wallet doesn’t trust. Nothing was sent.',
-      falls: 'Less Bitcoin comes back. At {strike} or below, none does.',
-      filledBtc: 'Your Bitcoin is locked and the Bitcoin you get is in your wallet.',
-      filledUsd: 'Your Bitcoin is locked. Your dollars are on their way.',
-      lose: 'The {btc} you lock. You keep {kept} and never send dollars back.',
-      loseCapped: 'The {btc} you lock and any rise above {cap}. You keep {kept}.',
-      openBack: 'At today’s {price}, {btc} would come back.',
-      openNone: 'At today’s {price}, nothing would come back.',
-      openToday: 'Open, ends today',
-      openWord: 'Open, {days} days left',
-      outOfRange: 'The desk can’t take this much or this little Bitcoin. Change the amount.',
-      overBalance: 'This needs {btc}, more than you have to spend.',
-      overCap: 'The most you can get is {max} at a time for now.',
-      returnedDetail: 'The desk didn’t open the contract.',
-      returnedNothing: 'The desk didn’t open the contract. Nothing was sent.',
-      returnedWord: 'Returned, {btc} came back',
-      rowTitle: '{got} for {locked}',
-      settleEarly: 'Settle early',
-      settledDetail: 'You settled before the date and kept {kept}.',
-      settledEarly: 'Settled early',
-      settledEarlyToast: 'Settled early. The rest of your Bitcoin is back in this wallet.',
-      settledMaturityDetail: 'Settled on {date}. You kept {kept}.',
-      settledMaturityNone: 'Settled, none came back',
-      settledMaturityWord: 'Settled, {btc} came back',
-      settledWord: 'Settled early, {btc} came back',
-      settlingDetail: 'The date has passed. The {date} price is being published.',
-      someDollars: 'Dollars',
-      spotMismatch: 'The desk’s Bitcoin price is {pct}% away from the wallet’s. Nothing was sent. Try again shortly.',
-      swapCapExceeded:
-        'This is more than one switch to dollars can take, about {btc}. Try a smaller amount or receive Bitcoin.',
-      swapUnavailable: 'The switch to dollars didn’t return a price. Try again or receive Bitcoin.',
-      takeBack: 'Take back {btc}',
-      the: 'the {what}',
-      uncertain:
-        'Your Bitcoin may already be on its way to the desk. Don’t try again: the wallet is checking this contract.',
-      unavailable: 'Get dollars isn’t available on this wallet right now.',
-      unlockUsd: 'Unlock your USD account to receive dollars, or receive Bitcoin.',
-      until: 'Until {date}',
-      untilAt: 'Until {date}, {time}',
-      waitingBack: 'The desk didn’t open the contract. Your {btc} is on its way back.',
-      waitingDetail: 'Your Bitcoin is locked and the dollars are on their way. Keep the wallet open.',
-      waitingWord: 'Waiting for the desk',
-      walletNotReady: 'The wallet isn’t ready yet. Nothing was sent. Try again in a moment.',
-      walletPriceUnavailable: 'Waiting for the wallet’s own Bitcoin price before asking the desk.',
-      when: 'On {date} at {time}. Nothing is taken before then, and you can settle early.',
-      youGot: 'You got',
-      youLocked: 'You locked',
-      youSent: 'You sent',
-    },
     predict: {
       introBody: 'Pick a 5-minute close and call whether Bitcoin finishes above or below the current price.',
       introCustodyNote:
@@ -2361,7 +2293,7 @@ export const translations = {
       toArkade: 'USD a Bitcoin',
       toUsdc: 'Bitcoin a USD',
       viewOnExplorer: 'Ver transacción',
-      advanceTitle: 'Obtener dólares',
+      advanceTitle: 'Pedir dólares',
     },
     vtxos: {
       automaticRenewal: 'La renovación automática ocurre para monedas que expiran dentro de {time}.',
@@ -3406,7 +3338,7 @@ export const translations = {
       toArkade: 'USD para Bitcoin',
       toUsdc: 'Bitcoin para USD',
       viewOnExplorer: 'Ver transação',
-      advanceTitle: 'Obter dólares',
+      advanceTitle: 'Emprestar dólares',
     },
     vtxos: {
       automaticRenewal: 'A renovação automática ocorre para moedas que vencem em até {time}.',
@@ -3497,16 +3429,15 @@ type EnglishDict = {
 }
 
 /**
- * The contract features (Predict, Earn, Protect, Get dollars) and their shared blocks ship
+ * The contract features (Predict, Earn, Protect, Borrow dollars) and their shared blocks ship
  * in English only, so other languages carry just the wallet's own labels and Activity lines
  * for them; every other section must be complete.
  */
 /** Predict keys the rest of the wallet shows (navigation, Home, Activity), translated with it. */
 type TranslatedPredictKey = 'title' | 'callHigherShort' | 'callLowerShort'
 
-export type TranslationDict = Omit<EnglishDict, 'sovereign' | 'contract' | 'predict' | 'dollars'> & {
+export type TranslationDict = Omit<EnglishDict, 'sovereign' | 'contract' | 'predict'> & {
   contract?: Partial<EnglishDict['contract']>
-  dollars?: Partial<EnglishDict['dollars']>
   predict: Pick<EnglishDict['predict'], TranslatedPredictKey> & Partial<EnglishDict['predict']>
   sovereign: Pick<EnglishDict['sovereign'], 'navEarn' | 'navProtect' | 'activityEarnMeta' | 'activityProtectMeta'> &
     Partial<EnglishDict['sovereign']>

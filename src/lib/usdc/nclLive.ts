@@ -8,6 +8,7 @@
  */
 import {
   arkade,
+  ArkAddress,
   asset,
   buildOffchainTx,
   ConditionWitness,
@@ -15,6 +16,7 @@ import {
   DefaultVtxo,
   EmulatorPacket,
   Extension,
+  isVtxoSpent,
   P2A,
   PrevArkTxField,
   RestArkProvider,
@@ -23,6 +25,7 @@ import {
   setArkPsbtField,
   Transaction,
   type ArkTxInput,
+  type ExtendedVirtualCoin,
   type ExtensionPacket,
   type IWallet,
   type ServiceWorkerWallet,
@@ -30,8 +33,31 @@ import {
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import { base64 } from '@scure/base'
 import { InsufficientFundsError, sendAssets, sendOffChain } from '../asp'
-import type { FetchLike } from './collateralAdvanceLive'
 import { resolvePinnedEmulatorPubkeyHex, type NclWalletConfig, type SovereignNetwork } from './config'
+
+export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Response>
+
+/** Decode an Arkade Bech32m address into its canonical lowercase P2TR `5120<64-hex>` script. */
+export const arkAddressToPkScriptHex = (address: string): string =>
+  bytesToHex(ArkAddress.decode(address).pkScript).toLowerCase()
+
+/**
+ * Inspect wallet's spendable non-asset BTC VTXOs and map them into explicit funding coin summaries
+ * carrying their Arkade expiry timestamps for fail-closed coin-expiry verification.
+ */
+export const selectWalletFundingCoins = async (
+  wallet: Pick<ServiceWorkerWallet, 'getVtxos'>,
+): Promise<{ valueSats: bigint; expiresAtSec?: number }[]> => {
+  const vtxos: ExtendedVirtualCoin[] = await wallet.getVtxos()
+  return vtxos
+    .filter((v) => !isVtxoSpent(v) && !v.isSwept && !v.isUnrolled && !(v.assets && v.assets.length > 0) && v.value > 0)
+    .map((v) => ({
+      valueSats: BigInt(v.value),
+      ...(v.expiresAt && Number.isFinite(v.expiresAt.getTime())
+        ? { expiresAtSec: Math.floor(v.expiresAt.getTime() / 1000) }
+        : {}),
+    }))
+}
 import {
   assertV1ProgramVersion,
   bindAndVerifyNclExitQuote,

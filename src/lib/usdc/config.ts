@@ -131,20 +131,6 @@ export const usdcAvailable = (network: string | undefined, walletHasMnemonic: bo
 
 export const explorerTxUrl = (hash: string): string => `${usdcConfig().explorerUrl}/tx/${hash}`
 
-export interface CollateralAdvanceConfig {
-  deskApiUrl?: string
-  emulatorUrl?: string
-  executorUrl?: string
-  deskPubkey?: string
-  oraclePubkey?: string
-  oracleBPubkey?: string
-  oracleCPubkey?: string
-  backupPubkey?: string
-  emulatorPubkey?: string
-  /** Optional minimum USD advance floor override (e.g. for capped mainnet smoke tests). */
-  minAdvanceUsd?: number
-}
-
 const cleanUrl = (value: string | undefined): string | undefined => {
   const trimmed = value?.trim().replace(/\/+$/, '')
   return trimmed && /^https?:\/\//i.test(trimmed) ? trimmed : undefined
@@ -180,94 +166,26 @@ const DEFAULT_SOVEREIGN_EMULATOR_URL: Record<SovereignNetwork, string> = {
   signet: 'https://emulator.mutinynet.arkade.sh',
 }
 
-const DEFAULT_SOVEREIGN_EXECUTOR_URL: Record<SovereignNetwork, string> = {
-  bitcoin: 'https://executor.arkade.sh',
-  mutinynet: 'https://executor.mutinynet.arkade.sh',
-  regtest: 'http://127.0.0.1:7080',
-  testnet: 'https://executor.mutinynet.arkade.sh',
-  signet: 'https://executor.mutinynet.arkade.sh',
-}
-
-const firstDeskPubkeyFromList = (raw: string | undefined): string | undefined => {
-  if (!raw) return undefined
-  for (const part of raw.split(',')) {
-    const entry = part.trim()
-    if (!entry) continue
-    const sep = entry.indexOf(':')
-    const candidate = cleanHex64(sep > 0 ? entry.slice(sep + 1) : entry)
-    if (candidate) return candidate
-  }
-  return undefined
-}
-
 /**
  * Provably unspendable NUMS x-only secp256k1 pubkeys (`sha256("sovereign:testnet:unused-oracle-b:0")`
  * and `sha256("sovereign:testnet:unused-oracle-c:1")`) used on non-mainnet networks when backup
  * DIA relayers are not configured. Mainnet (`bitcoin`) MUST always pin real backup oracle keys.
  */
-export const TESTNET_UNUSED_ORACLE_B_PUBKEY = 'ac7af4600606284cdea4b5d4d47edc09dcfe99ef8ddf778548a17abb33cf21a9'
-export const TESTNET_UNUSED_ORACLE_C_PUBKEY = 'c64e76cee6211357e6da117fe514cd785ee5f7403723b281fedbd389aaa5dd29'
+const TESTNET_UNUSED_ORACLE_B_PUBKEY = 'ac7af4600606284cdea4b5d4d47edc09dcfe99ef8ddf778548a17abb33cf21a9'
+const TESTNET_UNUSED_ORACLE_C_PUBKEY = 'c64e76cee6211357e6da117fe514cd785ee5f7403723b281fedbd389aaa5dd29'
 
 export const isTestnetUnusedOracleKey = (pubkeyHex: string | undefined): boolean => {
   const clean = pubkeyHex?.trim().toLowerCase()
   return clean === TESTNET_UNUSED_ORACLE_B_PUBKEY || clean === TESTNET_UNUSED_ORACLE_C_PUBKEY
 }
 
-const cleanMinAdvanceUsd = (value: string | undefined): number | undefined => {
-  const trimmed = value?.trim()
-  if (!trimmed || !/^\d+$/.test(trimmed)) return undefined
-  const parsed = Number(trimmed)
-  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= 5_000 ? parsed : undefined
-}
-
-export const collateralAdvanceConfig = (network?: SovereignNetwork): CollateralAdvanceConfig => {
-  const dedicatedDeskUrl = cleanUrl(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_DESK_URL))
-  const useLegacyFallback = !dedicatedDeskUrl
-  const envExecutor = (
-    fromRuntimeEnv(import.meta.env.VITE_ADVANCE_EXECUTOR_URL) ??
-    fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_EXECUTOR_URL)
-  )?.trim()
-  const isNonMainnet = Boolean(network && network !== 'bitcoin')
-  return {
-    deskApiUrl: dedicatedDeskUrl ?? cleanUrl(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_DESK_URL)),
-    emulatorUrl:
-      cleanUrl(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_EMULATOR_URL)) ??
-      cleanUrl(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_EMULATOR_URL)) ??
-      (network ? DEFAULT_SOVEREIGN_EMULATOR_URL[network] : undefined),
-    executorUrl:
-      envExecutor === 'none'
-        ? undefined
-        : (cleanUrl(envExecutor) ?? (network ? DEFAULT_SOVEREIGN_EXECUTOR_URL[network] : undefined)),
-    deskPubkey:
-      cleanHex64(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_DESK_PUBKEY)) ??
-      (useLegacyFallback
-        ? (cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_DESK_PUBKEY)) ??
-          firstDeskPubkeyFromList(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_DESKS)))
-        : undefined),
-    oraclePubkey:
-      cleanHex64(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_ORACLE_PUBKEY)) ??
-      (useLegacyFallback ? cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_ORACLE_PUBKEY)) : undefined),
-    oracleBPubkey:
-      cleanHex64(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_ORACLE_B_PUBKEY)) ??
-      (useLegacyFallback ? cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_ORACLE_B_PUBKEY)) : undefined) ??
-      (isNonMainnet ? TESTNET_UNUSED_ORACLE_B_PUBKEY : undefined),
-    oracleCPubkey:
-      cleanHex64(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_ORACLE_C_PUBKEY)) ??
-      (useLegacyFallback ? cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_ORACLE_C_PUBKEY)) : undefined) ??
-      (isNonMainnet ? TESTNET_UNUSED_ORACLE_C_PUBKEY : undefined),
-    backupPubkey:
-      cleanHex64(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_BACKUP_PUBKEY)) ??
-      (useLegacyFallback ? cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_BACKUP_PUBKEY)) : undefined),
-    emulatorPubkey:
-      (
-        fromRuntimeEnv(import.meta.env.VITE_ADVANCE_EMULATOR_PUBKEY) ??
-        fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_EMULATOR_PUBKEY)
-      )
-        ?.trim()
-        .toLowerCase() || undefined,
-    minAdvanceUsd: cleanMinAdvanceUsd(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_MIN_USD)),
-  }
-}
+const resolveEnvEmulatorPubkey = (): string | undefined =>
+  (
+    fromRuntimeEnv(import.meta.env.VITE_ADVANCE_EMULATOR_PUBKEY) ??
+    fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_EMULATOR_PUBKEY)
+  )
+    ?.trim()
+    .toLowerCase() || undefined
 
 /**
  * Resolve the wallet's locally pinned compressed Arkade emulator pubkey for `network`.
@@ -277,38 +195,11 @@ export const collateralAdvanceConfig = (network?: SovereignNetwork): CollateralA
  */
 export const resolvePinnedEmulatorPubkeyHex = (
   network: SovereignNetwork,
-  cfg: CollateralAdvanceConfig = collateralAdvanceConfig(network),
+  emulatorPubkeyOverride?: string,
 ): string | undefined => {
-  if (cfg.emulatorPubkey !== undefined) {
-    return cleanCompressedPubkeyHex(cfg.emulatorPubkey)
-  }
+  const explicit = emulatorPubkeyOverride ?? resolveEnvEmulatorPubkey()
+  if (explicit !== undefined) return cleanCompressedPubkeyHex(explicit)
   return cleanCompressedPubkeyHex(getEmulatorPubkeyOverrideForNetwork(network))
-}
-
-/**
- * True when Sovereign desk + emulator endpoints and all pinned V4 verification keys
- * (desk, primary oracle, independent backup relayers B/C, backup key, and network emulator pin)
- * are configured.
- */
-export const collateralAdvanceAvailable = (cfg?: CollateralAdvanceConfig, network?: SovereignNetwork): boolean => {
-  if (network === undefined && !cfg) return false
-  const resolved = cfg ?? collateralAdvanceConfig(network)
-  if (
-    network === 'bitcoin' &&
-    (isTestnetUnusedOracleKey(resolved.oracleBPubkey) || isTestnetUnusedOracleKey(resolved.oracleCPubkey))
-  ) {
-    return false
-  }
-  return Boolean(
-    resolved.deskApiUrl &&
-      resolved.emulatorUrl &&
-      resolved.deskPubkey &&
-      resolved.oraclePubkey &&
-      resolved.oracleBPubkey &&
-      resolved.oracleCPubkey &&
-      resolved.backupPubkey &&
-      (network === undefined || resolvePinnedEmulatorPubkeyHex(network, resolved)),
-  )
 }
 
 export interface NclWalletConfig {
@@ -356,29 +247,49 @@ const cleanUsdDecimals = (raw: string | undefined): number => {
 
 /**
  * Resolve multi-MM NCL V1 configuration.
- * Uses `VITE_NCL_DESK_URLS` when explicitly set, otherwise falls back to the configured advance desk URL
- * so any deployment running the updated lending desk automatically discovers active NCL series.
+ * Uses `VITE_NCL_DESK_URLS` when explicitly set, otherwise falls back to `VITE_ADVANCE_DESK_URL`
+ * / `VITE_SOVEREIGN_DESK_URL` so existing Railway deployments keep discovering active NCL series.
  */
 export const nclConfig = (network?: SovereignNetwork): NclWalletConfig => {
-  const base = collateralAdvanceConfig(network)
+  const dedicatedDeskUrl = cleanUrl(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_DESK_URL))
+  const useLegacyFallback = !dedicatedDeskUrl
+  const deskApiUrl = dedicatedDeskUrl ?? cleanUrl(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_DESK_URL))
+  const emulatorUrl =
+    cleanUrl(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_EMULATOR_URL)) ??
+    cleanUrl(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_EMULATOR_URL)) ??
+    (network ? DEFAULT_SOVEREIGN_EMULATOR_URL[network] : undefined)
+  const oraclePubkey =
+    cleanHex64(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_ORACLE_PUBKEY)) ??
+    (useLegacyFallback ? cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_ORACLE_PUBKEY)) : undefined)
+  const oracleBPubkey =
+    cleanHex64(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_ORACLE_B_PUBKEY)) ??
+    (useLegacyFallback ? cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_ORACLE_B_PUBKEY)) : undefined)
+  const oracleCPubkey =
+    cleanHex64(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_ORACLE_C_PUBKEY)) ??
+    (useLegacyFallback ? cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_ORACLE_C_PUBKEY)) : undefined)
+  const legacyBackupPubkey =
+    cleanHex64(fromRuntimeEnv(import.meta.env.VITE_ADVANCE_BACKUP_PUBKEY)) ??
+    (useLegacyFallback ? cleanHex64(fromRuntimeEnv(import.meta.env.VITE_SOVEREIGN_BACKUP_PUBKEY)) : undefined)
+  const explicitEmulatorPubkey = resolveEnvEmulatorPubkey()
+
   const explicitDesks = cleanUrlList(fromRuntimeEnv(import.meta.env.VITE_NCL_DESK_URLS))
-  const deskUrls = explicitDesks.length > 0 ? explicitDesks : base.deskApiUrl ? [base.deskApiUrl] : []
+  const deskUrls = explicitDesks.length > 0 ? explicitDesks : deskApiUrl ? [deskApiUrl] : []
   const explicitOracles = cleanUrlList(fromRuntimeEnv(import.meta.env.VITE_NCL_ORACLE_URLS))
-  const fallbackPrimaryOracle = base.deskApiUrl ? `${base.deskApiUrl}/api/v1/oracle` : undefined
+  const fallbackPrimaryOracle = deskApiUrl ? `${deskApiUrl}/api/v1/oracle` : undefined
   const oracleUrls: [string | undefined, string | undefined, string | undefined] = [
     explicitOracles[0] ?? fallbackPrimaryOracle,
     explicitOracles[1],
     explicitOracles[2],
   ]
   const pinnedOracles: [string, string, string] | undefined =
-    base.oraclePubkey &&
-    base.oracleBPubkey &&
-    base.oracleCPubkey &&
-    !isTestnetUnusedOracleKey(base.oracleBPubkey) &&
-    !isTestnetUnusedOracleKey(base.oracleCPubkey)
-      ? [base.oraclePubkey, base.oracleBPubkey, base.oracleCPubkey]
+    oraclePubkey &&
+    oracleBPubkey &&
+    oracleCPubkey &&
+    !isTestnetUnusedOracleKey(oracleBPubkey) &&
+    !isTestnetUnusedOracleKey(oracleCPubkey)
+      ? [oraclePubkey, oracleBPubkey, oracleCPubkey]
       : undefined
-  const backupA = cleanHex64(fromRuntimeEnv(import.meta.env.VITE_NCL_BACKUP_A_PUBKEY)) ?? base.backupPubkey
+  const backupA = cleanHex64(fromRuntimeEnv(import.meta.env.VITE_NCL_BACKUP_A_PUBKEY)) ?? legacyBackupPubkey
   const backupB = cleanHex64(fromRuntimeEnv(import.meta.env.VITE_NCL_BACKUP_B_PUBKEY))
   const pinnedBackups: [string, string] | undefined =
     backupA && backupB && backupA !== backupB ? [backupA, backupB] : undefined
@@ -386,8 +297,8 @@ export const nclConfig = (network?: SovereignNetwork): NclWalletConfig => {
   const pinnedUsdDecimals = cleanUsdDecimals(fromRuntimeEnv(import.meta.env.VITE_NCL_USD_DECIMALS))
   return {
     deskUrls,
-    emulatorUrl: base.emulatorUrl,
-    emulatorPubkey: network ? resolvePinnedEmulatorPubkeyHex(network, base) : base.emulatorPubkey,
+    emulatorUrl,
+    emulatorPubkey: network ? resolvePinnedEmulatorPubkeyHex(network, explicitEmulatorPubkey) : explicitEmulatorPubkey,
     oracleUrls,
     pinnedOracles,
     pinnedBackups,

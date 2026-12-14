@@ -119,7 +119,6 @@ const translatedPredictKeys = new Set(['predict.title', 'predict.callHigherShort
 // The contract features ship in English only; see TranslationDict in src/lib/i18n.ts.
 const isEnglishOnly = (key: string) =>
   key.startsWith('contract.') ||
-  key.startsWith('dollars.') ||
   (key.startsWith('predict.') && !translatedPredictKeys.has(key)) ||
   (key.startsWith('sovereign.') && !translatedOptionsKeys.has(key))
 

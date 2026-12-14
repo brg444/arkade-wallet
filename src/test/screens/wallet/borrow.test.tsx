@@ -189,7 +189,6 @@ const renderBorrow = (options: FakeOptions = {}) => {
                     balance: BigInt(0),
                     transfers: [],
                     swaps: [],
-                    collateralPositions: [],
                     nclPositions: options.positions ?? [],
                     refresh: vi.fn(async () => {}),
                     recordSwap: vi.fn(),
