@@ -5,7 +5,7 @@ import { OperatorContext } from '../providers/operator'
 import { WalletContext } from '../providers/wallet'
 import { consoleError } from '../lib/logs'
 import { getPredictConfig, VAULT_EXPIRY_LAG, type PredictConfig, type PredictKind } from '../lib/predict/constants'
-import { bytesToHex } from '../lib/predict/hex'
+import { bytesToHex } from '../lib/contracts/bytes'
 import {
   createDemoPredictEngine,
   createLivePredictEngine,

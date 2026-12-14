@@ -10,8 +10,15 @@ import { seriesLongPayoff, seriesShortPayoff } from '@arkade-os/derivatives-pric
 import { arkade, ArkAddress, asset, DefaultVtxo, Extension, networks, Transaction } from '@arkade-os/sdk'
 import { schnorr, secp256k1 } from '@noble/curves/secp256k1.js'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { keccak_256 } from '@noble/hashes/sha3.js'
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
+import { concatBytes, xOnly } from '../contracts/bytes'
+import {
+  directPayout,
+  exitSequence as sharedExitSequence,
+  payoutVtxo as sharedPayoutVtxo,
+  scriptArg,
+} from '../contracts/arkade'
+import { DIA_HALF, DIA_PUBKEY, DIA_SCALE, diaIntentDigest } from '../contracts/dia'
 import nclExitIntentV1ArtifactJson from './artifacts/ncl_exit_intent_v1.artifact.json'
 import nclGenesisVaultV1ArtifactJson from './artifacts/ncl_genesis_vault_v1.artifact.json'
 import nclMintV1ArtifactJson from './artifacts/ncl_mint_v1.artifact.json'
@@ -58,8 +65,6 @@ const NCL_DUMMY_PAYOUT_ASSET_ID = AssetId.create(
 ).toString()
 
 const SATS = BigInt(100_000_000)
-const DIA_SCALE = BigInt(10) ** BigInt(16)
-const DIA_HALF = DIA_SCALE / BigInt(2)
 const FIX_DOMAIN = new TextEncoder().encode('BTCUSD-FIX')
 const HEX64_RE = /^[0-9a-f]{64}$/
 const P2TR_RE = /^5120[0-9a-f]{64}$/
@@ -67,15 +72,8 @@ const P2TR_RE = /^5120[0-9a-f]{64}$/
 /** Pinned DIA Lasernet BTC/USD signers (`0x10 ||` compressed 33-byte secp256k1 pubkey). */
 const NCL_DIA_PUBKEYS: readonly Uint8Array[] = [
   hexToBytes('1002b79a8537202478fb5285c4b580d32160471c2671ad8cc0711f9dd8c88f962277'),
-  hexToBytes('100211ee120bca9f272034d98b1b026bb4ab735ebeb5da8be6a69bf7ee0ea24cfd48'),
+  DIA_PUBKEY,
 ]
-
-const DIA_DOMAIN = hexToBytes('f57d55f057fd4aba6b1a7f8bccb6a3e826cf71fd34971f22a39d7ffd6e620fb3')
-const DIA_TYPEHASH = hexToBytes('24e574fa7512cc24e9109b981256e33759d91bc2ee9b74a2bf633e013c0620b5')
-const DIA_INTENT_TYPE = hexToBytes('ef9b6324ed493183babb66ed98fcf36e9bcb0243ae4c5a29fcd99184b08f1899')
-const DIA_VERSION = hexToBytes('e6bbd6277e1bf288eed5e8d1780f9a50b239e86b153736bceebccf4ea79d90b3')
-const DIA_SYMBOL = hexToBytes('ee62665949c883f9e0f6f002eac32e00bd59dfe6c34e92a91c37d6a8322d6489')
-const DIA_SOURCE = hexToBytes('f5a695b63ab16fd8278cb1cf7d29f274a9574b64e0b894750e08c990fc8891bc')
 
 export class NclVerificationError extends Error {
   readonly code: string
@@ -113,17 +111,19 @@ const hrpForSovereignNetwork = (network: SovereignNetwork): string => {
 }
 
 const xOnlyBytes = (key: Uint8Array): Uint8Array => {
-  if (key.length === 32) return key
-  if (key.length === 33 && (key[0] === 0x02 || key[0] === 0x03)) return key.subarray(1)
-  throw new NclVerificationError('invalid_key', `expected 32- or 33-byte pubkey, got ${key.length}`)
+  try {
+    return xOnly(key)
+  } catch (err) {
+    throw new NclVerificationError('invalid_key', err instanceof Error ? err.message : String(err))
+  }
 }
 
 const exitSequence = (seconds: bigint): bigint => {
-  const units = seconds >> BigInt(9)
-  if (units < BigInt(1) || units > BigInt(0xffff)) {
-    throw new NclVerificationError('invalid_exit', `exit delay out of BIP-68 time range: ${seconds}`)
+  try {
+    return sharedExitSequence(seconds)
+  } catch (err) {
+    throw new NclVerificationError('invalid_exit', err instanceof Error ? err.message : String(err))
   }
-  return BigInt(0x400000) | units
 }
 
 const assetIdArg = (name: string, assetIdStr: string): Record<string, bigint | Uint8Array> => {
@@ -134,11 +134,6 @@ const assetIdArg = (name: string, assetIdStr: string): Record<string, bigint | U
   }
 }
 
-const scriptArg = (name: string, programKey: Uint8Array): Record<string, bigint | Uint8Array> => ({
-  [`${name}.program`]: programKey,
-  [`${name}.version`]: BigInt(1),
-})
-
 const addressOfProgram = (
   script: InstanceType<typeof arkade.ArkadeProgramScript>,
   serverKey: Uint8Array,
@@ -146,45 +141,12 @@ const addressOfProgram = (
 ): string => new ArkAddress(xOnlyBytes(serverKey), script.tweakedPublicKey, hrp).encode()
 
 const payoutVtxo = (userPk: Uint8Array, serverKey: Uint8Array, exit: bigint = NCL_DEFAULT_EXIT_S): DefaultVtxo.Script =>
-  new DefaultVtxo.Script({
-    pubKey: xOnlyBytes(userPk),
-    serverPubKey: xOnlyBytes(serverKey),
-    csvTimelock: { value: exit, type: 'seconds' },
-  })
-
-const directPayout = (outputKey: Uint8Array): { pkScript: Uint8Array; tweakedPublicKey: Uint8Array } => {
-  const key = xOnlyBytes(outputKey)
-  const pkScript = new Uint8Array(34)
-  pkScript[0] = 0x51
-  pkScript[1] = 0x20
-  pkScript.set(key, 2)
-  return { pkScript, tweakedPublicKey: key }
-}
+  sharedPayoutVtxo(xOnlyBytes(userPk), xOnlyBytes(serverKey), exit)
 
 const p2trOutputKey = (scriptHex: string): Uint8Array | null => {
   const clean = scriptHex.trim().toLowerCase()
   if (!P2TR_RE.test(clean)) return null
   return hexToBytes(clean.slice(4))
-}
-
-const concatBytes = (...parts: Uint8Array[]): Uint8Array => {
-  const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0))
-  let at = 0
-  for (const p of parts) {
-    out.set(p, at)
-    at += p.length
-  }
-  return out
-}
-
-const abiWord = (value: bigint): Uint8Array => {
-  const out = new Uint8Array(32)
-  let rest = value
-  for (let i = 31; i >= 0; i--) {
-    out[i] = Number(rest & BigInt(0xff))
-    rest >>= BigInt(8)
-  }
-  return out
 }
 
 const le64 = (value: bigint): Uint8Array => {
@@ -1628,26 +1590,7 @@ export const diaCentsOf = (price18: bigint): bigint => {
   return cents
 }
 
-export const diaIntentDigest = (intent: {
-  price: bigint
-  time: number
-  nonce: bigint
-  intentExpiry: number
-}): Uint8Array => {
-  const body = concatBytes(
-    DIA_TYPEHASH,
-    DIA_INTENT_TYPE,
-    DIA_VERSION,
-    abiWord(BigInt(1050)),
-    abiWord(intent.nonce),
-    abiWord(BigInt(intent.intentExpiry)),
-    DIA_SYMBOL,
-    abiWord(intent.price),
-    abiWord(BigInt(intent.time)),
-    DIA_SOURCE,
-  )
-  return keccak_256(concatBytes(Uint8Array.of(0x19, 0x01), DIA_DOMAIN, keccak_256(body)))
-}
+export { diaIntentDigest }
 
 export const btcUsdFixDigest = (input: { expiry: bigint; cents: bigint; time: bigint }): Uint8Array =>
   sha256(concatBytes(FIX_DOMAIN, le64(input.expiry), le64(input.cents), le64(input.time)))

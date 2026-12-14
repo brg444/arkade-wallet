@@ -12,7 +12,7 @@ import {
 } from '../../../lib/predict/constants'
 import { bindPredictContracts } from '../../../lib/predict/contracts'
 import { registerPredictExecutorDelegations } from '../../../lib/predict/executor'
-import { bytesToHex, hexToBytes } from '../../../lib/predict/hex'
+import { bytesToHex, hexToBytes } from '../../../lib/contracts/bytes'
 
 const SERVER_KEY = secp256k1.getPublicKey(hexToBytes('11'.repeat(32)), true).subarray(1)
 const EMULATOR_KEY = secp256k1.getPublicKey(hexToBytes('22'.repeat(32)), true)

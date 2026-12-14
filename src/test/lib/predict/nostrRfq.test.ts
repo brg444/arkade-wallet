@@ -19,7 +19,7 @@ import {
   RFQ_KIND,
 } from '../../../lib/predict/constants'
 import { bindPredictContracts, payoutVtxo } from '../../../lib/predict/contracts'
-import { bytesToHex, hexToBytes } from '../../../lib/predict/hex'
+import { bytesToHex, hexToBytes } from '../../../lib/contracts/bytes'
 import {
   acceptNostrPredictPosition,
   collectRfqReplies,

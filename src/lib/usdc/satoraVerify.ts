@@ -43,6 +43,7 @@ import {
 } from '@lendasat/lendaswap-sdk-pure'
 import { ripemd160 } from '@noble/hashes/legacy.js'
 import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesEqual } from '../contracts/bytes'
 import { domainSeparator, encodeAbiParameters, encodeFunctionData, hashTypedData, keccak256, toHex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { arbitrum } from 'viem/chains'
@@ -176,9 +177,6 @@ const toXOnlyPubKey = (input: string | Uint8Array | undefined, label: string): U
   if (bytes.length === 32) return bytes
   throw new SatoraSwapRejected(`invalid ${label} length`)
 }
-
-const bytesEqual = (a: Uint8Array, b: Uint8Array): boolean =>
-  a.length === b.length && a.every((byte, idx) => byte === b[idx])
 
 const assertBoundedInt = (value: unknown, min: number, max: number, label: string): number => {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {

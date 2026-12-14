@@ -12,7 +12,7 @@ import {
   type PredictNetworkProfile,
 } from './constants'
 import { backupKeyMatches, bindPredictContracts, oracleKeyMatches, verifiedSignerKey } from './contracts'
-import { bytesToHex, hexToBytes, xOnly } from './hex'
+import { bytesToHex, hexToBytes, xOnly } from '../contracts/bytes'
 
 const ARKADE_RELAY = 'wss://nostr.arkade.sh'
 const HEX64 = /^[0-9a-f]{64}$/

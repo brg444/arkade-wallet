@@ -33,6 +33,7 @@ import {
 } from '@arkade-os/sdk'
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import { base64 } from '@scure/base'
+import { bytesEqual } from '../contracts/bytes'
 import { InsufficientFundsError, sendAssets, sendOffChain } from '../operator'
 import { resolvePinnedEmulatorPubkeyHex, type NclWalletConfig, type SovereignNetwork } from './config'
 
@@ -1397,8 +1398,6 @@ export const fetchNclQuorumFixingLive = async (opts: {
   )
   return { quorum: selectNclQuorumFixing(fixings, opts.expectedOracles), fixings }
 }
-
-const bytesEqual = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((v, idx) => v === b[idx])
 
 const verifyTapTreeMatchesOutput = (
   expectedPkScript: Uint8Array,

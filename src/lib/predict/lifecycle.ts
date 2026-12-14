@@ -35,7 +35,7 @@ import {
   type PredictTerms,
 } from './contracts'
 import { consoleError } from '../logs'
-import { bytesToHex, hexToBytes, xOnly } from './hex'
+import { bytesToHex, hexToBytes, xOnly } from '../contracts/bytes'
 import { holderPayoff, settlementOutputs } from './pricing'
 import type { PredictPosition, PredictPositionPhase } from './storage'
 

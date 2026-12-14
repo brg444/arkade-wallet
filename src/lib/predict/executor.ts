@@ -1,6 +1,6 @@
 import type { arkade } from '@arkade-os/sdk'
 import { OPTION_INTENT_ARTIFACT, PREDICT_VAULT_ARTIFACT } from './contracts'
-import { bytesToHex, xOnly } from './hex'
+import { bytesToHex, xOnly } from '../contracts/bytes'
 
 export interface BoundContractArgs {
   intent: Record<string, bigint | Uint8Array>

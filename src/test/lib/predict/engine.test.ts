@@ -22,7 +22,7 @@ import {
   PredictFundingUncertain,
   type PredictQuote,
 } from '../../../lib/predict/engine'
-import { bytesToHex, hexToBytes } from '../../../lib/predict/hex'
+import { bytesToHex, hexToBytes } from '../../../lib/contracts/bytes'
 import type { PredictRfqQuote } from '../../../lib/predict/nostrRfq'
 import type { PredictPosition, PredictPositionPhase } from '../../../lib/predict/storage'
 

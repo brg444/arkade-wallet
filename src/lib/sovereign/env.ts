@@ -1,18 +1,13 @@
 import type { NetworkId, SovereignDeskConfig } from '@arkade-os/sovereign-client'
 import { fromRuntimeEnv } from '../constants'
+import { parseContractNetwork } from '../contracts/network'
 
 export type SovereignConfigWarning = 'backup_key_conflict'
 
 const HEX64 = /^[0-9a-f]{64}$/
 
 export function normalizeSovereignNetwork(raw?: string | null): NetworkId {
-  const clean = raw?.trim().toLowerCase() ?? ''
-  if (clean === '' || clean === 'mainnet' || clean === 'bitcoin') return 'bitcoin'
-  if (clean === 'mutinynet') return 'mutinynet'
-  if (clean === 'regtest') return 'regtest'
-  if (clean === 'testnet') return 'testnet'
-  if (clean === 'signet') return 'signet'
-  return 'bitcoin'
+  return parseContractNetwork(raw) ?? 'bitcoin'
 }
 
 export function parseHex64(raw: string | undefined): string | null {

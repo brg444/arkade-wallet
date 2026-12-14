@@ -1,4 +1,5 @@
 import { fromRuntimeEnv, getEmulatorPubkeyOverrideForNetwork } from '../constants'
+import { parseContractNetwork } from '../contracts/network'
 import type { SovereignNetwork } from './types'
 
 export type { SovereignNetwork }
@@ -44,15 +45,8 @@ const cleanUsdDecimals = (raw: string | undefined): number => {
   return Number.isInteger(n) && n >= 2 && n <= 18 ? n : 2
 }
 
-export const normalizeSovereignNetwork = (network: string | undefined | null): SovereignNetwork | undefined => {
-  const clean = (network ?? '').trim().toLowerCase()
-  if (clean === 'bitcoin' || clean === 'mainnet') return 'bitcoin'
-  if (clean === 'mutinynet') return 'mutinynet'
-  if (clean === 'regtest') return 'regtest'
-  if (clean === 'testnet') return 'testnet'
-  if (clean === 'signet') return 'signet'
-  return undefined
-}
+export const normalizeSovereignNetwork = (network: string | undefined | null): SovereignNetwork | undefined =>
+  parseContractNetwork(network)
 
 const DEFAULT_SOVEREIGN_EMULATOR_URL: Record<SovereignNetwork, string> = {
   bitcoin: 'https://emulator.arkade.computer',

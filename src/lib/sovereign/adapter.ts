@@ -68,6 +68,8 @@ import {
   type WatchRow,
 } from '@arkade-os/sovereign-client'
 import { sendOffChain } from '../operator'
+import { bytesToHex, xOnly } from '../contracts/bytes'
+import { isPreSubmitSelectionError, pickSmallestFitVtxo as sharedPickSmallestFitVtxo } from '../contracts/arkade'
 import type { SovereignWalletConfig } from './config'
 import {
   readSovereignPositions,
@@ -156,18 +158,6 @@ const DELEGATION_TIMEOUT_MS = 3_000
 const DERIBIT_PREVIEW_TTL_MS = 5 * 60_000
 const HEX64 = /^[0-9a-f]{64}$/
 
-function bytesToHex(bytes: Uint8Array): string {
-  let out = ''
-  for (let i = 0; i < bytes.length; i++) out += bytes[i]!.toString(16).padStart(2, '0')
-  return out
-}
-
-function xOnly(key: Uint8Array): Uint8Array {
-  if (key.length === 32) return key
-  if (key.length === 33 && (key[0] === 0x02 || key[0] === 0x03)) return key.subarray(1)
-  throw new Error(`Expected 32-byte or 33-byte pubkey, got ${key.length} bytes`)
-}
-
 /**
  * Thrown when `fundSovereignOffChain` fails with an ambiguous error after the
  * transfer may already have reached the operator. The position was persisted
@@ -241,33 +231,7 @@ export function pickSmallestFitVtxo<T extends Pick<ExtendedVirtualCoin, 'value' 
   targetAmount: number,
   minChange = Number(DUST_SATS),
 ): T | undefined {
-  if (!Number.isSafeInteger(targetAmount) || targetAmount <= 0) return undefined
-  const expiryOf = (vtxo: T) => vtxo.expiresAt?.getTime() ?? Number.POSITIVE_INFINITY
-  let best: T | undefined
-  for (const vtxo of vtxos) {
-    if (vtxo.assets && vtxo.assets.length > 0) continue
-    const fitsExact = vtxo.value === targetAmount
-    const fitsWithChange = vtxo.value >= targetAmount + minChange
-    if (!fitsExact && !fitsWithChange) continue
-    if (!best) {
-      best = vtxo
-      continue
-    }
-    if (vtxo.value !== best.value) {
-      if (vtxo.value < best.value) best = vtxo
-      continue
-    }
-    if (expiryOf(vtxo) < expiryOf(best)) {
-      best = vtxo
-    }
-  }
-  return best
-}
-
-const isPreSubmitSelectionError = (err: unknown): boolean => {
-  if (!(err instanceof Error)) return false
-  if (err.name === 'VtxoReservedError') return true
-  return err.message.includes('send({ selectedVtxos }):')
+  return sharedPickSmallestFitVtxo(vtxos, targetAmount, minChange)
 }
 
 export async function fundSovereignOffChain(wallet: IWallet, amount: number, address: string): Promise<string> {

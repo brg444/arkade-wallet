@@ -1,5 +1,5 @@
 import { centsOf, intentSigned } from './contracts'
-import { hexToBytes } from './hex'
+import { hexToBytes } from '../contracts/bytes'
 import { openingSample, windowOpen } from './pricing'
 
 /** Maximum age (seconds) for a spot price sample to be accepted as live. */

@@ -21,7 +21,7 @@ import {
   predictFixDigest,
   predictVaultProgram,
 } from '../../../lib/predict/contracts'
-import { bytesToHex, hexToBytes } from '../../../lib/predict/hex'
+import { bytesToHex, hexToBytes } from '../../../lib/contracts/bytes'
 import {
   cancelLivePredictIntent,
   classifyPredictIntent,
