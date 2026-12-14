@@ -1,4 +1,11 @@
-import { arkade, CSVMultisigTapscript, networks, Transaction } from '@arkade-os/sdk'
+import {
+  arkade,
+  CSVMultisigTapscript,
+  DelegateVtxo,
+  ExecutorContractHandler,
+  networks,
+  Transaction,
+} from '@arkade-os/sdk'
 import { schnorr, secp256k1 } from '@noble/curves/secp256k1.js'
 import { base64 } from '@scure/base'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -31,6 +38,7 @@ import {
   predictSettlePriceCents,
   predictVaultProgram,
   refundOutputs,
+  resolvePredictSignerBinding,
   settlePayouts,
   submitCospend,
   verifiedSignerKey,
@@ -291,6 +299,125 @@ describe('predict oracle fixing, signer verification, payouts, and cospend build
     expect(verifiedSignerKey(holderAddr, MAINNET_DESK.pubkey, SERVER_KEY, MAINNET_EXIT)).toBeUndefined()
     expect(verifiedSignerKey(holderAddr, '00'.repeat(32), SERVER_KEY, MAINNET_EXIT)).toBeUndefined()
     expect(verifiedSignerKey(holderAddr, 'short', SERVER_KEY, MAINNET_EXIT)).toBeUndefined()
+  })
+
+  it('verifies DelegateVtxo and Executor renewal addresses and fails closed on spoofed signer keys', () => {
+    const delegateKey = secp256k1.getPublicKey(hexToBytes('aa'.repeat(32)), true).subarray(1)
+    const wrongDelegateKey = secp256k1.getPublicKey(hexToBytes('bb'.repeat(32)), true).subarray(1)
+    const delegateScript = new DelegateVtxo.Script({
+      pubKey: HOLDER_KEY,
+      serverPubKey: SERVER_KEY,
+      delegatePubKey: delegateKey,
+      csvTimelock: { type: 'seconds', value: MAINNET_EXIT },
+    })
+    const delegateAddr = delegateScript.address(networks.bitcoin.hrp, SERVER_KEY).encode()
+    const holderHex = bytesToHex(HOLDER_KEY)
+
+    // Without delegateKeys, strict DefaultVtxo check returns undefined; with delegateKeys it matches.
+    expect(verifiedSignerKey(delegateAddr, holderHex, SERVER_KEY, MAINNET_EXIT)).toBeUndefined()
+    expect(
+      verifiedSignerKey(delegateAddr, holderHex, SERVER_KEY, MAINNET_EXIT, { delegateKeys: [wrongDelegateKey] }),
+    ).toBeUndefined()
+    const matchedDelegate = verifiedSignerKey(delegateAddr, holderHex, SERVER_KEY, MAINNET_EXIT, {
+      delegateKeys: [delegateKey],
+    })
+    expect(matchedDelegate).toBeDefined()
+    expect(bytesToHex(matchedDelegate!)).toBe(holderHex)
+
+    // Executor renewal contract verification (SDK 0.5.21 ExecutorContractParams)
+    const batchCosignerPubKey = secp256k1.getPublicKey(hexToBytes('cc'.repeat(32)), true)
+    const operatorPubKey = secp256k1.getPublicKey(hexToBytes('11'.repeat(32)), true)
+    const ownerCompressed = new Uint8Array([2, ...HOLDER_KEY])
+    const renewalTemplate = {
+      exitDelay: Number(exitSequence(MAINNET_EXIT)),
+      renewalWindow: 86_400,
+      maxFee: 1_000,
+      batchCosignerPubKey,
+      operatorPubKey,
+      emulatorPubKey: EMULATOR_KEY,
+    }
+    const executorScript = ExecutorContractHandler.createScript(
+      ExecutorContractHandler.serializeParams({
+        template: 'renewal',
+        owner: ownerCompressed,
+        ...renewalTemplate,
+      }),
+    )
+    const executorAddr = executorScript.address(networks.bitcoin.hrp, SERVER_KEY).encode()
+    const matchedExec = verifiedSignerKey(executorAddr, holderHex, SERVER_KEY, MAINNET_EXIT, {
+      executorTemplates: [renewalTemplate],
+    })
+    expect(matchedExec).toBeDefined()
+    expect(bytesToHex(matchedExec!)).toBe(holderHex)
+
+    // resolvePredictSignerBinding resolves DelegateVtxo/Executor payoutKey while rejecting spoofed keys
+    const delegateBinding = resolvePredictSignerBinding({
+      address: delegateAddr,
+      pubkey: holderHex,
+      serverKey: SERVER_KEY,
+      exit: MAINNET_EXIT,
+      emulatorKey: EMULATOR_KEY,
+      delegateKeys: [delegateKey],
+    })
+    expect(delegateBinding.kind).toBe('delegate')
+    expect(bytesToHex(delegateBinding.signerKey!)).toBe(holderHex)
+    expect(bytesToHex(delegateBinding.payoutKey)).toBe(bytesToHex(delegateScript.tweakedPublicKey))
+
+    // Even when delegateKeys aren't passed (e.g., runtime wallet address), kind resolves as 'wallet' with real payoutKey
+    const walletBinding = resolvePredictSignerBinding({
+      address: delegateAddr,
+      pubkey: holderHex,
+      serverKey: SERVER_KEY,
+      exit: MAINNET_EXIT,
+      emulatorKey: EMULATOR_KEY,
+    })
+    expect(walletBinding.kind).toBe('wallet')
+    expect(bytesToHex(walletBinding.signerKey!)).toBe(holderHex)
+    expect(bytesToHex(walletBinding.payoutKey)).toBe(bytesToHex(delegateScript.tweakedPublicKey))
+
+    // Fail-closed negative cases: tweaked key passed as signer, server key, emulator key, disallowed key, zero key
+    expect(
+      resolvePredictSignerBinding({
+        address: delegateAddr,
+        pubkey: bytesToHex(delegateScript.tweakedPublicKey),
+        serverKey: SERVER_KEY,
+        exit: MAINNET_EXIT,
+      }).kind,
+    ).toBe('invalid')
+    expect(
+      resolvePredictSignerBinding({
+        address: delegateAddr,
+        pubkey: bytesToHex(SERVER_KEY),
+        serverKey: SERVER_KEY,
+        exit: MAINNET_EXIT,
+      }).kind,
+    ).toBe('invalid')
+    expect(
+      resolvePredictSignerBinding({
+        address: delegateAddr,
+        pubkey: bytesToHex(EMULATOR_KEY.subarray(1)),
+        serverKey: SERVER_KEY,
+        exit: MAINNET_EXIT,
+        emulatorKey: EMULATOR_KEY,
+      }).kind,
+    ).toBe('invalid')
+    expect(
+      resolvePredictSignerBinding({
+        address: delegateAddr,
+        pubkey: MAINNET_ORACLE_PUBKEY,
+        serverKey: SERVER_KEY,
+        exit: MAINNET_EXIT,
+        disallowedKeys: [MAINNET_ORACLE_PUBKEY],
+      }).kind,
+    ).toBe('invalid')
+    expect(
+      resolvePredictSignerBinding({
+        address: delegateAddr,
+        pubkey: '00'.repeat(32),
+        serverKey: SERVER_KEY,
+        exit: MAINNET_EXIT,
+      }).kind,
+    ).toBe('invalid')
   })
 
   it('computes settlePayouts and refundOutputs across winner, loser, tie, split, and error boundaries', () => {

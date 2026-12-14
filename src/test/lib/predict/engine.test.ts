@@ -1,4 +1,4 @@
-import { networks, type IWallet } from '@arkade-os/sdk'
+import { DelegateVtxo, networks, type IWallet } from '@arkade-os/sdk'
 import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -364,5 +364,104 @@ describe('createLivePredictEngine security & fail-closed validation (#5, #6, #7,
     await expect(live.cancelPosition(expiredPos)).resolves.toEqual({ txid: 'cancel-live-tx' })
     expect(mocks.cancelLivePredictIntent).toHaveBeenCalledTimes(1)
     await expect(demo.cancelPosition(expiredPos)).resolves.toEqual({ txid: 'cnclexpired' })
+  })
+
+  it('quotes, verifies, and registers executor delegations for DelegateVtxo wallets while failing closed on spoofed keys', async () => {
+    const delegateKey = secp256k1.getPublicKey(hexToBytes('dd'.repeat(32)), true).subarray(1)
+    const delegateScript = new DelegateVtxo.Script({
+      pubKey: HOLDER_KEY,
+      serverPubKey: SERVER_KEY,
+      delegatePubKey: delegateKey,
+      csvTimelock: { type: 'seconds', value: MAINNET_EXIT },
+    })
+    const delegateAddr = delegateScript.address(networks.bitcoin.hrp, SERVER_KEY).encode()
+    const delegatePkScriptHex = bytesToHex(delegateScript.pkScript)
+
+    const send = vi.fn(async () => 'tx-delegate-funded')
+    const wallet = { getSpendableVtxos: vi.fn(async () => []), send } as unknown as IWallet
+    const engine = createLivePredictEngine(config, wallet)
+
+    const deadline = NOW_SEC + PREDICT_LOCK_S
+    const expectedBound = bindPredictContracts({
+      kind: 2,
+      strike: BigInt(STRIKE_CENTS),
+      collateral: PAYOUT_SATS,
+      stake: STAKE_SATS,
+      expiry: BigInt(EXPIRY),
+      deadline: BigInt(deadline),
+      exit: MAINNET_EXIT,
+      writerPk: hexToBytes(MAINNET_DESK.pubkey),
+      holderPk: HOLDER_KEY,
+      holderPayoutKey: delegateScript.tweakedPublicKey,
+      oraclePk: hexToBytes(MAINNET_ORACLE_PUBKEY),
+      backupPk: hexToBytes(MAINNET_BACKUP_PUBKEY),
+      voidAfter: PREDICT_VOID_AFTER,
+      fallbackDelay: MAINNET_FALLBACK_DELAY,
+      finalExitDelay: MAINNET_FINAL_EXIT_DELAY,
+      readFee: PREDICT_READ_FEE,
+      serverKey: SERVER_KEY,
+      emulatorKey: EMULATOR_KEY,
+      hrp: networks.bitcoin.hrp,
+    })
+
+    let sentProfile: Record<string, unknown> | undefined
+    mocks.collectRfqReplies.mockImplementationOnce(
+      async ({ payload }: { payload: { rfq_id: string; profile: Record<string, unknown> } }) => {
+        sentProfile = payload.profile
+        return [
+          buildValidReply(payload.rfq_id, {
+            profile: {
+              deadline,
+              intent_address: expectedBound.intentAddress,
+              vault_address: expectedBound.vaultAddress,
+              writer_pk_script: bytesToHex(expectedBound.writerPkScript),
+            },
+          }),
+        ]
+      },
+    )
+
+    const quoted = await engine.requestQuote({
+      kind: 2,
+      lineCents: STRIKE_CENTS,
+      stakeSats: STAKE_SATS,
+      expiry: EXPIRY,
+      holderAddress: delegateAddr,
+      holderPubkey: HOLDER_PUBKEY_HEX,
+      spotCents: STRIKE_CENTS,
+      referenceSpotCents: STRIKE_CENTS,
+      vol: 0.55,
+    })
+    expect(sentProfile?.holder_pubkey).toBe(HOLDER_PUBKEY_HEX)
+    expect(sentProfile?.holder_pk_script).toBe(delegatePkScriptHex)
+    expect(quoted.quotes).toHaveLength(1)
+    expect(quoted.quotes[0]!.intentAddress).toBe(expectedBound.intentAddress)
+    expect(quoted.quotes[0]!.vaultAddress).toBe(expectedBound.vaultAddress)
+
+    const funded = await engine.fundQuote(quoted.quotes[0]!, delegateAddr, HOLDER_PUBKEY_HEX)
+    expect(funded.phase).toBe('funded')
+    expect(funded.fundingTxid).toBe('tx-delegate-funded')
+    expect(mocks.registerPredictExecutorDelegations).toHaveBeenCalledTimes(1)
+    const regArg = mocks.registerPredictExecutorDelegations.mock.calls[0]?.[0] as {
+      bound: { holderPkScript: Uint8Array; intentAddress: string; vaultAddress: string }
+    }
+    expect(bytesToHex(regArg.bound.holderPkScript)).toBe(delegatePkScriptHex)
+    expect(regArg.bound.intentAddress).toBe(expectedBound.intentAddress)
+    expect(regArg.bound.vaultAddress).toBe(expectedBound.vaultAddress)
+
+    // Still fails closed if someone passes the tweaked key or server key as holderPubkey
+    await expect(
+      engine.requestQuote({
+        kind: 2,
+        lineCents: STRIKE_CENTS,
+        stakeSats: STAKE_SATS,
+        expiry: EXPIRY,
+        holderAddress: delegateAddr,
+        holderPubkey: bytesToHex(delegateScript.tweakedPublicKey),
+        spotCents: STRIKE_CENTS,
+        referenceSpotCents: STRIKE_CENTS,
+        vol: 0.55,
+      }),
+    ).rejects.toThrow(/signer key/i)
   })
 })

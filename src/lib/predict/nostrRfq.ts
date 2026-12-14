@@ -1,4 +1,3 @@
-import { ArkAddress } from '@arkade-os/sdk'
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import { decrypt, encrypt, getConversationKey } from 'nostr-tools/nip44'
 import {
@@ -11,8 +10,8 @@ import {
   type PredictKind,
   type PredictNetworkProfile,
 } from './constants'
-import { backupKeyMatches, bindPredictContracts, oracleKeyMatches, verifiedSignerKey } from './contracts'
-import { bytesToHex, hexToBytes, xOnly } from '../contracts/bytes'
+import { backupKeyMatches, bindPredictContracts, oracleKeyMatches, resolvePredictSignerBinding } from './contracts'
+import { bytesToHex, hexToBytes } from '../contracts/bytes'
 
 const ARKADE_RELAY = 'wss://nostr.arkade.sh'
 const HEX64 = /^[0-9a-f]{64}$/
@@ -478,10 +477,16 @@ export function verifyNostrPredictPosition(
     return false
   }
   try {
-    const decoded = ArkAddress.decode(opts.holderAddress)
     const exit = BigInt(pos.exit)
-    const signerKey = verifiedSignerKey(opts.holderAddress, pos.holder_pubkey, opts.serverKey, exit)
-    const payoutKey = xOnly(decoded.vtxoTaprootKey)
+    const binding = resolvePredictSignerBinding({
+      address: opts.holderAddress,
+      pubkey: pos.holder_pubkey,
+      serverKey: opts.serverKey,
+      exit,
+      emulatorKey: opts.emulatorKey,
+      disallowedKeys: [pos.writer_pubkey, pos.oracle_pubkey, pos.backup_pubkey],
+    })
+    if (binding.kind === 'invalid') return false
     const bound = bindPredictContracts({
       kind: pos.kind,
       strike: BigInt(pos.strike),
@@ -492,8 +497,8 @@ export function verifyNostrPredictPosition(
       deadline: BigInt(Math.max(1, pos.expiry - 30)),
       exit,
       writerPk: hexToBytes(pos.writer_pubkey),
-      holderPk: signerKey ?? payoutKey,
-      holderPayoutKey: signerKey ? undefined : payoutKey,
+      holderPk: binding.signerKey ?? binding.payoutKey,
+      holderPayoutKey: binding.payoutKey,
       oraclePk: hexToBytes(pos.oracle_pubkey),
       backupPk: hexToBytes(pos.backup_pubkey),
       voidAfter: BigInt(pos.void_after),

@@ -29,13 +29,13 @@ import {
   predictSettlePriceCents,
   predictVaultProgram,
   refundOutputs,
+  resolvePredictSignerBinding,
   settlePayouts,
   submitCospend,
-  verifiedSignerKey,
   type PredictTerms,
 } from './contracts'
 import { consoleError } from '../logs'
-import { bytesToHex, hexToBytes, xOnly } from '../contracts/bytes'
+import { bytesToHex, hexToBytes } from '../contracts/bytes'
 import { holderPayoff, settlementOutputs } from './pricing'
 import type { PredictPosition, PredictPositionPhase } from './storage'
 
@@ -290,11 +290,19 @@ function termsFromPosition(
   serverKey: Uint8Array,
   emulatorKey: Uint8Array,
 ): PredictTerms {
-  const decoded = ArkAddress.decode(pos.holderAddress)
   const exit = BigInt(pos.exit || Number(profile.exit))
-  const signerKey = verifiedSignerKey(pos.holderAddress, pos.holderPubkey, serverKey, exit)
-  const payoutKey = xOnly(decoded.vtxoTaprootKey)
   if (!pos.oraclePkHex) throw new Error('Prediction is missing oracle signing key')
+  const binding = resolvePredictSignerBinding({
+    address: pos.holderAddress,
+    pubkey: pos.holderPubkey,
+    serverKey,
+    exit,
+    emulatorKey,
+    disallowedKeys: [pos.deskPkHex, pos.oraclePkHex, pos.backupPkHex],
+  })
+  if (binding.kind === 'invalid') {
+    throw new Error('Wallet address does not match expected Predict signer key')
+  }
   return {
     kind: pos.kind,
     strike: BigInt(pos.strikeCents),
@@ -304,8 +312,8 @@ function termsFromPosition(
     deadline: BigInt(pos.deadline),
     exit,
     writerPk: hexToBytes(pos.deskPkHex),
-    holderPk: signerKey ?? payoutKey,
-    holderPayoutKey: signerKey ? undefined : payoutKey,
+    holderPk: binding.signerKey ?? binding.payoutKey,
+    holderPayoutKey: binding.payoutKey,
     oraclePk: hexToBytes(pos.oraclePkHex),
     backupPk: pos.backupPkHex ? hexToBytes(pos.backupPkHex) : undefined,
     voidAfter: BigInt(pos.voidAfter || Number(profile.voidAfter)),

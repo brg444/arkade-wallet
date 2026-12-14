@@ -11,7 +11,7 @@ import {
   type PredictKind,
   type PredictNetworkId,
 } from './constants'
-import { backupKeyMatches, bindPredictContracts, oracleKeyMatches, verifiedSignerKey } from './contracts'
+import { backupKeyMatches, bindPredictContracts, oracleKeyMatches, resolvePredictSignerBinding } from './contracts'
 import { registerPredictExecutorDelegations } from './executor'
 import { isPreSubmitSelectionError, pickSmallestFitVtxo as sharedPickSmallestFitVtxo } from '../contracts/arkade'
 import { bytesToHex, hexToBytes, xOnly } from '../contracts/bytes'
@@ -209,10 +209,18 @@ export function createLivePredictEngine(config: PredictConfig, svcWallet: IWalle
         throw new Error('Wallet address belongs to a different Arkade server')
       }
 
-      const signerKey = verifiedSignerKey(input.holderAddress, input.holderPubkey, client.serverKey, profile.exit)
-      if (!signerKey) {
+      const binding = resolvePredictSignerBinding({
+        address: input.holderAddress,
+        pubkey: input.holderPubkey,
+        serverKey: client.serverKey,
+        exit: profile.exit,
+        emulatorKey: client.emulatorKey,
+        disallowedKeys: [oraclePubkey, ...(backupPubkey ? [backupPubkey] : [])],
+      })
+      if (!binding.signerKey || binding.kind === 'invalid' || binding.kind === 'pasted') {
         throw new Error('Wallet address does not match expected Predict signer key')
       }
+      const signerKey = binding.signerKey
       const rfqId = randomRfqId()
       const request: PredictRfqRequest = {
         v: 1,
@@ -307,6 +315,7 @@ export function createLivePredictEngine(config: PredictConfig, svcWallet: IWalle
             exit: profile.exit,
             writerPk: hexToBytes(q.profile.writer_pubkey),
             holderPk: signerKey,
+            holderPayoutKey: binding.payoutKey,
             oraclePk: hexToBytes(q.profile.oracle_pubkey),
             backupPk: hexToBytes(q.profile.backup_pubkey),
             voidAfter: BigInt(q.profile.void_after),
@@ -389,8 +398,15 @@ export function createLivePredictEngine(config: PredictConfig, svcWallet: IWalle
             (async () => {
               const { client } = await connectPredictClient(config.profile)
               if (!client.emulatorKey) return
-              const signerKey = verifiedSignerKey(holderAddress, holderPubkey, client.serverKey, BigInt(quote.exit))
-              if (!signerKey) return
+              const binding = resolvePredictSignerBinding({
+                address: holderAddress,
+                pubkey: holderPubkey,
+                serverKey: client.serverKey,
+                exit: BigInt(quote.exit),
+                emulatorKey: client.emulatorKey,
+                disallowedKeys: [quote.deskPkHex, quote.oraclePkHex, quote.backupPkHex],
+              })
+              if (!binding.signerKey || binding.kind === 'invalid' || binding.kind === 'pasted') return
               const bound = bindPredictContracts({
                 kind: quote.kind,
                 strike: BigInt(quote.lineCents),
@@ -400,7 +416,8 @@ export function createLivePredictEngine(config: PredictConfig, svcWallet: IWalle
                 deadline: BigInt(quote.deadline),
                 exit: BigInt(quote.exit),
                 writerPk: hexToBytes(quote.deskPkHex),
-                holderPk: signerKey,
+                holderPk: binding.signerKey,
+                holderPayoutKey: binding.payoutKey,
                 oraclePk: hexToBytes(quote.oraclePkHex),
                 backupPk: hexToBytes(quote.backupPkHex),
                 voidAfter: BigInt(quote.voidAfter),

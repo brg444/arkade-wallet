@@ -1,4 +1,4 @@
-import { networks } from '@arkade-os/sdk'
+import { DelegateVtxo, networks } from '@arkade-os/sdk'
 import { decrypt, encrypt, getConversationKey } from 'nostr-tools/nip44'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -299,6 +299,82 @@ describe('predict Nostr RFQ wire compatibility', () => {
     expect(verifyNostrPredictPosition({ ...validPos, backup_pubkey: '99'.repeat(32) }, opts)).toBe(false)
     expect(verifyNostrPredictPosition({ ...validPos, oracle_pubkey: '88'.repeat(32) }, opts)).toBe(false)
     expect(verifyNostrPredictPosition({ ...validPos, exit: 123 }, opts)).toBe(false)
+  })
+
+  it('verifyNostrPredictPosition accepts a DelegateVtxo-bound vault and rejects spoofed holder_pubkey', () => {
+    const serverKey = hexToBytes('038202bebddeb1f7442803897a85eaf3ce9254d07df0172fc3725ab5f0d097779c')
+    const emulatorKey = hexToBytes('0239c196415da47b26456a101daaa12ba9e445bfe153197f1e2b750bf40e52092e')
+    const holderPk = hexToBytes('1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f')
+    const delegatePk = hexToBytes('2b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f')
+    const profile = getPredictNetworkProfile('bitcoin')
+    const delegateScript = new DelegateVtxo.Script({
+      pubKey: holderPk,
+      serverPubKey: serverKey.subarray(1),
+      delegatePubKey: delegatePk,
+      csvTimelock: { type: 'seconds', value: MAINNET_EXIT },
+    })
+    const holderAddress = delegateScript.address(networks.bitcoin.hrp, serverKey.subarray(1)).encode()
+
+    const bound = bindPredictContracts({
+      kind: 2,
+      strike: 5_834_115n,
+      collateral: 31_600n,
+      stake: 10_000n,
+      expiry: 1_795_617_000n,
+      deadline: 1_795_616_970n,
+      exit: MAINNET_EXIT,
+      writerPk: hexToBytes(MAINNET_DESK.pubkey),
+      holderPk,
+      holderPayoutKey: delegateScript.tweakedPublicKey,
+      oraclePk: hexToBytes(MAINNET_ORACLE_PUBKEY),
+      backupPk: hexToBytes(MAINNET_BACKUP_PUBKEY),
+      voidAfter: PREDICT_VOID_AFTER,
+      fallbackDelay: MAINNET_FALLBACK_DELAY,
+      finalExitDelay: MAINNET_FINAL_EXIT_DELAY,
+      readFee: PREDICT_READ_FEE,
+      serverKey,
+      emulatorKey,
+      hrp: networks.bitcoin.hrp,
+    })
+
+    const delegatePos = parseNostrPredictPosition({
+      v: 1,
+      type: 'option_position',
+      program_id: PREDICT_VAULT_PROGRAM_ID,
+      rfq_id: 'cd'.repeat(32),
+      pair: PAIR,
+      kind: 2,
+      collateral: '31600',
+      stake: '10000',
+      strike: 5_834_115,
+      expiry: 1_795_617_000,
+      exit: Number(MAINNET_EXIT),
+      writer_pubkey: MAINNET_DESK.pubkey,
+      writer_pk_script: bytesToHex(bound.writerPkScript),
+      holder_pubkey: bytesToHex(holderPk),
+      holder_pk_script: bytesToHex(delegateScript.pkScript),
+      backup_pubkey: MAINNET_BACKUP_PUBKEY,
+      void_after: Number(PREDICT_VOID_AFTER),
+      fallback_delay: Number(MAINNET_FALLBACK_DELAY),
+      final_exit_delay: Number(MAINNET_FINAL_EXIT_DELAY),
+      oracle_pubkey: MAINNET_ORACLE_PUBKEY,
+      vault_address: bound.vaultAddress,
+      fill_txid: 'de'.repeat(32),
+    })!
+
+    const opts = {
+      holderAddress,
+      profile,
+      serverKey,
+      emulatorKey,
+      expectedOraclePubkey: MAINNET_ORACLE_PUBKEY,
+      backupPubkey: MAINNET_BACKUP_PUBKEY,
+    }
+    expect(verifyNostrPredictPosition(delegatePos, opts)).toBe(true)
+    expect(verifyNostrPredictPosition({ ...delegatePos, holder_pubkey: MAINNET_ORACLE_PUBKEY }, opts)).toBe(false)
+    expect(
+      verifyNostrPredictPosition({ ...delegatePos, holder_pubkey: bytesToHex(delegateScript.tweakedPublicKey) }, opts),
+    ).toBe(false)
   })
 })
 

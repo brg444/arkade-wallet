@@ -3,7 +3,9 @@ import {
   ArkAddress,
   buildOffchainTx,
   ConditionWitness,
+  DelegateVtxo,
   EmulatorPacket,
+  ExecutorContractHandler,
   Extension,
   P2A,
   PrevArkTxField,
@@ -94,19 +96,135 @@ export function intentProgram() {
   return arkade.programFromArtifact(OPTION_INTENT_ARTIFACT)
 }
 
+export interface PredictExecutorRenewalTemplate {
+  exitDelay: number
+  renewalWindow: number
+  maxFee: number
+  batchCosignerPubKey: Uint8Array
+  operatorPubKey: Uint8Array
+  emulatorPubKey?: Uint8Array
+}
+
+export interface PredictSignerMatchOptions {
+  exitDelays?: readonly bigint[]
+  delegateKeys?: readonly Uint8Array[]
+  executorTemplates?: readonly PredictExecutorRenewalTemplate[]
+}
+
+export interface PredictSignerBinding {
+  kind: 'default' | 'delegate' | 'executor' | 'wallet' | 'pasted' | 'invalid'
+  signerKey?: Uint8Array
+  payoutKey: Uint8Array
+}
+
+function parseXOnlyPubkey(pubkey: string | undefined): Uint8Array | undefined {
+  const hex = pubkey?.trim().toLowerCase() ?? ''
+  if (!/^[0-9a-f]{64}$/.test(hex) || hex === '0'.repeat(64)) return undefined
+  return hexToBytes(hex)
+}
+
+function evenCompressed(xOnlyKey: Uint8Array): Uint8Array {
+  const out = new Uint8Array(33)
+  out[0] = 2
+  out.set(xOnlyKey, 1)
+  return out
+}
+
+function matchPredictSignerScript(
+  decoded: ArkAddress,
+  candidate: Uint8Array,
+  serverKey: Uint8Array,
+  exit: bigint,
+  opts?: PredictSignerMatchOptions,
+): 'default' | 'delegate' | 'executor' | null {
+  const target = bytesToHex(decoded.pkScript)
+  const delays = opts?.exitDelays?.length ? [exit, ...opts.exitDelays.filter((d) => d !== exit)] : [exit]
+  for (const delay of delays) {
+    if (bytesToHex(payoutVtxo(candidate, serverKey, delay).pkScript) === target) return 'default'
+  }
+  if (opts?.delegateKeys?.length) {
+    const srv = xOnly(serverKey)
+    for (const delegateKey of opts.delegateKeys) {
+      for (const delay of delays) {
+        const script = new DelegateVtxo.Script({
+          pubKey: candidate,
+          serverPubKey: srv,
+          delegatePubKey: xOnly(delegateKey),
+          csvTimelock: { type: 'seconds', value: delay },
+        })
+        if (bytesToHex(script.pkScript) === target) return 'delegate'
+      }
+    }
+  }
+  if (opts?.executorTemplates?.length) {
+    const owner = evenCompressed(candidate)
+    for (const tpl of opts.executorTemplates) {
+      try {
+        const serialized = ExecutorContractHandler.serializeParams({
+          template: 'renewal',
+          owner,
+          exitDelay: tpl.exitDelay,
+          renewalWindow: tpl.renewalWindow,
+          maxFee: tpl.maxFee,
+          batchCosignerPubKey: tpl.batchCosignerPubKey,
+          operatorPubKey: tpl.operatorPubKey,
+          emulatorPubKey: tpl.emulatorPubKey,
+        })
+        if (bytesToHex(ExecutorContractHandler.createScript(serialized).pkScript) === target) return 'executor'
+      } catch {
+        // Ignore non-matching executor templates.
+      }
+    }
+  }
+  return null
+}
+
 export function verifiedSignerKey(
   address: string,
   pubkey: string | undefined,
   serverKey: Uint8Array,
   exit: bigint,
+  opts?: PredictSignerMatchOptions,
 ): Uint8Array | undefined {
-  const hex = pubkey?.trim().toLowerCase() ?? ''
-  if (!/^[0-9a-f]{64}$/.test(hex) || hex === '0'.repeat(64)) return undefined
+  const candidate = parseXOnlyPubkey(pubkey)
+  if (!candidate) return undefined
   const decoded = ArkAddress.decode(address.trim())
-  const candidate = hexToBytes(hex)
-  return bytesToHex(payoutVtxo(candidate, serverKey, exit).pkScript) === bytesToHex(decoded.pkScript)
-    ? candidate
-    : undefined
+  return matchPredictSignerScript(decoded, candidate, serverKey, exit, opts) ? candidate : undefined
+}
+
+/**
+ * Resolve a wallet's Predict signer key + payout taproot key across DefaultVtxo,
+ * DelegateVtxo, and Executor renewal addresses while failing closed on malformed,
+ * zero, tweaked-key-as-signer, server, emulator, or disallowed keys.
+ */
+export function resolvePredictSignerBinding(input: {
+  address: string
+  pubkey?: string
+  serverKey: Uint8Array
+  exit: bigint
+  emulatorKey?: Uint8Array
+  disallowedKeys?: readonly (string | Uint8Array | undefined | null)[]
+  exitDelays?: readonly bigint[]
+  delegateKeys?: readonly Uint8Array[]
+  executorTemplates?: readonly PredictExecutorRenewalTemplate[]
+}): PredictSignerBinding {
+  const decoded = ArkAddress.decode(input.address.trim())
+  const payoutKey = xOnly(decoded.vtxoTaprootKey)
+  if (!input.pubkey?.trim()) return { kind: 'pasted', payoutKey }
+  const candidate = parseXOnlyPubkey(input.pubkey)
+  if (!candidate) return { kind: 'invalid', payoutKey }
+  const candidateHex = bytesToHex(candidate)
+  if (candidateHex === bytesToHex(payoutKey)) return { kind: 'invalid', payoutKey }
+  const forbidden = new Set<string>([bytesToHex(xOnly(input.serverKey))])
+  if (input.emulatorKey) forbidden.add(bytesToHex(xOnly(input.emulatorKey)))
+  for (const item of input.disallowedKeys ?? []) {
+    if (!item) continue
+    const key = typeof item === 'string' ? parseXOnlyPubkey(item) : xOnly(item)
+    if (key) forbidden.add(bytesToHex(key))
+  }
+  if (forbidden.has(candidateHex)) return { kind: 'invalid', payoutKey }
+  const matched = matchPredictSignerScript(decoded, candidate, input.serverKey, input.exit, input)
+  return { kind: matched ?? 'wallet', signerKey: candidate, payoutKey }
 }
 
 export function oracleKeyMatches(quoteOraclePk: string, pinnedOraclePk: string): boolean {
