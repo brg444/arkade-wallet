@@ -6,7 +6,7 @@ import { useReducedMotion } from '../../hooks/useReducedMotion'
 import { prettyFiatAmount, prettyNumber } from '../../lib/format'
 import { hapticLight } from '../../lib/haptics'
 import { getPredictConfig, type PredictKind } from '../../lib/predict/constants'
-import { fetchPredictMarket, type PredictMarketSnapshot } from '../../lib/predict/marketFeed'
+import type { PredictMarketSnapshot } from '../../lib/predict/marketFeed'
 import { formatCountdown, predictMultiplier, predictPayout, upcomingWindows } from '../../lib/predict/pricing'
 import { setEarnProtectTab, type EarnProtectTab } from '../../lib/sovereign/tab'
 import { Currencies } from '../../lib/types'
@@ -134,6 +134,8 @@ export function PredictHome({ open }: { open: number }) {
     const controller = new AbortController()
     const poll = async () => {
       if (document.visibilityState === 'hidden') return
+      const { fetchPredictMarket } = await import('../../lib/predict/marketFeed')
+      if (!active) return
       const next = await fetchPredictMarket(oraclePricesUrl, samples.current, controller.signal).catch(() => null)
       if (!active || !next) return
       samples.current = next.samples

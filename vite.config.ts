@@ -72,7 +72,9 @@ export default defineConfig({
           if (/\/node_modules\/(@base-ui\/react|framer-motion|motion-dom|motion-utils|vaul-base|sonner|@tanstack\/react-virtual)\//.test(id)) {
             return 'vendor-ui'
           }
-          if (/\/node_modules\/@arkade-os\//.test(id)) return 'vendor-arkade'
+          // Keep lazy feature SDKs (@arkade-os/sovereign-client, @arkade-os/derivatives-pricing)
+          // out of the eagerly preloaded core vendor-arkade chunk.
+          if (/\/node_modules\/@arkade-os\/(sdk|swap|lnurl-client|solver-discovery)\//.test(id)) return 'vendor-arkade'
           if (/\/node_modules\/(@noble|@scure|nostr-tools|decimal\.js)\//.test(id)) return 'vendor-crypto'
           return undefined
         },

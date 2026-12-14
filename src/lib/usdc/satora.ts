@@ -81,7 +81,7 @@ export const satoraClient = (session: UsdcSession, arkServerUrl: string): Promis
   return client
 }
 
-export const forgetSatoraClient = (): void => {
+const forgetSatoraClient = (): void => {
   cached = undefined
 }
 
@@ -115,7 +115,7 @@ type QuoteResponse = Awaited<ReturnType<Client['getQuote']>>
  * swap is created for, so it is carried through as given, never read back
  * from a field Satora might populate differently.
  */
-export const toUsdcSwapQuote = (quote: QuoteResponse, requested: bigint): UsdcSwapQuote => ({
+const toUsdcSwapQuote = (quote: QuoteResponse, requested: bigint): UsdcSwapQuote => ({
   sourceAmount: requested,
   targetAmount: toBigInt(quote.net_target_amount || quote.target_amount),
   minSats: toBigInt(quote.min_amount),
@@ -142,17 +142,6 @@ export const quoteToUsdc = async (client: Client, sats: bigint): Promise<UsdcSwa
     sourceAmount: sats,
   })
   return toUsdcSwapQuote(quote, sats)
-}
-
-export const quoteToArkade = async (client: Client, usdc: bigint): Promise<UsdcSwapQuote> => {
-  const quote = await client.getQuote({
-    sourceChain: ARBITRUM_CHAIN,
-    sourceToken: USDC_ARBITRUM_ADDRESS,
-    targetChain: ARKADE_CHAIN,
-    targetToken: Asset.BTC_ARKADE.tokenId,
-    sourceAmount: usdc,
-  })
-  return toUsdcSwapQuote(quote, usdc)
 }
 
 const swapContracts = (response: { evm_coordinator_address?: string; evm_htlc_address?: string }): string[] =>

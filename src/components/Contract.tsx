@@ -311,7 +311,7 @@ function DisclosureList({
 }
 
 /** A drawer with a centred title, its body and one row of buttons, on the wallet's SheetModal. */
-export function ContractSheet({
+function ContractSheet({
   isOpen,
   onClose,
   title,

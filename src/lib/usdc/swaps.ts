@@ -4,10 +4,10 @@
  * typed index the screens and the resume loop read, kept in localStorage so a
  * wallet reset wipes it with everything else.
  */
-export const USDC_SWAPS_STORAGE_KEY = 'usdcSwaps'
+const USDC_SWAPS_STORAGE_KEY = 'usdcSwaps'
 
 /** Satora's own IndexedDB database (swap secrets, key index), dropped on wallet reset. */
-export const SATORA_DATABASE_NAME = 'lendaswap-v3'
+const SATORA_DATABASE_NAME = 'lendaswap-v3'
 
 /** `toUsdc`: Bitcoin on Arkade in, USDC out. `toArkade`: the reverse. */
 export type UsdcSwapDirection = 'toUsdc' | 'toArkade'
@@ -111,7 +111,7 @@ const UNFUNDED = new Set(['pending', 'expired'])
  * (a timelock still running, a server briefly down) is not given up on within
  * a minute of polling.
  */
-export const BLIND_REFUND_BACKOFF_MS = [0, 60_000, 10 * 60_000, 60 * 60_000, 6 * 60 * 60_000, 24 * 60 * 60_000]
+const BLIND_REFUND_BACKOFF_MS = [0, 60_000, 10 * 60_000, 60 * 60_000, 6 * 60 * 60_000, 24 * 60 * 60_000]
 export const MAX_BLIND_REFUND_ATTEMPTS = BLIND_REFUND_BACKOFF_MS.length
 /** How long a refunded swap keeps trying to continue on to Arkade. */
 export const CONTINUATION_WINDOW_MS = 24 * 60 * 60 * 1000

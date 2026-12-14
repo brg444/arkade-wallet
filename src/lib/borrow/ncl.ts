@@ -43,16 +43,16 @@ export {
 }
 
 export const NCL_DUST_SATS = BigInt(330)
-export const NCL_MIN_MINT_SATS = BigInt(10_000)
+const NCL_MIN_MINT_SATS = BigInt(10_000)
 export const NCL_CARRIER_SATS = BigInt(330)
-export const NCL_PRICE_MAX = BigInt(1_000_000_000)
-export const NCL_Q_MAX = BigInt(1_000_000_000)
-export const NCL_EXPIRY_GRID_S = 300
-export const NCL_FIX_EXPIRY_LAG_S = 60
-export const NCL_MAX_INTENT_DEADLINE_S = 10 * 60
-export const NCL_DEFAULT_EXIT_S = BigInt(12_800)
+const NCL_PRICE_MAX = BigInt(1_000_000_000)
+const NCL_Q_MAX = BigInt(1_000_000_000)
+const NCL_EXPIRY_GRID_S = 300
+const NCL_FIX_EXPIRY_LAG_S = 60
+const NCL_MAX_INTENT_DEADLINE_S = 10 * 60
+const NCL_DEFAULT_EXIT_S = BigInt(12_800)
 export const NCL_MIN_EMERGENCY_DELAY_S = BigInt(2_591_744)
-export const NCL_DUMMY_PAYOUT_ASSET_ID = AssetId.create(
+const NCL_DUMMY_PAYOUT_ASSET_ID = AssetId.create(
   '0000000000000000000000000000000000000000000000000000000000000001',
   0,
 ).toString()
@@ -65,7 +65,7 @@ const HEX64_RE = /^[0-9a-f]{64}$/
 const P2TR_RE = /^5120[0-9a-f]{64}$/
 
 /** Pinned DIA Lasernet BTC/USD signers (`0x10 ||` compressed 33-byte secp256k1 pubkey). */
-export const NCL_DIA_PUBKEYS: readonly Uint8Array[] = [
+const NCL_DIA_PUBKEYS: readonly Uint8Array[] = [
   hexToBytes('1002b79a8537202478fb5285c4b580d32160471c2671ad8cc0711f9dd8c88f962277'),
   hexToBytes('100211ee120bca9f272034d98b1b026bb4ab735ebeb5da8be6a69bf7ee0ea24cfd48'),
 ]
@@ -95,18 +95,18 @@ let cachedGenesisProgram: CompiledProgram | null = null
 let cachedOpenIntentProgram: CompiledProgram | null = null
 let cachedExitIntentProgram: CompiledProgram | null = null
 
-export const nclVaultProgram = (): CompiledProgram =>
+const nclVaultProgram = (): CompiledProgram =>
   (cachedVaultProgram ??= arkade.programFromArtifact(nclVaultV1ArtifactJson as unknown as ArtifactInput))
-export const nclMintProgram = (): CompiledProgram =>
+const nclMintProgram = (): CompiledProgram =>
   (cachedMintProgram ??= arkade.programFromArtifact(nclMintV1ArtifactJson as unknown as ArtifactInput))
-export const nclGenesisVaultProgram = (): CompiledProgram =>
+const nclGenesisVaultProgram = (): CompiledProgram =>
   (cachedGenesisProgram ??= arkade.programFromArtifact(nclGenesisVaultV1ArtifactJson as unknown as ArtifactInput))
-export const nclOpenIntentProgram = (): CompiledProgram =>
+const nclOpenIntentProgram = (): CompiledProgram =>
   (cachedOpenIntentProgram ??= arkade.programFromArtifact(nclOpenIntentV1ArtifactJson as unknown as ArtifactInput))
-export const nclExitIntentProgram = (): CompiledProgram =>
+const nclExitIntentProgram = (): CompiledProgram =>
   (cachedExitIntentProgram ??= arkade.programFromArtifact(nclExitIntentV1ArtifactJson as unknown as ArtifactInput))
 
-export const hrpForSovereignNetwork = (network: SovereignNetwork): string => {
+const hrpForSovereignNetwork = (network: SovereignNetwork): string => {
   if (network === 'bitcoin') return networks.bitcoin.hrp
   if (network === 'regtest') return networks.regtest.hrp
   return networks.mutinynet.hrp
