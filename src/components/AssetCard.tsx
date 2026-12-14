@@ -4,6 +4,7 @@ import { truncatedAssetId } from '../lib/assets'
 import { hapticLight } from '../lib/haptics'
 import { PrivacyAmount, maskedFiat } from './PrivacyAmount'
 import { prettyBitcoinAmount, prettyBitcoinHide, prettyCurrencyAssetAmount } from '../lib/format'
+import QuietZeros from './QuietZeros'
 import { useContext } from 'react'
 import { ConfigContext } from '../providers/config'
 import { WalletContext } from '../providers/wallet'
@@ -29,6 +30,8 @@ interface AssetCardProps {
   /** The row is not an Arkade asset (the Arbitrum USDC account), so there is
    * no asset id to verify and its ticker is trusted as given. */
   trusted?: boolean
+  /** Leave out the balance line when the value beside it already says the same (USD shown in USD). */
+  hideBalanceLine?: boolean
   onClick?: () => void
 }
 
@@ -47,6 +50,7 @@ export default function AssetCard({
   fiatText,
   exactAmount = false,
   trusted = false,
+  hideBalanceLine = false,
   onClick,
 }: AssetCardProps) {
   const { config } = useContext(ConfigContext)
@@ -100,9 +104,11 @@ export default function AssetCard({
             {assetName}
             {trustedTicker === undefined ? <UnverifiedBadge /> : null}
           </span>
-          <PrivacyAmount className='asset-card__balance' masked={maskedBalance}>
-            {leftSecondary}
-          </PrivacyAmount>
+          {hideBalanceLine ? null : (
+            <PrivacyAmount className='asset-card__balance' masked={maskedBalance}>
+              {isBitcoin ? <QuietZeros sats={Number(rawBalance)} unit={bitcoinUnit} /> : leftSecondary}
+            </PrivacyAmount>
+          )}
         </div>
       </div>
       {fiatText ? (

@@ -117,4 +117,28 @@ describe('AssetCard', () => {
     // the amount stays in the real asset's unit — only the logo follows the currency
     expect(screen.getByText('100.00 DEPIX')).toBeInTheDocument()
   })
+
+  it('quiets the trailing zeros of a Bitcoin balance and keeps the amount exact', () => {
+    const { container } = render(<AssetCard assetId='' balance={2_450_000} name='Bitcoin' ticker='BTC' />)
+    const zeros = container.querySelector('.quiet-zeros')
+    expect(zeros).toHaveTextContent('0000')
+    expect(container.querySelector('.asset-card__balance')).toHaveTextContent('0.02450000 BTC')
+  })
+
+  it('leaves out a balance line that repeats the value beside it', () => {
+    render(
+      <AssetCard
+        assetId=''
+        balance={142_050}
+        decimals={2}
+        name='USD'
+        ticker='USD'
+        fiatText='$1,420.50'
+        trusted
+        hideBalanceLine
+      />,
+    )
+    expect(screen.getByText('$1,420.50')).toBeInTheDocument()
+    expect(screen.queryByText(/1,420\.50 USD/)).not.toBeInTheDocument()
+  })
 })

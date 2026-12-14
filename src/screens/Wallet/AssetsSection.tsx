@@ -14,6 +14,7 @@ import { WalletContext } from '../../providers/wallet'
 import { useTranslation } from '../../providers/language'
 import { UsdcContext } from '../../providers/usdc'
 import { USD_ACCOUNT_ID } from '../../lib/usdc/config'
+import { Currencies } from '../../lib/types'
 import { accountChartColorToken } from '../../lib/accountAssets'
 
 /** The accounts Home lists, in its order (also what Receive and Send from
@@ -85,10 +86,15 @@ export default function AssetsSection() {
   }
 
   return (
-    <section className='home-section home-section--ruled'>
+    <section className='home-section home-section--ruled home-section--accounts'>
       <div className='home-section__header'>
         <h2 className='home-section-label'>{t('wallet.accounts')}</h2>
-        <button type='button' onClick={handleSwap} data-testid='home-action-swap' className='home-section-action'>
+        <button
+          type='button'
+          onClick={handleSwap}
+          data-testid='home-action-swap'
+          className='home-section-action home-section-action--neutral'
+        >
           <Glyph name='swap' size={17} strokeWidth={2} />
           {t('wallet.swap')}
         </button>
@@ -118,6 +124,7 @@ export default function AssetsSection() {
             balance={row.balance}
             fiatText={row.hasFiatPrice ? fiatLabel(row.fiatAmount) : undefined}
             trusted={row.assetId === USD_ACCOUNT_ID}
+            hideBalanceLine={row.assetId === USD_ACCOUNT_ID && config.currency === Currencies.USD}
             onClick={() => handleAssetClick(row)}
           />
         ))}
