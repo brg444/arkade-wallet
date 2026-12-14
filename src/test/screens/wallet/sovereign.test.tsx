@@ -24,7 +24,10 @@ import {
   mockWalletContextValue,
 } from '../mocks'
 
-const NOW = Math.floor(Date.now() / 1000)
+// Pin wall clock to a fixed Wednesday UTC timestamp so weekly Deribit Friday-grid
+// tests never flake on Sunday evening / Monday when the 7-day tenor is < 4.6 days away.
+const FIXED_NOW_MS = Date.UTC(2026, 11, 16, 12, 0, 0)
+const NOW = Math.floor(FIXED_NOW_MS / 1000)
 const SAMPLE_EXPIRY = NOW + 30 * 86_400
 
 const SAMPLE_SURFACE: SurfacePoint[] = [
@@ -188,11 +191,13 @@ function renderTrack(pos: WalletSovereignPosition, overrides: Partial<UseSoverei
 
 describe('Earn and Protect', () => {
   beforeEach(() => {
+    vi.spyOn(Date, 'now').mockReturnValue(FIXED_NOW_MS)
     mockHookState = buildHookState()
     setEarnProtectTab('earn')
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
     vi.unstubAllEnvs()
     cleanup()
   })
