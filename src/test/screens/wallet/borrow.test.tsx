@@ -220,11 +220,14 @@ const renderBorrow = (options: FakeOptions = {}) => {
   )
 }
 
-/** Choose keeps the terms in one card: the cap and the collateral are picked in a sheet each. */
+// The cap is a switch, which needs PointerEvent (jsdom has none)
+if (!window.PointerEvent) {
+  Object.defineProperty(window, 'PointerEvent', { writable: true, configurable: true, value: MouseEvent })
+}
+
+/** Choose sets the cap with a switch on the screen. */
 const pickCap = async () => {
-  fireEvent.click(await screen.findByTestId('borrow-terms-upside'))
-  fireEvent.click(await screen.findByTestId('borrow-gains-cap'))
-  fireEvent.click(screen.getByTestId('borrow-upside-done'))
+  fireEvent.click(await screen.findByTestId('borrow-cap-switch'))
 }
 
 describe('Borrow dollars', () => {
@@ -239,60 +242,53 @@ describe('Borrow dollars', () => {
     expect(localStorage.getItem('arkade-borrow-intro-v1')).toBe('1')
   })
 
-  it('keeps amount and duration on the screen and the terms in one card, each choice in its sheet', async () => {
+  it('shows the loan in one card, with collateral and the cap on the screen and a sheet each to explain them', async () => {
     const select = vi.fn()
     renderBorrow({ calls: { select } })
     expect(await screen.findByTestId('borrow-duration-' + String(NOW + 30 * 86_400))).toHaveTextContent('1 month')
     expect(screen.getByText('3 months')).toBeInTheDocument()
     expect(screen.getByText('6 months')).toBeInTheDocument()
     await waitFor(() => expect(select).toHaveBeenLastCalledWith('u0-30'))
-    // Defaults: the least collateral and all upside, summed up in the card
+    expect(screen.getByTestId('borrow-amount')).toHaveValue('1,000')
+    // Defaults: the least collateral and no cap, summed up in the card
     const card = screen.getByTestId('borrow-summary')
-    expect(screen.getByTestId('borrow-terms-collateral')).toHaveTextContent('Collateral0.044 BTC · $2,044')
-    expect(screen.getByTestId('borrow-terms-upside')).toHaveTextContent('UpsideAll upside')
-    expect(screen.getByTestId('borrow-apr')).toHaveTextContent('10.3%')
-    expect(screen.getByTestId('borrow-repay')).toHaveTextContent(/^\$1,029\.60 by /)
+    expect(card).toHaveTextContent(/^You repay by /)
+    expect(screen.getByTestId('borrow-repay')).toHaveTextContent('$1,029.60')
+    expect(screen.getByTestId('borrow-apr')).toHaveTextContent('10.3% APR')
+    expect(card).toHaveTextContent('$23,400')
     expect(card).not.toHaveTextContent('Liquidation')
-    expect(screen.queryByTestId('borrow-gains-cap')).toBeNull()
-    expect(screen.queryByTestId('borrow-lock-0')).toBeNull()
     expect(screen.queryByTestId('borrow-promise')).toBeNull()
 
-    fireEvent.click(screen.getByTestId('borrow-terms-upside'))
-    expect(await screen.findByTestId('borrow-gains-all')).toHaveTextContent('All upside10.3%')
-    expect(screen.getByTestId('borrow-gains-cap')).toHaveTextContent('Cap +72%8.1%')
-    expect(screen.getByTestId('borrow-upside-explain')).toHaveTextContent('Your rate drops from 10.3% to 8.1%')
-    fireEvent.click(screen.getByTestId('borrow-upside-done'))
+    // Collateral: each option with its value and the rate it gets
+    const lockLess = screen.getByTestId('borrow-lock-0')
+    expect(lockLess).toHaveAttribute('aria-checked', 'true')
+    expect(lockLess).toHaveTextContent('0.044 BTC$2,044 · 10.3% APR')
+    const lockMore = screen.getByTestId('borrow-lock-1')
+    expect(lockMore).toHaveTextContent('0.055 BTC$2,555 · 7.9% APR')
+    expect(screen.getByTestId('borrow-terms-upside')).toHaveTextContent('Cap gains at $80,000Drops your rate to 8.1%')
 
     fireEvent.click(screen.getByTestId('borrow-terms-collateral'))
-    const lockLess = await screen.findByTestId('borrow-lock-0')
-    expect(screen.getByTestId('borrow-collateral-explain')).toHaveTextContent(
-      'Nothing happens to your collateral while the loan runs, however far Bitcoin falls.',
-    )
-    expect(lockLess).toHaveAttribute('aria-checked', 'true')
-    expect(lockLess).toHaveTextContent('0.044 BTC · $2,044')
-    expect(lockLess).toHaveTextContent('Covers a fall to $23,400 (−50%)')
-    expect(lockLess).toHaveTextContent('10.3%APR')
-    const lockMore = screen.getByTestId('borrow-lock-1')
-    expect(lockMore).toHaveTextContent('0.055 BTC · $2,555')
-    expect(lockMore).toHaveTextContent('Covers a fall to $18,500 (−60%)')
-    expect(lockMore).toHaveTextContent('7.9%APR')
+    const coll = await screen.findByTestId('borrow-collateral-sheet')
+    expect(screen.getByTestId('borrow-collateral-explain')).toHaveTextContent('there are no margin calls')
+    expect(coll).toHaveTextContent('CollateralRateNothing back below0.044 BTC10.3%$23,4000.055 BTC7.9%$18,500')
     fireEvent.click(screen.getByTestId('borrow-collateral-done'))
 
     fireEvent.click(screen.getByTestId('borrow-duration-' + String(NOW + 105 * 86_400)))
     await pickCap()
     await waitFor(() => expect(select).toHaveBeenLastCalledWith('c0-105'))
-    expect(screen.getByTestId('borrow-terms-upside')).toHaveTextContent('Capped at $80,000')
-    expect(screen.getByTestId('borrow-repay')).toHaveTextContent(/^\$1,023\.28 by /)
+    expect(screen.getByTestId('borrow-terms-upside')).toHaveTextContent('Gains above the cap go to the lender')
+    expect(screen.getByTestId('borrow-repay')).toHaveTextContent('$1,023.28')
+    expect(card).toHaveTextContent('$80,000')
     fireEvent.click(screen.getByTestId('borrow-terms-upside'))
-    const upside = await screen.findByTestId('borrow-upside-explain')
-    expect(upside).toHaveTextContent('if Bitcoin ends above $80,000 on the due date, the gains above it go to the desk')
-    expect(upside).toHaveTextContent('Your rate drops from 10.3% to 8.1%')
+    const upside = await screen.findByTestId('borrow-upside-sheet')
+    expect(screen.getByTestId('borrow-upside-explain')).toHaveTextContent(
+      /A cap drops your rate from 10\.3% to 8\.1%\. In exchange, if Bitcoin ends above \$80,000 on .+, the gains above it go to the lender\./,
+    )
     // At $100,000 the 0.044 BTC keeps $3,370 of gains; capped, the 0.04373 BTC stops at $2,475
-    expect(upside).toHaveTextContent('If Bitcoin ends atAll upsideCapped$100,000$3,370$2,475')
-    expect(upside).toHaveTextContent('Repay early with dollars and you get all your Bitcoin back, cap or no cap.')
+    expect(upside).toHaveTextContent('If Bitcoin ends atNo capWith a cap$100,000$3,370$2,475')
+    expect(upside).toHaveTextContent('Repay early with dollars and all your collateral comes back, cap or no cap.')
     fireEvent.click(screen.getByTestId('borrow-upside-done'))
-    fireEvent.click(screen.getByTestId('borrow-terms-collateral'))
-    fireEvent.click(await screen.findByTestId('borrow-lock-1'))
+    fireEvent.click(screen.getByTestId('borrow-lock-1'))
     await waitFor(() => expect(select).toHaveBeenLastCalledWith('c1-105'))
   })
 
@@ -312,7 +308,7 @@ describe('Borrow dollars', () => {
     expect(sheet).toHaveTextContent('No liquidations')
     expect(sheet).toHaveTextContent('Capped at $80,000')
     expect(sheet).toHaveTextContent(
-      /If Bitcoin is below \$23,400 on .+, my locked Bitcoin repays the loan and I keep the \$1,000\. Above \$80,000, gains go to the desk\. I never owe more than my Bitcoin\./,
+      /If Bitcoin is below \$23,400 on .+, my locked Bitcoin repays the loan and I keep the \$1,000\. Above \$80,000, gains go to the lender\. I never owe more than my Bitcoin\./,
     )
     const borrow = screen.getByTestId('borrow-confirm')
     expect(borrow).toHaveTextContent('Borrow $1,000')
@@ -329,7 +325,7 @@ describe('Borrow dollars', () => {
     await waitFor(() => expect(review).not.toBeDisabled())
     fireEvent.click(review)
     expect(await screen.findByTestId('borrow-refused')).toHaveTextContent(
-      'No desk can lend this amount right now. Nothing was sent.',
+      'No lender can offer this amount right now. Nothing was sent.',
     )
   })
 
@@ -380,7 +376,7 @@ describe('Borrow dollars', () => {
     const status = await screen.findByTestId('borrow-loan-status')
     expect(status).toHaveTextContent('Repaid, 0.0261 BTC came back')
     expect(status).toHaveTextContent('above your $80,000 cap')
-    expect(screen.getByTestId('borrow-loan-result')).toHaveTextContent('Above the cap, to the desk$655.95')
+    expect(screen.getByTestId('borrow-loan-result')).toHaveTextContent('Above the cap, to the lender$655.95')
   })
 
   it('asks the borrower to collect once the due date has passed', async () => {
@@ -422,7 +418,7 @@ describe('Borrow dollars', () => {
 
   it('never promises more than the desks can lend, and stops the review above it', async () => {
     renderBorrow({ entries: sampleCatalog(NOW).map((e) => ({ ...e, maxLoanCents: BigInt(50_000) })) })
-    expect(await screen.findByTestId('borrow-hint')).toHaveTextContent('to borrow · up to $500 per loan for now')
+    expect(await screen.findByTestId('borrow-hint')).toHaveTextContent('Up to $500 per loan for now')
     expect(screen.getByTestId('borrow-over-desk')).toHaveTextContent('The most you can borrow right now is $500.')
     expect(screen.getByTestId('borrow-review')).toBeDisabled()
     fireEvent.change(screen.getByTestId('borrow-amount'), { target: { value: '400' } })
