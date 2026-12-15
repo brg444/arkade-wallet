@@ -469,7 +469,7 @@ describe('Borrow dollars', () => {
     const checkStatus = vi.fn()
     const pos = samplePosition({
       status: 'funding_attempted',
-      deadline: NOW + 95,
+      deadline: Math.floor(Date.now() / 1000) + 95,
       error: 'Funding uncertain',
     })
     openContractOnArrival(`ncl:${pos.id}`, 'dollars')
