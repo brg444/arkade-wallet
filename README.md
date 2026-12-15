@@ -7,20 +7,30 @@ A self-custodial Bitcoin and USD Progressive Web App built on the open-source [A
 <p align="center">
   <table>
     <tr>
-      <td align="center" width="25%">
-        <img src="./mockup/home-light.png" alt="Portfolio Home (Light)" width="200" /><br />
+      <td align="center" width="33%">
+        <img src="./mockup/home-light.png" alt="Portfolio Home (Light)" width="220" /><br />
         <sub><strong>Home (Light)</strong></sub>
       </td>
-      <td align="center" width="25%">
-        <img src="./mockup/home-dark.png" alt="Portfolio Home (Dark)" width="200" /><br />
+      <td align="center" width="33%">
+        <img src="./mockup/home-dark.png" alt="Portfolio Home (Dark)" width="220" /><br />
         <sub><strong>Home (Dark)</strong></sub>
       </td>
-      <td align="center" width="25%">
-        <img src="./mockup/usd-account.png" alt="USD Account" width="200" /><br />
+      <td align="center" width="33%">
+        <img src="./mockup/bitcoin.png" alt="Bitcoin Account" width="220" /><br />
+        <sub><strong>Bitcoin Account</strong></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="33%">
+        <img src="./mockup/usd-account.png" alt="USD Account" width="220" /><br />
         <sub><strong>USD Account</strong></sub>
       </td>
-      <td align="center" width="25%">
-        <img src="./mockup/predict.png" alt="Bitcoin 5-minute Predict" width="200" /><br />
+      <td align="center" width="33%">
+        <img src="./mockup/borrow.png" alt="Borrow dollars" width="220" /><br />
+        <sub><strong>Borrow dollars</strong></sub>
+      </td>
+      <td align="center" width="33%">
+        <img src="./mockup/predict.png" alt="Bitcoin 5-minute Predict" width="220" /><br />
         <sub><strong>Predict</strong></sub>
       </td>
     </tr>
@@ -28,7 +38,7 @@ A self-custodial Bitcoin and USD Progressive Web App built on the open-source [A
 </p>
 
 <p align="center">
-  <img src="./mockup/desktop-home.png" alt="Responsive desktop wallet shell" width="760" /><br />
+  <img src="./mockup/desktop-home.png" alt="Responsive desktop wallet shell" width="780" /><br />
   <sub><strong>Desktop Shell</strong></sub>
 </p>
 
