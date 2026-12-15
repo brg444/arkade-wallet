@@ -1,6 +1,8 @@
-# Arkade Wallet
+# Arkade Wallet (PoC)
 
-A self-custodial Bitcoin and USD Progressive Web App built on the open-source [Arkade](https://github.com/arkade-os/arkd) protocol. Maintained as a redesign fork of [`arkade-os/wallet`](https://github.com/arkade-os/wallet), combining a portfolio-first mobile and desktop UI with a unified gasless USD account and non-custodial Bitcoin contracts (**Predict**, **Earn & Protect**, and **Get dollars**).
+A self-custodial Bitcoin and USD Progressive Web App built on the open-source [Arkade](https://github.com/arkade-os/arkd) protocol. Maintained on the **`wallet-poc`** (`feat/wallet-v16-poc`) branch as a fork of [`arkade-os/wallet`](https://github.com/arkade-os/wallet) v16, combining the redesigned mobile & desktop wallet UI with a unified gasless USD account and non-custodial Bitcoin contracts (**Predict**, **Borrow dollars**, and **Earn & Protect**).
+
+> Looking for the clean UI/UX redesign & architecture track without experimental PoC verticals? See the [`wallet-redesign`](https://github.com/brg444/wallet/tree/wallet-redesign) branch.
 
 <p align="center">
   <table>
@@ -32,13 +34,13 @@ A self-custodial Bitcoin and USD Progressive Web App built on the open-source [A
 
 ## Highlights
 
-- **Portfolio-first UI & Desktop Shell** — Light and dark themes driven by a single design-token cascade (`src/tokens.css`, `src/app.css`), flat button system, responsive desktop sidebar shell (`DesktopWalletShell`), a shared **Your contracts** drawer (mobile) and hideable pane (desktop), privacy masking, and instant stored-home boot snapshots.
-- **Unified Contract Flow** (`src/components/Contract.tsx`, `src/components/Contract.css`) — Every contract feature follows one shared pattern: **Choose** → **Firm price drawer** (held on a live countdown behind an explicit acknowledgement) → **Track** (unified six-status vocabulary) → **Contracts list**:
-  - **Predict (`PredictVaultV3`)** — Non-custodial 5-minute Bitcoin Higher/Lower contracts over Nostr RFQ (kind `24859`) with allowlisted desks, pinned oracle fixing, smallest-fit VTXO selection, standalone settle/void-refund/reboard flows, and fail-closed `cancelPosition` guards.
-  - **Earn & Protect (Sovereign Options)** — Covered calls, covered puts, and protective puts against allowlisted Sovereign desks (`@arkade-os/sovereign-client`) with local Taproot verification and settle/cancel/void-refund/reboard actions.
-  - **Get dollars (Collateral-Funded Advances, `OptionVaultV4` + `OptionIntentV2`)** — Lock Bitcoin collateral until a chosen date to receive USD upfront (native Arbitrum USDC via Satora on mainnet, or Arkade USDT on Mutinynet) or BTC directly. Rebuilds vault and intent Taproot scripts locally against pinned desk, oracle, backup-relayer, and emulator keys; supports cooperative early settle, permissionless `cancelAuto` recovery, crash-recovery reconciliation, and automatic maturity settlement tracking (`settled`).
+- **Arkade v16 Core** (`@arkade-os/sdk@0.5.21`, `@arkade-os/swap@0.1.23`) — `OperatorContext` with offline outage support (unlock and view last synced balances/activity when the operator is unreachable), background **Executor** registration for non-interactive boarding and VTXO renewal, startup VTXO renewal, USDT backing facts (`AssetBackingSection`), instant off-chain VTXOs, Lightning (LNURL + RFQ swaps), collaborative on-chain exits, Arkade Assets (mint/reissue/burn with Web Locks crash recovery), Ark notes, passkey & mnemonic onboarding, and encrypted Nostr backups.
+- **Portfolio-First UI & Desktop Shell** — Light and dark themes driven by a single tactile token cascade (`src/tokens.css`, `src/app.css`), redesigned passkey-first onboarding (`Init`), left-aligned balance hero with tap-to-toggle currency and hold-to-hide privacy, rounded Accounts card with quiet trailing zeros, unified **Do more with Bitcoin** tile grid and **Recent activity** card (`HomeRecent`) on phone Home, Contacts moved to the Send screen, holding-first Bitcoin & USD account pages (Receive/Send/Swap row, Price/Activity tabs, period labels, range tabs under chart), responsive desktop sidebar shell (`DesktopWalletShell`), and instant stored-home boot snapshots.
+- **Unified Contract Flow** (`src/components/Contract.tsx`, `src/lib/contracts/`) — Shared bytes, Arkade Taproot script, VTXO selection, and DIA oracle helpers backing one **Choose → Firm price drawer → Track → Contracts list** pattern:
+  - **Predict (`PredictVaultV3`)** — Non-custodial 5-minute Bitcoin Higher/Lower contracts over Nostr RFQ (kind `24859`) with allowlisted desks, pinned oracle fixing, `DelegateVtxo` and `Executor` wallet compatibility, smallest-fit VTXO selection, standalone settle/void-refund/reboard flows, and fail-closed `cancelPosition` guards.
+  - **Borrow dollars (Tokenized NCL V1, `src/lib/borrow/`)** — Non-custodial, zero-liquidation Bitcoin-backed USD loans delivered as native Arbitrum USDC via Satora on mainnet (or pinned Arkade USDT on Mutinynet). Compacts terms onto a single mobile viewport, verifies desk descriptors and Taproot scripts locally against pinned emulator/oracle/backup keys, supports early USD or locked-BTC repayment, crash-recovery reconciliation, and maturity redemption.
+  - **Earn & Protect (Sovereign Options)** — Optional covered calls, covered puts, and protective puts against allowlisted Sovereign desks (`@arkade-os/sovereign-client`) with local Taproot verification and settle/cancel/void-refund/reboard actions (disabled by default via `VITE_SOVEREIGN_ENABLED`).
 - **Unified USD Account** ([design & fund-safety spec](docs/usd-account.md)) — Native Circle USDC on Arbitrum One derived from the same BIP-39 mnemonic (`m/44'/60'/0'/0/0`). Gasless Arbitrum transfers and multi-chain Circle CCTP V2 sends (Ethereum, Base, Optimism, Polygon, Avalanche) via EIP-7702 Kernel V3.3 and Circle Paymaster v0.7, plus bidirectional gasless BTC ↔ USD swaps via Satora with pre-signing calldata/router allowlist verification.
-- **Arkade Core** — Instant off-chain VTXO payments, Lightning sends and receives (LNURL + RFQ swaps), collaborative Bitcoin on-chain exits, Arkade Assets (mint, reissue, burn with Web Locks crash recovery), Ark notes, passkey & mnemonic onboarding, and encrypted Nostr backups.
 
 ## Architecture & Quality Gates
 
@@ -51,7 +53,7 @@ The production bundle is split into an eager core shell (`src/index.tsx`), lazy-
 | `pnpm format:check` | Prettier code style across `src/` |
 | `pnpm check:arch` | Zero circular dependencies, zero cross-vertical (`predict` ↔ `usdc`) leaks, no new `lib -> upper-layer` imports, zero unreachable prod files |
 | `pnpm csp:check` | `index.html` inline bootstrap SHA-256 hash parity with `public/_headers` and `nginx-security-headers.conf` |
-| `pnpm test:unit` | Full Vitest unit & component suite (2,000+ tests) |
+| `pnpm test:unit` | Full Vitest unit & component suite (189 files / 2,096+ tests) |
 | `pnpm build` | CSP check, git commit stamp, minified service worker, and production Vite bundle |
 
 ## Getting Started
@@ -59,7 +61,7 @@ The production bundle is split into an eager core shell (`src/index.tsx`), lazy-
 ### Prerequisites
 
 - Node.js (see `.nvmrc`)
-- `pnpm` >= 8
+- `pnpm` >= 10
 - Docker (optional, only required for local regtest / E2E tests)
 
 ### Install & Run
@@ -104,9 +106,10 @@ Runtime `VITE_*` variables are injected at container startup via `docker-entrypo
 
 | Variable | Description | Example |
 | --- | --- | --- |
-| `VITE_ARK_SERVER` | Override the default Arkade server URL | `https://arkade.computer` |
-| `VITE_DELEGATOR_URL` | Delegator service URL for the wallet service worker | `https://delegate.arkade.money` |
-| `VITE_DELEGATE_ENABLED` | Enable default VTXO delegation | `true` |
+| `VITE_OPERATOR_URL` | Override the default Arkade operator URL (`VITE_ARK_SERVER` deprecated fallback still read) | `https://arkade.computer` |
+| `VITE_EXECUTOR_URL` | Override the network's Executor URL for offline boarding & VTXO renewal | `https://executor.arkade.sh` |
+| `VITE_EXECUTOR_ENABLED` | Set to `false` to disable background Executor registration | `true` |
+| `VITE_EXECUTOR_RENEWAL_WINDOW` | Regtest-only override for the Executor renewal window (seconds) | `85800` |
 | `VITE_LNURL_SERVER` | LNURL-pay server base URL | `https://lnurl.example.com` |
 | `VITE_LNURL_DOMAIN` | Public Lightning address domain | `arkade.money` |
 | `VITE_SOLVER_REGISTRY_URL` | Override swap solver registry index URL | `https://registry.example.com/index.json` |
@@ -132,7 +135,7 @@ Mainnet-only; see [docs/usd-account.md](docs/usd-account.md) for full details.
 | `VITE_ZERODEV_PROJECT_ID` | Optional ZeroDev v3 project ID (bundler fallback) | — |
 | `VITE_SATORA_API_URL` | Override Satora swap API base URL | SDK default |
 | `VITE_USDC_HISTORY_URL` | Optional Blockscout v2 API base (falls back to RPC logs) | — |
-| `VITE_USDC_HISTORY_API_KEY` | Optional bearer token for the history indexer (**public**: bundled into client JS; use only a publishable or origin-restricted key, or proxy the indexer server-side) | — |
+| `VITE_USDC_HISTORY_API_KEY` | Optional bearer token for the history indexer (**public**: bundled into client JS; use only a publishable or origin-restricted key, or proxy server-side) | — |
 
 ### Predict
 
@@ -143,10 +146,24 @@ Defaults point to the live mainnet `COINFLIP` desk and oracle pins; override for
 | `VITE_PREDICT_DEMO` | Set to `true` to run Predict in local demo mode |
 | `VITE_PREDICT_DESK_PUBKEY` / `VITE_PREDICT_DESK_NAME` | Override desk Nostr pubkey (64 hex chars) and display name |
 | `VITE_PREDICT_ORACLE_PUBKEY` | Override pinned oracle x-only pubkey |
-| `VITE_PREDICT_ORACLE_URL` / `VITE_PREDICT_ORACLE_FIXING_URL` | Override oracle price-feed and fixing endpoints |
+| `VITE_PREDICT_ORACLE_URL` / `VITE_PREDICT_ORACLE_FIXING_URL` | Override oracle price-feed and fixing endpoints (proxied by `nginx.conf` under `/predict-api/oracle/*`) |
 | `VITE_PREDICT_RELAYS` | Comma-separated Nostr RFQ relay URLs |
 | `VITE_PREDICT_EMULATOR_URL` / `VITE_PREDICT_EXECUTOR_URL` | Override Arkade emulator / executor endpoints |
 | `VITE_PREDICT_BACKUP_PUBKEY` | Override vault backup x-only pubkey |
+
+### Borrow dollars (Tokenized NCL V1)
+
+Discovers active series from `VITE_NCL_DESK_URLS` (falling back to `VITE_ADVANCE_DESK_URL` when unset). Stays hidden when no desk is configured and no local positions exist.
+
+| Variable | Description |
+| --- | --- |
+| `VITE_NCL_DESK_URLS` | Comma-separated competing market-maker desk base URLs (fallback: `VITE_ADVANCE_DESK_URL`) |
+| `VITE_NCL_ORACLE_URLS` | Comma-separated DIA oracle fixing base URLs |
+| `VITE_NCL_BACKUP_A_PUBKEY` / `VITE_NCL_BACKUP_B_PUBKEY` | Pinned backup recovery x-only pubkeys (`VITE_ADVANCE_BACKUP_PUBKEY` fallback for A) |
+| `VITE_NCL_USD_ASSET_ID` / `VITE_NCL_USD_DECIMALS` | Pinned Arkade USD asset ID (64 hex) and decimal precision (used on Mutinynet) |
+| `VITE_ADVANCE_ORACLE_PUBKEY` / `VITE_ADVANCE_ORACLE_B_PUBKEY` / `VITE_ADVANCE_ORACLE_C_PUBKEY` | Pinned primary and backup DIA oracle x-only pubkeys (64 hex chars) |
+| `VITE_ADVANCE_EMULATOR_URL` / `VITE_ADVANCE_EMULATOR_PUBKEY` | Optional Arkade emulator URL / compressed pubkey override |
+| `VITE_ADVANCE_MIN_USD` | Optional integer minimum USD floor override (`1`–`5000`) |
 
 ### Earn & Protect (Sovereign Options)
 
@@ -162,21 +179,6 @@ Defaults point to the live mainnet `COINFLIP` desk and oracle pins; override for
 | `VITE_SOVEREIGN_EMULATOR_URL` / `VITE_SOVEREIGN_EMULATOR_PUBKEY` | Arkade emulator endpoint and compressed pubkey pin |
 | `VITE_SOVEREIGN_EXECUTOR_URL` | Arkade executor endpoint (set `none` to disable auto-delegation) |
 
-### Get dollars (Collateral-Funded Advance)
-
-Uses dedicated `VITE_ADVANCE_*` variables (falling back to `VITE_SOVEREIGN_*` only when `VITE_ADVANCE_DESK_URL` is unset). Stays hidden when no desk is configured and no local positions exist.
-
-| Variable | Description |
-| --- | --- |
-| `VITE_ADVANCE_DESK_URL` | Dedicated collateral-advance desk HTTP base URL |
-| `VITE_ADVANCE_DESK_PUBKEY` | Pinned desk x-only pubkey (64 hex chars) |
-| `VITE_ADVANCE_ORACLE_PUBKEY` | Pinned primary oracle x-only pubkey (64 hex chars) |
-| `VITE_ADVANCE_ORACLE_B_PUBKEY` / `VITE_ADVANCE_ORACLE_C_PUBKEY` | Pinned backup DIA oracle relayer x-only pubkeys (required on mainnet; non-mainnet may fall back to provably unspendable NUMS pins) |
-| `VITE_ADVANCE_BACKUP_PUBKEY` | Pinned vault backup x-only pubkey (64 hex chars) |
-| `VITE_ADVANCE_EMULATOR_URL` / `VITE_ADVANCE_EMULATOR_PUBKEY` | Optional Arkade emulator URL / compressed pubkey override (defaults to per-network wallet pin) |
-| `VITE_ADVANCE_EXECUTOR_URL` | Optional Arkade executor URL override (`none` disables `cancelAuto` delegation) |
-| `VITE_ADVANCE_MIN_USD` | Optional integer minimum USD floor override (`1`–`5000`, e.g. `10` for capped smoke tests) |
-
 ## Docker & Deployment
 
 Build and run locally with runtime environment injection:
@@ -184,7 +186,7 @@ Build and run locally with runtime environment injection:
 ```bash
 docker build -t arkade-wallet .
 docker run -p 8080:80 \
-  -e VITE_ARK_SERVER=https://arkade.computer \
+  -e VITE_OPERATOR_URL=https://arkade.computer \
   -e VITE_USDC_ENABLED=true \
   arkade-wallet
 ```
@@ -212,5 +214,6 @@ External apps can deep-link into the wallet using `URLSearchParams`. The wallet 
 
 ## Operational Notes
 
+- **Operator outages**: A wallet that has previously loaded on this browser can unlock and display its last synced balances and activity during an Arkade operator outage, then automatically reconnect when the operator returns.
 - **Asset mint recovery**: Minting with a new control asset performs two issuances and stores a local recovery record before each submission (requires Web Locks and a secure context). If the first issuance is not spendable within 60 seconds, return to the mint screen to resume rather than clearing storage. Recovery records are local to the browser and not synced to Nostr backups.
 - **macOS port 5000 conflict**: AirPlay Receiver binds port 5000 by default and conflicts with `pnpm regtest:start`. Disable it in **System Settings → General → AirDrop & Handoff → AirPlay Receiver**.
