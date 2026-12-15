@@ -964,12 +964,12 @@ export const translations = {
     predict: {
       introBody: 'Pick a 5-minute close and call whether Bitcoin finishes above or below the current price.',
       introCustodyNote:
-        'Filled vaults settle cooperatively via the Arkade server and emulator. If both stay unavailable past the fallback delay, a pinned recovery backup key can sweep unrolled vaults.',
-      introPaid: 'It settles on its own. Call it wrong and the desk keeps your stake.',
+        'Your stake sits in a Bitcoin contract, not with a company. If the service goes offline, a backup key returns it after a delay.',
+      introPaid: 'It settles on its own. Call it wrong and you lose only your stake.',
       introPaidTitle: 'Get paid at the close',
       introPick: 'Higher or lower than the price to beat.',
       introPickTitle: 'Pick a side',
-      introStake: 'The desk quotes your payout before you commit.',
+      introStake: 'You see your exact payout before you commit.',
       introStakeTitle: 'Choose your stake',
       introStart: 'Start predicting',
       introTitle: 'Predict Bitcoin’s next move',
