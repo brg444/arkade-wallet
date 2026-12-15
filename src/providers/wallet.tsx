@@ -237,8 +237,6 @@ interface WalletContextProps {
   storedHome?: boolean
   revalidatingOperator?: boolean
   operatorRevalidationFailed?: boolean
-  satsPreview?: number
-  booting?: boolean
   loadError: string | null
   dismissLoadError: () => void
   authState: WalletAuthState
@@ -348,7 +346,6 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
   const [syncing, setSyncing] = useState(() => Boolean(wallet.pubkey))
   const [operatorRevalidation, setOperatorRevalidation] = useState<'ready' | 'checking' | 'failed'>('ready')
   const revalidatingOperator = operatorRevalidation !== 'ready'
-  const [booting, setBooting] = useState(() => Boolean(wallet.pubkey))
   const [loadError, setLoadError] = useState<string | null>(null)
   const [authState, setAuthState] = useState<WalletAuthState>('unknown')
   const [unlockFailure, setUnlockFailure] = useState<'connection' | null>(null)
@@ -1575,12 +1572,10 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       statusPingCleanupRef.current = stopPing
       scheduleNextPing()
 
-      // Renew expiring coins on startup (non-delegate mode only).
-      // When delegation is enabled, the SDK's VtxoManager auto-delegates
-      // via onContractEvent, so no wallet-side call is needed.
-      if (!config.delegate) {
-        vtxoMgr.renewVtxos().catch((err) => consoleError(err, 'Error renewing expiring VTXOs'))
-      }
+      // Renew expiring coins on startup. The SDK leaves coins under a live Executor renewal watch to the
+      // Executor until half its window before expiry; the rest are the wallet's to renew: coins at its own
+      // address, those still at a contract of the retired delegator, and the Executor's if it never came.
+      vtxoMgr.renewVtxos().catch((err) => consoleError(err, 'Error renewing expiring VTXOs'))
       return true
     } catch (err) {
       if (signal.aborted) return false
@@ -2030,7 +2025,6 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       executorSettled,
       executorSettledCount,
       executorStatus,
-      booting,
       syncing: shownSyncing,
       storedHome,
       revalidatingOperator,
@@ -2072,7 +2066,6 @@ export const WalletProvider = ({ children }: { children: ReactNode }) => {
       executorSettled,
       executorSettledCount,
       executorStatus,
-      booting,
       shownSyncing,
       storedHome,
       revalidatingOperator,
