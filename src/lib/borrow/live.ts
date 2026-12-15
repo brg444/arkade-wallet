@@ -33,7 +33,7 @@ import {
 } from '@arkade-os/sdk'
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import { base64 } from '@scure/base'
-import { InsufficientFundsError, sendAssets, sendOffChain } from '../asp'
+import { InsufficientFundsError, sendAssets, sendOffChain } from '../operator'
 import { resolvePinnedEmulatorPubkeyHex, type NclWalletConfig, type SovereignNetwork } from './config'
 
 export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Response>

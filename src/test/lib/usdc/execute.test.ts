@@ -18,7 +18,7 @@ const asp = vi.hoisted(() => ({
 }))
 
 vi.mock('../../../lib/usdc/satora', () => satora)
-vi.mock('../../../lib/asp', () => asp)
+vi.mock('../../../lib/operator', () => asp)
 
 describe('starting a Satora swap', () => {
   beforeEach(() => vi.clearAllMocks())

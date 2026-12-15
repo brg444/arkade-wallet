@@ -4,7 +4,7 @@
  * The SDK itself still loads lazily, on the first quote.
  */
 import type { IWallet } from '@arkade-os/sdk'
-import { getReceivingAddresses, sendOffChain } from '../asp'
+import { getReceivingAddresses, sendOffChain } from '../operator'
 import type { RouteQuote } from '../swapRoute'
 import { ARBITRUM_CHAIN_ID, SATORA_DEFAULT_API_URL, USDC_ARBITRUM_ADDRESS, usdcConfig } from './config'
 import type { UsdcSession } from './keys'
@@ -216,7 +216,7 @@ export const executeSatoraSwap = async ({
 }: {
   session: UsdcSession
   arkServerUrl: string
-  /** Trusted Arkade server pubkey from `aspInfo.signerPubkey` (required to verify `toUsdc` VHTLCs). */
+  /** Trusted Arkade server pubkey from `operatorInfo.signerPubkey` (required to verify `toUsdc` VHTLCs). */
   arkServerPubkey?: string
   network?: string
   wallet: IWallet

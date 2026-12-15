@@ -4,8 +4,8 @@ import { wordlist } from '@scure/bip39/wordlists/english'
 import { PasskeyCancelled, PrfUnavailable, type ServiceWorkerWalletMode } from '@arkade-os/sdk'
 import Button from '../../components/Button'
 import { NavigationContext, Pages } from '../../providers/navigation'
-import { AspContext } from '../../providers/asp'
-import { aspErrorText } from '../../lib/asp'
+import { OperatorContext } from '../../providers/operator'
+import { operatorErrorText } from '../../lib/operator'
 import ErrorMessage from '../../components/Error'
 import { FlowContext } from '../../providers/flow'
 import Content from '../../components/Content'
@@ -58,7 +58,7 @@ function Choice({
 }
 
 export default function Init() {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { setInitInfo } = useContext(FlowContext)
   const { navigate } = useContext(NavigationContext)
   const { authState, wallet } = useContext(WalletContext)
@@ -75,7 +75,7 @@ export default function Init() {
   const passkeyAttempt = useRef(0)
   const passkeySupported = useMemo(() => isBiometricsSupported(), [])
 
-  const aspReady = !!aspInfo.signerPubkey || aspInfo.unreachable
+  const aspReady = !!operatorInfo.signerPubkey || operatorInfo.unreachable
 
   // A passkey result that lands after another setup started, or after Init unmounted, belongs to an abandoned
   // attempt; Connect's PRF branch drops any stored secret, so acting on it could delete that setup's words.
@@ -89,8 +89,8 @@ export default function Init() {
   }, [wallet.pubkey, authState])
 
   useEffect(() => {
-    setError(aspInfo.unreachable)
-  }, [aspInfo.unreachable])
+    setError(operatorInfo.unreachable)
+  }, [operatorInfo.unreachable])
 
   const createWallet = (mode: ServiceWorkerWalletMode) => {
     abandonPasskeyAttempt()
@@ -145,7 +145,7 @@ export default function Init() {
     setPasskeyStep('waiting')
     const attempt = ++passkeyAttempt.current
     try {
-      const made = await createPasskeyWallet(isMainnet(aspInfo.network))
+      const made = await createPasskeyWallet(isMainnet(operatorInfo.network))
       if (attempt !== passkeyAttempt.current) return
       if (made.prf) return finishPasskeyWallet(made)
       // Never fall back silently: this passkey can't restore the wallet anywhere else.
@@ -167,7 +167,7 @@ export default function Init() {
     setPasskeyError('')
     const attempt = ++passkeyAttempt.current
     try {
-      const found = await loginWithPasskey(isMainnet(aspInfo.network))
+      const found = await loginWithPasskey(isMainnet(operatorInfo.network))
       if (attempt !== passkeyAttempt.current) return
       const { passkeyId, passkeyRpId } = found
       setInitInfo({
@@ -274,7 +274,7 @@ export default function Init() {
               <ErrorMessage text={passkeyError} error={Boolean(passkeyError)} />
               <ErrorMessage
                 error={error}
-                text={aspErrorText(aspInfo, t('init.arkadeServerUnreachable'), t('errors.outdatedWallet'))}
+                text={operatorErrorText(operatorInfo, t('init.operatorUnreachable'), t('errors.outdatedWallet'))}
               />
             </OnboardStaggerChild>
           </motion.div>

@@ -3,7 +3,7 @@ import { consoleError } from '../lib/logs'
 import { fetchSatoraQuote, satoraSourceUnits } from '../lib/usdc/route'
 import type { UsdcSwapQuote } from '../lib/usdc/satora'
 import type { UsdcSwapDirection } from '../lib/usdc/swaps'
-import { AspContext } from '../providers/asp'
+import { OperatorContext } from '../providers/operator'
 import { UsdcContext } from '../providers/usdc'
 
 export type SatoraQuoteStatus = 'idle' | 'loading' | 'success' | 'error'
@@ -16,7 +16,7 @@ export type SatoraQuoteStatus = 'idle' | 'loading' | 'success' | 'error'
  * the pair.
  */
 export function useSatoraQuote(direction: UsdcSwapDirection | undefined) {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { session } = useContext(UsdcContext)
   const [give, setGive] = useState('')
   const [nonce, setNonce] = useState(0)
@@ -29,14 +29,14 @@ export function useSatoraQuote(direction: UsdcSwapDirection | undefined) {
 
   useEffect(() => {
     const units = direction ? satoraSourceUnits(direction, give) : undefined
-    if (!direction || !session || !aspInfo.url || !units || units <= BigInt(0)) {
+    if (!direction || !session || !operatorInfo.url || !units || units <= BigInt(0)) {
       setState({ status: 'idle', give })
       return
     }
     let cancelled = false
     const controller = new AbortController()
     setState({ status: 'loading', give, direction })
-    fetchSatoraQuote(session, aspInfo.url, direction, units, controller.signal)
+    fetchSatoraQuote(session, operatorInfo.url, direction, units, controller.signal)
       .then((quote) => {
         if (!cancelled) setState({ status: 'success', give, direction, quote })
       })
@@ -49,7 +49,7 @@ export function useSatoraQuote(direction: UsdcSwapDirection | undefined) {
       cancelled = true
       controller.abort()
     }
-  }, [direction, give, nonce, session, aspInfo.url])
+  }, [direction, give, nonce, session, operatorInfo.url])
 
   /** Prices the same amount again: a Satora quote carries no expiry of its own. */
   const refresh = useCallback(() => setNonce((current) => current + 1), [])

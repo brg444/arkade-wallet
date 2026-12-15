@@ -1,3 +1,4 @@
+import { isExecutorEnabled } from '../lib/constants'
 import { Config } from '../lib/types'
 import { ConfigContext } from './config'
 import { consoleError } from '@/lib/logs'
@@ -168,8 +169,15 @@ export const BackupProvider = ({ children }: { children: ReactNode }) => {
 
       const data = (await loadData(providers)) as NostrStorageData
 
-      // we enforce delegates on restore, and the server stays the locally configured one
-      if (data?.config) updateConfig({ ...data.config, aspUrl: configRef.current.aspUrl, delegate: true })
+      // a restored wallet registers with the Executor again, unless this build switches it off;
+      // the operator stays the locally configured one
+      if (data?.config)
+        updateConfig({
+          ...data.config,
+          operatorUrl: configRef.current.operatorUrl,
+          executor: isExecutorEnabled(),
+          delegate: true,
+        })
 
       // last, and non-fatal: a quota error writing cards must not fail a restore
       // whose config already landed, and a missing card is re-addable by hand

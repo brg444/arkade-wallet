@@ -4,9 +4,9 @@ import { makeHandle } from '@arkade-os/sdk'
 import { PRICING_BUDGET_MS } from '../../../lib/sendRouter'
 import SendDetails from '../../../screens/Wallet/Send/Details'
 import { readAllTransactionActivityMetadata } from '../../../lib/storage'
-import { InsufficientFundsError } from '../../../lib/asp'
+import { InsufficientFundsError } from '../../../lib/operator'
 import { Unit } from '../../../lib/types'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { ConfigContext } from '../../../providers/config'
 import { FeesContext } from '../../../providers/fees'
 import { FiatContext } from '../../../providers/fiat'
@@ -16,7 +16,7 @@ import { SwapsContext } from '../../../providers/swaps'
 import { NavigationContext } from '../../../providers/navigation'
 import { WalletContext } from '../../../providers/wallet'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -29,8 +29,8 @@ import {
 const collaborativeExitWithFees = vi.fn<
   (wallet: unknown, input: number, output: number, address: string) => Promise<string>
 >(async () => 'exit-txid')
-vi.mock('../../../lib/asp', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../lib/asp')>()),
+vi.mock('../../../lib/operator', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../lib/operator')>()),
   collaborativeExitWithFees: (...args: Parameters<typeof collaborativeExitWithFees>) =>
     collaborativeExitWithFees(...args),
 }))
@@ -161,7 +161,7 @@ const renderSign = (
     <NavigationContext.Provider value={mockNavigationContextValue}>
       <ConfigContext.Provider value={config}>
         <FiatContext.Provider value={mockFiatContextValue}>
-          <AspContext.Provider value={mockAspContextValue}>
+          <OperatorContext.Provider value={mockOperatorContextValue}>
             <FeesContext.Provider
               value={{ calcOnchainOutputFee: () => outputFee, intentFee: () => intentFee } as never}
             >
@@ -182,7 +182,7 @@ const renderSign = (
                 </WalletContext.Provider>
               </FlowContext.Provider>
             </FeesContext.Provider>
-          </AspContext.Provider>
+          </OperatorContext.Provider>
         </FiatContext.Provider>
       </ConfigContext.Provider>
     </NavigationContext.Provider>,
@@ -317,29 +317,19 @@ describe('signing an on-chain send', () => {
     }
   })
 
-  it('pays the exact requested amount via collaborative exit and adds output fee on top (#32)', async () => {
+  it('pays the collaborative exit when no solver rail survived', async () => {
     optionsFor = (req) => [exitOption(req)]
-    renderSign({ address: ADDRESS, satoshis: 10_000 }, { availableBalance: 100_000 })
+    renderSign({ address: ADDRESS, satoshis: 10_000 })
     await sign()
 
     await waitFor(() => expect(collaborativeExitWithFees).toHaveBeenCalledTimes(1))
+    // 10_000 typed = what ARRIVES; the output fee goes on top.
     expect(collaborativeExitWithFees).toHaveBeenCalledWith(expect.anything(), 10_500, 10_000, ADDRESS)
-  })
-
-  it('deducts the output fee from the amount and shows the notice when sending full available balance', async () => {
-    optionsFor = (req) => [exitOption(req)]
-    renderSign({ address: ADDRESS, satoshis: 10_000 }, { availableBalance: 10_000 })
-
-    expect(await screen.findByText(/deducted from the amount/i)).toBeTruthy()
-    await sign()
-
-    await waitFor(() => expect(collaborativeExitWithFees).toHaveBeenCalledTimes(1))
-    expect(collaborativeExitWithFees).toHaveBeenCalledWith(expect.anything(), 10_000, 9_500, ADDRESS)
   })
 
   it('never funds a rail quoting a different recipient amount than the screen showed', async () => {
     const sent = vi.fn()
-    optionsFor = (req) => [solverOption({ amount: 9_000, total: 10_500 }, sent), exitOption(req)]
+    optionsFor = (req) => [solverOption({ amount: 9_000, total: 10_000 }, sent), exitOption(req)]
     renderSign({ address: ADDRESS, satoshis: 10_000 })
     await sign()
 
@@ -418,8 +408,9 @@ describe('signing an on-chain send', () => {
       createdAt: new Date(),
       expiresAt: new Date(Date.now() + 7 * 86_400_000),
     }
-    const renderBoarded = (satoshis: number, availableBalance: number) => {
+    const renderBoarded = (satoshis: number, availableBalance: number, before: typeof optionsFor = () => []) => {
       optionsFor = (req) => [
+        ...before(req),
         {
           railId: 'onchain',
           quote: async () => {
@@ -450,6 +441,22 @@ describe('signing an on-chain send', () => {
       await waitFor(() =>
         expect(collaborativeExitWithFees).toHaveBeenCalledWith(expect.anything(), 100_000, 99_800, ADDRESS),
       )
+    })
+
+    it('prices a send-max on the exit, not on a solver charging more than the balance', async () => {
+      const sent = vi.fn()
+      renderBoarded(100_000, 100_000, (req) => [
+        solverOption({ amount: req.amount!, total: req.amount! + 5_000 }, sent),
+      ])
+
+      expect(await screen.findByText(/deducted from the amount/i)).toBeTruthy()
+      expect(screen.getByTestId('Total')).toHaveTextContent(/100.?000/)
+      await sign()
+
+      await waitFor(() =>
+        expect(collaborativeExitWithFees).toHaveBeenCalledWith(expect.anything(), 100_000, 99_800, ADDRESS),
+      )
+      expect(sent).not.toHaveBeenCalled()
     })
 
     it('refuses a specific amount before signing, with the fee and the most it can send', async () => {

@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import Delegates from '../../../screens/Settings/Delegates'
 import { ConfigContext } from '../../../providers/config'
-import { mockAspContextValue, mockConfigContextValue } from '../mocks'
-import { AspContext } from '../../../providers/asp'
+import { mockOperatorContextValue, mockConfigContextValue } from '../mocks'
+import { OperatorContext } from '../../../providers/operator'
 import createFetchMock from 'vitest-fetch-mock'
 import { getDelegateUrlForNetwork } from '../../../lib/constants'
 import { ToastProvider } from '../../../components/Toast'
@@ -12,7 +12,7 @@ import { copyToClipboard } from '../../../lib/clipboard'
 vi.mock('../../../lib/clipboard', () => ({ copyToClipboard: vi.fn() }))
 
 let fetchMocker: ReturnType<typeof createFetchMock>
-let mockDelegatesAspContextValue = { ...mockAspContextValue }
+let mockDelegatesOperatorContextValue = { ...mockOperatorContextValue }
 
 const getMockConfigWithDelegate = (bool: boolean) => ({
   ...mockConfigContextValue,
@@ -22,7 +22,7 @@ const getMockConfigWithDelegate = (bool: boolean) => ({
 describe('Delegates screen', () => {
   // We need values to match due to heavy delegator validation in the Delegates screen.
   beforeEach(() => {
-    mockDelegatesAspContextValue.aspInfo.signerPubkey =
+    mockDelegatesOperatorContextValue.operatorInfo.signerPubkey =
       '02e35799157be4b37565bb5afe4d04e6a0fa0a4b6a4f4e48b0d904685d253cdbdb'
 
     fetchMocker = createFetchMock(vi)
@@ -35,7 +35,7 @@ describe('Delegates screen', () => {
         delegatorAddress:
           'tark1qr340xg400jtxat9hdd0ungyu6s05zjtdf85uj9smyzxshf98nda' +
           'kuvt95jprxrtpqarxd7seg9sh0n8lxh90rtg7e6hsfd9krel4cqutg9cgm',
-        url: getDelegateUrlForNetwork(mockAspContextValue.aspInfo.network as any),
+        url: getDelegateUrlForNetwork(mockOperatorContextValue.operatorInfo.network as any),
       }),
     )
   })
@@ -46,11 +46,11 @@ describe('Delegates screen', () => {
 
   it('renders the delegate card when toggle is on', async () => {
     render(
-      <AspContext.Provider value={mockDelegatesAspContextValue as any}>
+      <OperatorContext.Provider value={mockDelegatesOperatorContextValue as any}>
         <ConfigContext.Provider value={getMockConfigWithDelegate(true) as any}>
           <Delegates />
         </ConfigContext.Provider>
-      </AspContext.Provider>,
+      </OperatorContext.Provider>,
     )
     expect(screen.getByText('Delegates')).toBeInTheDocument()
     expect(screen.getByText('Learn more')).toBeInTheDocument()
@@ -70,20 +70,20 @@ describe('Delegates screen', () => {
   })
 
   it('renders warning when delegate is not found for the network', () => {
-    const mockAspContextValueWithUnknownNetwork = {
-      ...mockDelegatesAspContextValue,
-      aspInfo: {
-        ...mockDelegatesAspContextValue.aspInfo,
+    const mockOperatorContextValueWithUnknownNetwork = {
+      ...mockDelegatesOperatorContextValue,
+      operatorInfo: {
+        ...mockDelegatesOperatorContextValue.operatorInfo,
         network: 'unknown' as any,
       },
     }
 
     render(
-      <AspContext.Provider value={mockAspContextValueWithUnknownNetwork as any}>
+      <OperatorContext.Provider value={mockOperatorContextValueWithUnknownNetwork as any}>
         <ConfigContext.Provider value={getMockConfigWithDelegate(true) as any}>
           <Delegates />
         </ConfigContext.Provider>
-      </AspContext.Provider>,
+      </OperatorContext.Provider>,
     )
 
     expect(screen.getByText('Delegates')).toBeInTheDocument()
@@ -102,13 +102,13 @@ describe('Delegates screen', () => {
 
     const renderCard = async () => {
       render(
-        <AspContext.Provider value={mockDelegatesAspContextValue as any}>
+        <OperatorContext.Provider value={mockDelegatesOperatorContextValue as any}>
           <ConfigContext.Provider value={getMockConfigWithDelegate(true) as any}>
             <ToastProvider>
               <Delegates />
             </ToastProvider>
           </ConfigContext.Provider>
-        </AspContext.Provider>,
+        </OperatorContext.Provider>,
       )
       await screen.findByText('Arkade Default')
     }

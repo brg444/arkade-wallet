@@ -1,5 +1,5 @@
 import { ReactNode, createContext, useCallback, useContext, useMemo } from 'react'
-import { AspContext } from './asp'
+import { OperatorContext } from './operator'
 
 enum TxType {
   utxo = 'utxo',
@@ -51,10 +51,10 @@ export const LimitsContext = createContext<LimitsContextProps>({
 })
 
 export const LimitsProvider = ({ children }: { children: ReactNode }) => {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
 
   const limits = useMemo<LimitTxTypes>(() => {
-    if (!aspInfo.network) {
+    if (!operatorInfo.network || operatorInfo.unreachable) {
       return {
         utxo: { min: 0, max: -1 },
         vtxo: { min: 0, max: -1 },
@@ -63,21 +63,22 @@ export const LimitsProvider = ({ children }: { children: ReactNode }) => {
 
     return {
       utxo: {
-        min: resolveMinLimit(import.meta.env.VITE_UTXO_MIN_AMOUNT, aspInfo.utxoMinAmount, aspInfo.dust),
-        max: resolveMaxLimit(import.meta.env.VITE_UTXO_MAX_AMOUNT, aspInfo.utxoMaxAmount),
+        min: resolveMinLimit(import.meta.env.VITE_UTXO_MIN_AMOUNT, operatorInfo.utxoMinAmount, operatorInfo.dust),
+        max: resolveMaxLimit(import.meta.env.VITE_UTXO_MAX_AMOUNT, operatorInfo.utxoMaxAmount),
       },
       vtxo: {
-        min: resolveMinLimit(import.meta.env.VITE_VTXO_MIN_AMOUNT, aspInfo.vtxoMinAmount, aspInfo.dust),
-        max: resolveMaxLimit(import.meta.env.VITE_VTXO_MAX_AMOUNT, aspInfo.vtxoMaxAmount),
+        min: resolveMinLimit(import.meta.env.VITE_VTXO_MIN_AMOUNT, operatorInfo.vtxoMinAmount, operatorInfo.dust),
+        max: resolveMaxLimit(import.meta.env.VITE_VTXO_MAX_AMOUNT, operatorInfo.vtxoMaxAmount),
       },
     }
   }, [
-    aspInfo.network,
-    aspInfo.utxoMinAmount,
-    aspInfo.utxoMaxAmount,
-    aspInfo.vtxoMinAmount,
-    aspInfo.vtxoMaxAmount,
-    aspInfo.dust,
+    operatorInfo.network,
+    operatorInfo.unreachable,
+    operatorInfo.utxoMinAmount,
+    operatorInfo.utxoMaxAmount,
+    operatorInfo.vtxoMinAmount,
+    operatorInfo.vtxoMaxAmount,
+    operatorInfo.dust,
   ])
 
   /**

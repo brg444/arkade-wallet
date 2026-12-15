@@ -10,7 +10,7 @@ import {
   readSovereignPositions,
   subscribeSovereignPositions,
 } from '../../lib/sovereign/storage'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import { NavigationContext, Pages } from '../../providers/navigation'
 import { UsdcContext } from '../../providers/usdc'
 import { useTranslation } from '../../providers/language'
@@ -44,7 +44,7 @@ type HomeRow = ContractRowData & { feature: Feature }
 
 /** Every contract the wallet holds, across the four features, read from storage without opening any socket. */
 export function useHomeContracts(enabled: Record<Feature, boolean>) {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { wallet } = useContext(WalletContext)
   const { nclPositions = [] } = useContext(UsdcContext)
   const { navigate } = useContext(NavigationContext)
@@ -74,18 +74,18 @@ export function useHomeContracts(enabled: Record<Feature, boolean>) {
 
   const predictPositions = useMemo(() => {
     if (!enabled.predict || !signer) return []
-    const network = getPredictConfig(aspInfo.network, aspInfo.url || undefined).profile.id
+    const network = getPredictConfig(operatorInfo.network, operatorInfo.url || undefined).profile.id
     return readPredictPositions(network, signer)
     // predictTick re-reads storage when Predict writes its positions
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aspInfo.network, aspInfo.url, enabled.predict, signer, predictTick])
+  }, [operatorInfo.network, operatorInfo.url, enabled.predict, signer, predictTick])
 
   const sovereignPositions = useMemo(() => {
     if (!sovereignEnabled || !signer) return []
-    return readSovereignPositions(normalizeSovereignNetwork(aspInfo.network), signer)
+    return readSovereignPositions(normalizeSovereignNetwork(operatorInfo.network), signer)
     // sovereignTick re-reads storage when Sovereign writes its positions
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aspInfo.network, sovereignEnabled, signer, sovereignTick])
+  }, [operatorInfo.network, sovereignEnabled, signer, sovereignTick])
 
   const { rows, openCount, actionCount, nextCheckMs } = useMemo(() => {
     const out: HomeRow[] = []

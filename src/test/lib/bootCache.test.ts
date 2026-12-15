@@ -21,11 +21,11 @@ import {
   type HomeSnapshot,
 } from '../../lib/bootCache'
 import { clearStorage } from '../../lib/storage'
-import { emptyAspInfo } from '../../lib/asp'
+import { emptyOperatorInfo } from '../../lib/operator'
 import type { Tx } from '../../lib/types'
 
 const URL = 'https://server.example'
-const info = { ...emptyAspInfo, url: URL, network: 'mutinynet', signerPubkey: '02'.repeat(33), dust: 330n }
+const info = { ...emptyOperatorInfo, url: URL, network: 'mutinynet', signerPubkey: '02'.repeat(33), dust: 330n }
 
 const tx = (n: number): Tx =>
   ({
@@ -79,7 +79,7 @@ describe('server info snapshot', () => {
   })
 
   it('never keeps an unreachable answer', () => {
-    saveAspInfoSnapshot({ ...emptyAspInfo, url: URL, unreachable: true }, 'build-1')
+    saveAspInfoSnapshot({ ...emptyOperatorInfo, url: URL, unreachable: true }, 'build-1')
 
     expect(readAspInfoSnapshot(URL, 'build-1')).toBeUndefined()
   })

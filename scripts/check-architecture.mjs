@@ -75,7 +75,7 @@ const LEGACY_LIB_TO_PROVIDER = new Set([
   'src/lib/contacts.ts->src/providers/flow.tsx',
   'src/lib/receive/lnurlRail.ts->src/providers/language.tsx',
   'src/lib/receive/lnurlTokenRails.ts->src/providers/fiat.tsx',
-  'src/lib/receive/swapRail.ts->src/providers/asp.tsx',
+  'src/lib/receive/swapRail.ts->src/providers/operator.tsx',
   'src/lib/receive/swapRail.ts->src/providers/flow.tsx',
   'src/lib/receive/swapRail.ts->src/providers/swaps.tsx',
   'src/lib/receive/swapRail.ts->src/providers/wallet.tsx',

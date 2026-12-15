@@ -10,7 +10,7 @@ import type { PredictMarketSnapshot } from '../../lib/predict/marketFeed'
 import { formatCountdown, predictMultiplier, predictPayout, upcomingWindows } from '../../lib/predict/pricing'
 import { setEarnProtectTab, type EarnProtectTab } from '../../lib/sovereign/tab'
 import { Currencies } from '../../lib/types'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import { ConfigContext } from '../../providers/config'
 import { FiatContext } from '../../providers/fiat'
 import { useTranslation } from '../../providers/language'
@@ -111,7 +111,7 @@ const Chevron = () => <Glyph name='chevronRight' size={18} strokeWidth={2} class
 
 /** Predict: the next close you can still call, what a call pays, and a countdown. */
 export function PredictHome({ open }: { open: number }) {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { config } = useContext(ConfigContext)
   const { fromFiat, toFiat } = useContext(FiatContext)
   const { navigate } = useContext(NavigationContext)
@@ -120,7 +120,7 @@ export function PredictHome({ open }: { open: number }) {
   const [market, setMarket] = useState<PredictMarketSnapshot | null>(null)
   const [side, setSide] = useState<PredictKind>(2)
   const samples = useRef<PredictMarketSnapshot['samples']>([])
-  const oraclePricesUrl = getPredictConfig(aspInfo.network, aspInfo.url || undefined).oraclePricesUrl
+  const oraclePricesUrl = getPredictConfig(operatorInfo.network, operatorInfo.url || undefined).oraclePricesUrl
 
   useEffect(() => {
     const id = setInterval(() => {

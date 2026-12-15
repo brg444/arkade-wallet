@@ -21,10 +21,10 @@ import InputContainer from '../../components/InputContainer'
 import SheetModal from '../../components/SheetModal'
 import VtxosIcon from '../../icons/Vtxos'
 import CheckMarkIcon from '../../icons/CheckMark'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import Reminder from '../../components/Reminder'
 import { LimitsContext } from '../../providers/limits'
-import { getInputsToSettle } from '../../lib/asp'
+import { getInputsToSettle } from '../../lib/operator'
 import SwapTransactionSummary from '../../components/SwapTransactionSummary'
 import {
   formatSwapAssetAmount,
@@ -65,7 +65,7 @@ export default function Transaction({ embedded = false, row }: { embedded?: bool
   const txInfo = row ?? flowTx
   const { cancelSwap, recoverSwap, swaps } = useContext(SwapsContext)
   const { swaps: usdcSwaps } = useContext(UsdcContext)
-  const { aspInfo, calcBestMarketHour } = useContext(AspContext)
+  const { operatorInfo, calcBestMarketHour } = useContext(OperatorContext)
   const { assetMetadataCache, isVerifiedAsset, settlePreconfirmed, vtxos, vtxoManager, wallet, svcWallet } =
     useContext(WalletContext)
   const { language, t } = useTranslation()
@@ -140,7 +140,7 @@ export default function Transaction({ embedded = false, row }: { embedded?: bool
   const exitTx = tx?.type === 'exit'
   const boardingTx = Boolean(tx?.boardingTxid)
   const defaultButtonLabel = boardingTx ? t('transaction.completeBoarding') : t('transaction.settleTransaction')
-  const boardingExitDelay = Number(aspInfo?.boardingExitDelay || 0)
+  const boardingExitDelay = Number(operatorInfo?.boardingExitDelay || 0)
   const unconfirmedBoardingTx = boardingTx && !tx?.createdAt
   const expiredBoardingTx =
     !tx?.settled && boardingTx && tx?.createdAt && Date.now() / 1000 - tx?.createdAt > boardingExitDelay
@@ -187,13 +187,13 @@ export default function Transaction({ embedded = false, row }: { embedded?: bool
 
   const mayOfferSettle = Boolean(tx && !tx.settled && !swapTx)
   useEffect(() => {
-    if (!mayOfferSettle || !aspInfo || !svcWallet || !vtxoManager) return
+    if (!mayOfferSettle || !operatorInfo || !svcWallet || !vtxoManager) return
     getInputsToSettle(svcWallet, vtxoManager, wallet.thresholdMs).then(({ inputs }) => {
       setHasInputsToSettle(inputs.length > 0)
       const totalAmount = inputs.reduce((a, v) => a + v.value, 0) || 0
-      setAmountAboveDust(totalAmount > aspInfo.dust)
+      setAmountAboveDust(totalAmount > operatorInfo.dust)
     })
-  }, [mayOfferSettle, aspInfo, vtxos, svcWallet, vtxoManager, wallet.thresholdMs])
+  }, [mayOfferSettle, operatorInfo, vtxos, svcWallet, vtxoManager, wallet.thresholdMs])
 
   const handleSettle = async () => {
     setError('')

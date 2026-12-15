@@ -1,6 +1,6 @@
 import { toXOnlySignerHex } from '@arkade-os/sdk'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { AspContext } from '../providers/asp'
+import { OperatorContext } from '../providers/operator'
 import { WalletContext } from '../providers/wallet'
 import { consoleError } from '../lib/logs'
 import {
@@ -60,12 +60,12 @@ export interface UseSovereignResult {
 }
 
 export function useSovereign(): UseSovereignResult {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { balance, initialized, reloadWallet, svcWallet, txs, wallet } = useContext(WalletContext)
 
   const config = useMemo(
-    () => getSovereignConfig(aspInfo.network, aspInfo.url || undefined),
-    [aspInfo.network, aspInfo.url],
+    () => getSovereignConfig(operatorInfo.network, operatorInfo.url || undefined),
+    [operatorInfo.network, operatorInfo.url],
   )
 
   const signerPubkey = useMemo(() => {

@@ -1,8 +1,9 @@
 import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import DismissibleBanner from '../../components/DismissibleBanner'
 import ErrorMessage from '../../components/Error'
-import { AspContext } from '../../providers/asp'
-import { aspErrorText } from '../../lib/asp'
+import { WalletContext } from '../../providers/wallet'
+import { OperatorContext } from '../../providers/operator'
+import { operatorErrorText } from '../../lib/operator'
 import { ConfigContext } from '../../providers/config'
 import HomeIcon from '../../icons/Home'
 import Padded from '../../components/Padded'
@@ -39,7 +40,8 @@ import { BackupContext } from '@/providers/backup'
 import { useTranslation } from '../../providers/language'
 
 export default function Wallet() {
-  const { aspInfo } = useContext(AspContext)
+  const { revalidatingOperator, operatorRevalidationFailed } = useContext(WalletContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { announcement } = useContext(AnnouncementContext)
   const { config } = useContext(ConfigContext)
   const { backupAndUpdateConfig } = useContext(BackupContext)
@@ -47,10 +49,24 @@ export default function Wallet() {
   const { nudge, nudgeCheckComplete } = useContext(NudgeContext)
   const { nclPositions = [] } = useContext(UsdcContext)
   const { t } = useTranslation()
-  const predictEnabled = getPredictConfig(aspInfo.network, aspInfo.url || undefined).enabled
+  const predictEnabled = getPredictConfig(operatorInfo.network, operatorInfo.url || undefined).enabled
   const desktop = useIsDesktop()
-  const sovereignEnabled = isSovereignEnabled(aspInfo.network)
-  const advanceEnabled = nclAvailable(normalizeSovereignNetwork(aspInfo.network)) || nclPositions.length > 0
+  const sovereignEnabled = isSovereignEnabled(operatorInfo.network)
+  const advanceEnabled = nclAvailable(normalizeSovereignNetwork(operatorInfo.network)) || nclPositions.length > 0
+  const operatorUnavailable = operatorInfo.unreachable || Boolean(revalidatingOperator)
+  const operatorStatusBanner =
+    operatorInfo.unreachable || Boolean(operatorRevalidationFailed) ? (
+      <div role='status'>
+        <ErrorMessage
+          error
+          text={
+            operatorInfo.unreachable
+              ? operatorErrorText(operatorInfo, t('wallet.showingLastSyncedData'), t('errors.outdatedWallet'))
+              : t('wallet.operatorSignerUnverified')
+          }
+        />
+      </div>
+    ) : null
   const enabled = useMemo(
     () => ({ predict: predictEnabled, earn: sovereignEnabled, protect: sovereignEnabled, dollars: advanceEnabled }),
     [predictEnabled, sovereignEnabled, advanceEnabled],
@@ -61,7 +77,6 @@ export default function Wallet() {
   const funded = totalSats > 0 || totalFiat > 0
   const contacts = useMemo(readContacts, [])
 
-  const [error, setError] = useState(false)
   const [homeScrolled, setHomeScrolled] = useState(false)
   const [balanceCollapseProgress, setBalanceCollapseProgress] = useState(0)
   const bootAnimActive = useSyncExternalStore(subscribeBootAnim, getBootAnimActive)
@@ -90,10 +105,6 @@ export default function Wallet() {
     const dismissedBanners = [...(config.dismissedBanners ?? []), 'pwa-install']
     backupAndUpdateConfig({ ...config, dismissedBanners })
   }
-
-  useEffect(() => {
-    setError(aspInfo.unreachable)
-  }, [aspInfo.unreachable])
 
   useEffect(() => {
     const scrollEl = document.querySelector<HTMLElement>('.wallet-home-content')
@@ -181,14 +192,6 @@ export default function Wallet() {
           </FlexCol>
         </WalletStaggerChild>
       ) : null}
-      {error ? (
-        <WalletStaggerChild animate={shouldStagger}>
-          <ErrorMessage
-            error={error}
-            text={aspErrorText(aspInfo, t('init.arkadeServerUnreachable'), t('errors.outdatedWallet'))}
-          />
-        </WalletStaggerChild>
-      ) : null}
     </>
   )
 
@@ -244,9 +247,15 @@ export default function Wallet() {
               <WalletStaggerChild animate={shouldStagger} className='home-stack__hero'>
                 <PortfolioHero ref={balanceRef} />
                 {deposit}
+                {operatorStatusBanner}
               </WalletStaggerChild>
               <WalletStaggerChild animate={shouldStagger} className='home-stack__actions'>
-                <HomeQuickActions onReceive={handleReceive} onSend={handleSend} />
+                <HomeQuickActions
+                  onReceive={handleReceive}
+                  onSend={handleSend}
+                  receiveDisabled={operatorUnavailable}
+                  sendDisabled={operatorUnavailable}
+                />
               </WalletStaggerChild>
               {notices}
               <WalletStaggerChild animate={shouldStagger} className='home-desk__chart'>
@@ -277,9 +286,15 @@ export default function Wallet() {
           <WalletStaggerChild animate={shouldStagger} className='home-stack__hero'>
             <PortfolioHero ref={balanceRef} collapseProgress={balanceCollapseProgress} />
             {deposit}
+            {operatorStatusBanner}
           </WalletStaggerChild>
           <WalletStaggerChild animate={shouldStagger} className='home-stack__actions'>
-            <HomeQuickActions onReceive={handleReceive} onSend={handleSend} />
+            <HomeQuickActions
+              onReceive={handleReceive}
+              onSend={handleSend}
+              receiveDisabled={operatorUnavailable}
+              sendDisabled={operatorUnavailable}
+            />
           </WalletStaggerChild>
           {notices}
           {contacts.length ? (

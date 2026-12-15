@@ -30,8 +30,8 @@ import {
   swapPhase,
   type UsdcSwapRecord,
 } from '../lib/usdc/swaps'
-import { getReceivingAddresses } from '../lib/asp'
-import { AspContext } from './asp'
+import { getReceivingAddresses } from '../lib/operator'
+import { OperatorContext } from './operator'
 import { WalletContext } from './wallet'
 
 const BALANCE_POLL_MS = 30_000
@@ -73,7 +73,7 @@ export const UsdcContext = createContext<UsdcContextProps>({
 })
 
 export const UsdcProvider = ({ children }: { children: ReactNode }) => {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const [session, setSession] = useState<UsdcSession | undefined>(getUsdcSession)
   const [sessionCleared, setSessionCleared] = useState(false)
   const [liveState, setLiveState] = useState<{ address: string; network: string; balance: bigint }>()
@@ -84,7 +84,7 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
   const reconciledFor = useRef<string>()
   const { authState, storedHome, svcWallet, wallet } = useContext(WalletContext)
 
-  const borrowNetwork = normalizeSovereignNetwork(aspInfo.network)
+  const borrowNetwork = normalizeSovereignNetwork(operatorInfo.network)
   const borrowWalletPubkey = normalizeBorrowPubkey(wallet.pubkey)
   const borrowScope = useMemo<NclPositionScope | undefined>(
     () =>
@@ -98,9 +98,9 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
     [],
   )
 
-  const available = usdcAvailable(aspInfo.network, hasMnemonic() || Boolean(wallet.passkeyPrf))
+  const available = usdcAvailable(operatorInfo.network, hasMnemonic() || Boolean(wallet.passkeyPrf))
   const liveAddress = available ? session?.address : undefined
-  const arkServerUrl = aspInfo.url
+  const arkServerUrl = operatorInfo.url
   const authStateRef = useRef(authState)
   authStateRef.current = authState
 
@@ -139,14 +139,14 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
 
   // Persist the public USD deposit address once unlocked so USD Receive opens immediately during boot sync.
   useEffect(() => {
-    if (!liveAddress || !available || !wallet.pubkey || !aspInfo.network) return
+    if (!liveAddress || !available || !wallet.pubkey || !operatorInfo.network) return
     saveUsdcAddressSnapshot({
       pubkey: wallet.pubkey,
-      network: aspInfo.network,
+      network: operatorInfo.network,
       address: liveAddress,
       savedAt: Date.now(),
     })
-  }, [liveAddress, available, wallet.pubkey, aspInfo.network])
+  }, [liveAddress, available, wallet.pubkey, operatorInfo.network])
 
   // pick up swap and borrow-loan writes/removals from both this tab and other tabs
   useEffect(() => {
@@ -164,7 +164,7 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
 
   const refresh = useCallback(async () => {
     if (!liveAddress) return
-    const network = aspInfo.network
+    const network = operatorInfo.network
     const generation = satoraWipeCount()
     const [balanceResult, transfersResult] = await Promise.allSettled([
       readUsdcBalance(liveAddress),
@@ -176,22 +176,22 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
       setLiveState({ address: liveAddress, network, balance: balanceResult.value })
     else consoleError(balanceResult.reason, 'failed to read USDC balance')
     if (transfersResult.status === 'fulfilled') setTransfers(transfersResult.value)
-  }, [liveAddress, aspInfo.network])
+  }, [liveAddress, operatorInfo.network])
 
   // Persist the live balance for the next visit, matching HomeSnapshot's pubkey+network scoping.
   useEffect(() => {
-    if (!liveState || !available || !wallet.pubkey || !aspInfo.network) return
-    if (liveState.address !== liveAddress || liveState.network !== aspInfo.network) return
+    if (!liveState || !available || !wallet.pubkey || !operatorInfo.network) return
+    if (liveState.address !== liveAddress || liveState.network !== operatorInfo.network) return
     saveUsdcBalanceSnapshot({
       pubkey: wallet.pubkey,
-      network: aspInfo.network,
+      network: operatorInfo.network,
       balance: liveState.balance,
       savedAt: Date.now(),
     })
-  }, [liveState, available, wallet.pubkey, aspInfo.network, liveAddress])
+  }, [liveState, available, wallet.pubkey, operatorInfo.network, liveAddress])
 
   const liveBalance =
-    liveState && liveAddress && liveState.address === liveAddress && liveState.network === aspInfo.network
+    liveState && liveAddress && liveState.address === liveAddress && liveState.network === operatorInfo.network
       ? liveState.balance
       : undefined
   // Show the stored USDC balance and deposit address alongside stored Home (before unlock on a
@@ -201,12 +201,12 @@ export const UsdcProvider = ({ children }: { children: ReactNode }) => {
     available && authState !== 'locked' && !sessionCleared && (Boolean(session) || Boolean(storedHome))
   const cachedAddress =
     liveAddress === undefined && canShowCached
-      ? readUsdcAddressSnapshot(wallet.pubkey, aspInfo.network)?.address
+      ? readUsdcAddressSnapshot(wallet.pubkey, operatorInfo.network)?.address
       : undefined
   const address = liveAddress ?? cachedAddress
   const cachedBalance =
     liveBalance === undefined && canShowCached
-      ? readUsdcBalanceSnapshot(wallet.pubkey, aspInfo.network)?.balance
+      ? readUsdcBalanceSnapshot(wallet.pubkey, operatorInfo.network)?.balance
       : undefined
   const balance = liveBalance !== undefined ? liveBalance : cachedBalance
   const syncing = liveBalance === undefined && cachedBalance !== undefined

@@ -7,7 +7,7 @@ import { takeRequestedContract } from '../../../components/Contract'
 import Wallet from '../../../screens/Wallet/Index'
 import { NavigationContext, Pages } from '../../../providers/navigation'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockNavigationContextValue,
   mockWalletContextValue,
@@ -16,7 +16,7 @@ import { ConfigContext } from '../../../providers/config'
 import { WalletContext } from '../../../providers/wallet'
 import { SwapsContext } from '../../../providers/swaps'
 import { AssetsContext } from '../../../providers/assets'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { MUTINYNET_USDT_ASSET_ID } from '../../../lib/accountAssets'
 import { writePredictPositions, type PredictPosition } from '../../../lib/predict/storage'
 
@@ -93,11 +93,11 @@ describe('Wallet screen', () => {
 
   it('shows the verified Mutinynet USDT asset as the USD account', () => {
     render(
-      <AspContext.Provider
+      <OperatorContext.Provider
         value={
           {
-            ...mockAspContextValue,
-            aspInfo: { ...mockAspContextValue.aspInfo, network: 'mutinynet' },
+            ...mockOperatorContextValue,
+            operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'mutinynet' },
           } as any
         }
       >
@@ -119,7 +119,7 @@ describe('Wallet screen', () => {
             </WalletContext.Provider>
           </ConfigContext.Provider>
         </AssetsContext.Provider>
-      </AspContext.Provider>,
+      </OperatorContext.Provider>,
     )
 
     expect(screen.getByText('USD')).toBeInTheDocument()
@@ -166,13 +166,16 @@ describe('Wallet screen', () => {
     const navigate = vi.fn()
     const home = () => (
       <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate }}>
-        <AspContext.Provider
-          value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+        <OperatorContext.Provider
+          value={{
+            ...mockOperatorContextValue,
+            operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'bitcoin' },
+          }}
         >
           <SwapsContext.Provider value={{ swapAvailable: true, swaps: [] } as any}>
             <Wallet />
           </SwapsContext.Provider>
-        </AspContext.Provider>
+        </OperatorContext.Provider>
       </NavigationContext.Provider>
     )
 
@@ -251,8 +254,11 @@ describe('Wallet screen', () => {
 
       render(
         <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate }}>
-          <AspContext.Provider
-            value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+          <OperatorContext.Provider
+            value={{
+              ...mockOperatorContextValue,
+              operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'bitcoin' },
+            }}
           >
             <WalletContext.Provider
               value={{
@@ -264,7 +270,7 @@ describe('Wallet screen', () => {
                 <Wallet />
               </SwapsContext.Provider>
             </WalletContext.Provider>
-          </AspContext.Provider>
+          </OperatorContext.Provider>
         </NavigationContext.Provider>,
       )
 
@@ -297,8 +303,11 @@ describe('Wallet screen', () => {
         writePredictPositions('bitcoin', signer, [samplePredict({ id: 'desk-1' })])
         render(
           <NavigationContext.Provider value={mockNavigationContextValue}>
-            <AspContext.Provider
-              value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+            <OperatorContext.Provider
+              value={{
+                ...mockOperatorContextValue,
+                operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'bitcoin' },
+              }}
             >
               <WalletContext.Provider
                 value={{
@@ -310,7 +319,7 @@ describe('Wallet screen', () => {
                   <Wallet />
                 </SwapsContext.Provider>
               </WalletContext.Provider>
-            </AspContext.Provider>
+            </OperatorContext.Provider>
           </NavigationContext.Provider>,
         )
 

@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { Liveline, type HoverPoint, type LivelinePoint } from 'liveline'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import AssetBackingSection from './AssetBackingSection'
 import ActivityFilter, { type ActivityFilterValue } from '../../components/ActivityFilter'
 import Content from '../../components/Content'
 import Header from '../../components/Header'
@@ -36,7 +37,7 @@ import { NavigationContext, Pages } from '../../providers/navigation'
 import { buildConstantMarketSeries, buildCrossRatePoints, fetchHistoricalMarketData } from '../../lib/marketData'
 import { MUTINYNET_USDT_ASSET_ID, accountChartColorToken } from '../../lib/accountAssets'
 import { nclAvailable, normalizeSovereignNetwork } from '../../lib/borrow/config'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import { WalletContext } from '../../providers/wallet'
 import { useTranslation } from '../../providers/language'
 import { UsdcContext } from '../../providers/usdc'
@@ -71,7 +72,7 @@ const unavailableRow: PortfolioRow = {
 }
 
 export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string }) {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { config } = useContext(ConfigContext)
   const { fromFiatAmount, toFiatAmount } = useContext(FiatContext)
   const { setRecvInfo, setSendInfo, setSwapFromAssetId } = useContext(FlowContext)
@@ -211,7 +212,7 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
     }
   }
 
-  const advanceNetwork = normalizeSovereignNetwork(aspInfo.network)
+  const advanceNetwork = normalizeSovereignNetwork(operatorInfo.network)
   const showAdvanceAction =
     (isBitcoin || row.assetId === MUTINYNET_USDT_ASSET_ID || row.fiatCurrency === Currencies.USD) &&
     (nclAvailable(advanceNetwork) || (usdc.nclPositions?.length ?? 0) > 0)
@@ -462,6 +463,8 @@ export default function BitcoinDetail({ assetId = 'btc' }: { assetId?: string })
                 ) : null}
               </div>
             </motion.section>
+
+            {sourceAssetId ? <AssetBackingSection assetId={sourceAssetId} decimals={row.decimals} /> : null}
 
             {showAdvanceAction ? (
               <motion.div variants={prefersReduced ? undefined : walletLoadInChild}>

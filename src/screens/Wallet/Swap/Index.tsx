@@ -38,7 +38,7 @@ import { BTC_ASSET_ID, findMarket, makeCachedFeedFetch, QUOTE_OPTIONS, validateP
 import { preFeeDisplayRate } from '../../../lib/swapMarkets'
 import { type AssetSwapQuoteSnapshot } from '../../../lib/swapRepository'
 import { Currencies, Unit } from '../../../lib/types'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { isSwapFundingTimeout, QuoteUnavailable, SwapsContext } from '../../../providers/swaps'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
@@ -119,7 +119,7 @@ const emptySwapAsset: SwapAsset = {
 }
 
 export default function WalletSwap() {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { acceptSwapQuote, exchange, markets, quoteExchange, swapAvailable } = useContext(SwapsContext)
   const { config } = useContext(ConfigContext)
   const { fiatDecimals, fromFiatAmount, toFiat, toFiatAmount } = useContext(FiatContext)
@@ -172,7 +172,7 @@ export default function WalletSwap() {
       // spendable, not owned: the composer offers this as a max
       const spendable = availableAssetBalances.find((balance) => balance.assetId === asset.id)
       const verified = isVerifiedAsset(asset.id)
-      const designatedCurrency = verifiedDesignatedCurrency(aspInfo.network, asset.id, isVerifiedAsset)
+      const designatedCurrency = verifiedDesignatedCurrency(operatorInfo.network, asset.id, isVerifiedAsset)
       return {
         assetId: asset.id,
         name: row?.name ?? designatedCurrency ?? asset.name,
@@ -191,7 +191,7 @@ export default function WalletSwap() {
     })
   }, [
     assetMetadataCache,
-    aspInfo.network,
+    operatorInfo.network,
     availableAssetBalances,
     availableBalance,
     btcUnit,
@@ -388,7 +388,7 @@ export default function WalletSwap() {
   const quoteStatus = satoraDirection ? satora.status : status
   const quoteStale = Boolean(toAsset && Number(assetAmount) > 0 && !routeQuote)
   const planError = currentPlan
-    ? validatePlan(currentPlan, assetBalanceAtomic(quoteFromAsset), aspInfo.dust)
+    ? validatePlan(currentPlan, assetBalanceAtomic(quoteFromAsset), operatorInfo.dust)
     : undefined
   const amountAtomic = unitsToAtomic(assetAmount, quoteFromAsset.decimals)
   const exceedsBalance = amountAtomic > assetBalanceAtomic(quoteFromAsset)
@@ -398,7 +398,7 @@ export default function WalletSwap() {
     rail === 'arkade' &&
     quoteFromAsset.assetId !== BTC_ASSET_ID &&
     amountAtomic < assetBalanceAtomic(quoteFromAsset) &&
-    availableBalance < 2 * Number(aspInfo.dust)
+    availableBalance < 2 * Number(operatorInfo.dust)
   const validationMessage = satoraDirection
     ? satoraValidationMessage({
         amount,
@@ -672,9 +672,9 @@ export default function WalletSwap() {
       if (satoraDirection && satoraQuote && usdc.session && svcWallet) {
         await executeSatoraSwap({
           session: usdc.session,
-          arkServerUrl: aspInfo.url,
-          arkServerPubkey: aspInfo.signerPubkey,
-          network: aspInfo.network,
+          arkServerUrl: operatorInfo.url,
+          arkServerPubkey: operatorInfo.signerPubkey,
+          network: operatorInfo.network,
           wallet: svcWallet,
           direction: satoraDirection,
           quote: satoraQuote,

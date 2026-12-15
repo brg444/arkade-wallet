@@ -30,7 +30,7 @@ vi.mock('../../../components/Scanner', () => ({
 }))
 
 import SendForm from '../../../screens/Wallet/Send/Form'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
 import { FlowContext } from '../../../providers/flow'
@@ -44,7 +44,7 @@ import { WalletContext } from '../../../providers/wallet'
 import { usdcSendNetwork } from '../../../lib/usdc/cctp'
 import type { AppIntentState } from '../../../lib/appIntent'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -72,7 +72,7 @@ const renderSendForm = ({
   render(
     <LanguageProvider>
       <NavigationContext.Provider value={{ ...mockNavigationContextValue, replace }}>
-        <AspContext.Provider value={mockAspContextValue}>
+        <OperatorContext.Provider value={mockOperatorContextValue}>
           <ConfigContext.Provider value={mockConfigContextValue as any}>
             <FiatContext.Provider value={mockFiatContextValue as any}>
               <OptionsContext.Provider value={mockOptionsContextValue as any}>
@@ -108,7 +108,7 @@ const renderSendForm = ({
               </OptionsContext.Provider>
             </FiatContext.Provider>
           </ConfigContext.Provider>
-        </AspContext.Provider>
+        </OperatorContext.Provider>
       </NavigationContext.Provider>
     </LanguageProvider>,
   )

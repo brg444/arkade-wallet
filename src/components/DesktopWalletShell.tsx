@@ -8,7 +8,7 @@ import { hapticLight } from '../lib/haptics'
 import { SettingsOptions } from '../lib/types'
 import { NavigationContext, Pages } from '../providers/navigation'
 import { OptionsContext } from '../providers/options'
-import { AspContext } from '../providers/asp'
+import { OperatorContext } from '../providers/operator'
 import { getPredictConfig } from '../lib/predict/constants'
 import { isSovereignEnabled } from '../lib/sovereign/storage'
 import { setEarnProtectTab, useEarnProtectTab, type EarnProtectTab } from '../lib/sovereign/tab'
@@ -22,16 +22,16 @@ interface DesktopWalletShellProps {
 }
 
 export default function DesktopWalletShell({ logoVisible, page }: DesktopWalletShellProps) {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { navigate } = useContext(NavigationContext)
   const { setOption, option } = useContext(OptionsContext)
   const { nclPositions = [] } = useContext(UsdcContext)
 
   const { t } = useTranslation()
 
-  const predictEnabled = getPredictConfig(aspInfo.network, aspInfo.url || undefined).enabled
-  const sovereignEnabled = isSovereignEnabled(aspInfo.network)
-  const advanceEnabled = nclAvailable(normalizeSovereignNetwork(aspInfo.network)) || nclPositions.length > 0
+  const predictEnabled = getPredictConfig(operatorInfo.network, operatorInfo.url || undefined).enabled
+  const sovereignEnabled = isSovereignEnabled(operatorInfo.network)
+  const advanceEnabled = nclAvailable(normalizeSovereignNetwork(operatorInfo.network)) || nclPositions.length > 0
   const predictActive = page === Pages.Predict
   const sovereignActive = page === Pages.Sovereign
   const advanceActive = page === Pages.Advance

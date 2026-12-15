@@ -8,7 +8,7 @@ import SuccessIcon from '../../icons/Success'
 import Content from '../../components/Content'
 import FlexCol from '../../components/FlexCol'
 import FlexRow from '../../components/FlexRow'
-import { AspContext, AspInfo } from '../../providers/asp'
+import { OperatorContext, OperatorInfo } from '../../providers/operator'
 import WarningBox from '../../components/Warning'
 import { Delegate, SettingsOptions } from '../../lib/types'
 import { ConfigContext } from '../../providers/config'
@@ -37,21 +37,21 @@ const formatUrl = (host: string, path: string): string => {
   return `${prefix}${host}/${path}`
 }
 
-type DelegateConnectionInfo = Pick<AspInfo, 'deprecatedSigners' | 'network' | 'signerPubkey'>
+type DelegateConnectionInfo = Pick<OperatorInfo, 'deprecatedSigners' | 'network' | 'signerPubkey'>
 
 // test connection to delegate by fetching delegate info and validating the response
-const testConnection = (aspInfo: DelegateConnectionInfo): Promise<Delegate | undefined> => {
+const testConnection = (operatorInfo: DelegateConnectionInfo): Promise<Delegate | undefined> => {
   return new Promise((resolve, reject) => {
     // ensure expected pubkeys are in xonly format
     const now = Math.floor(Date.now() / 1000)
-    const deprecatedSignerPubkeys = (aspInfo.deprecatedSigners || [])
+    const deprecatedSignerPubkeys = (operatorInfo.deprecatedSigners || [])
       .filter((ds) => ds.cutoffDate > now)
       .map((ds) => ds.pubkey)
-    const possibleXOnlyPubkeys = [...deprecatedSignerPubkeys, aspInfo.signerPubkey].map((pk) =>
+    const possibleXOnlyPubkeys = [...deprecatedSignerPubkeys, operatorInfo.signerPubkey].map((pk) =>
       pk.length === 66 ? pk.slice(2) : pk,
     )
     if (possibleXOnlyPubkeys.some((pk) => pk.length !== 64)) return reject(new Error('Invalid expected server pubkey'))
-    const delegate = getDelegateForNetwork(aspInfo.network as NetworkName)
+    const delegate = getDelegateForNetwork(operatorInfo.network as NetworkName)
     if (!delegate) return resolve(undefined)
     // fetch delegate info from the delegate server
     fetch(formatUrl(delegate.url, '/v1/delegator/info'))
@@ -130,7 +130,7 @@ function Middot({ ok = true }: { ok?: boolean }) {
 
 // card component to show current delegate information and status
 function DelegateCard() {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { config } = useContext(ConfigContext)
   const { wallet } = useContext(WalletContext)
   const { setOption } = useContext(OptionsContext)
@@ -141,7 +141,7 @@ function DelegateCard() {
   const [active, setActive] = useState(false)
   const [delegate, setDelegate] = useState<Delegate>()
 
-  const { deprecatedSigners, network, signerPubkey } = aspInfo
+  const { deprecatedSigners, network, signerPubkey } = operatorInfo
 
   // populate delegate info, then test the connection once for the current network/ASP signer
   useEffect(() => {
@@ -222,13 +222,13 @@ function DelegateCard() {
 }
 
 export default function Delegates() {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { goBack } = useContext(OptionsContext)
   const { config } = useContext(ConfigContext)
   const { backupAndUpdateConfig } = useContext(BackupContext)
   const { t } = useTranslation()
 
-  const noDelegateFound = getDelegateUrlForNetwork(aspInfo.network as NetworkName) === undefined
+  const noDelegateFound = getDelegateUrlForNetwork(operatorInfo.network as NetworkName) === undefined
 
   // toggle delegate
   const handleToggle = () => {

@@ -1,9 +1,9 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Solvers from '../../../screens/Settings/Solvers'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { BackupContext } from '../../../providers/backup'
-import { mockAspContextValue } from '../mocks'
+import { mockOperatorContextValue } from '../mocks'
 import { readSolverCards } from '../../../lib/solverCards'
 import { prettyLongText } from '../../../lib/format'
 
@@ -34,13 +34,15 @@ function renderSolvers(network: string = 'regtest') {
   }
 
   return render(
-    <AspContext.Provider
-      value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network } } as any}
+    <OperatorContext.Provider
+      value={
+        { ...mockOperatorContextValue, operatorInfo: { ...mockOperatorContextValue.operatorInfo, network } } as any
+      }
     >
       <BackupContext.Provider value={backupContextValue as any}>
         <Solvers />
       </BackupContext.Provider>
-    </AspContext.Provider>,
+    </OperatorContext.Provider>,
   )
 }
 

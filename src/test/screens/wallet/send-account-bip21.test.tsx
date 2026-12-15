@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MUTINYNET_DEPIX_ASSET_ID, MUTINYNET_USDT_ASSET_ID, resolveAccountSendAssets } from '../../../lib/accountAssets'
 import { FlowContext, type SendInfo } from '../../../providers/flow'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
 import { LimitsContext } from '../../../providers/limits'
@@ -14,7 +14,7 @@ import { WalletContext } from '../../../providers/wallet'
 import SendForm from '../../../screens/Wallet/Send/Form'
 import SendDetails from '../../../screens/Wallet/Send/Details'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -77,8 +77,11 @@ describe('Fiat-account BIP21 send consistency', () => {
       latest = sendInfo
       return (
         <NavigationContext.Provider value={mockNavigationContextValue}>
-          <AspContext.Provider
-            value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'mutinynet' } }}
+          <OperatorContext.Provider
+            value={{
+              ...mockOperatorContextValue,
+              operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'mutinynet' },
+            }}
           >
             <ConfigContext.Provider value={mockConfigContextValue as any}>
               <FiatContext.Provider value={mockFiatContextValue as any}>
@@ -105,7 +108,7 @@ describe('Fiat-account BIP21 send consistency', () => {
                 </OptionsContext.Provider>
               </FiatContext.Provider>
             </ConfigContext.Provider>
-          </AspContext.Provider>
+          </OperatorContext.Provider>
         </NavigationContext.Provider>
       )
     }
@@ -137,8 +140,11 @@ describe('Fiat-account BIP21 send consistency', () => {
       latest = sendInfo
       return (
         <NavigationContext.Provider value={mockNavigationContextValue}>
-          <AspContext.Provider
-            value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'mutinynet' } }}
+          <OperatorContext.Provider
+            value={{
+              ...mockOperatorContextValue,
+              operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'mutinynet' },
+            }}
           >
             <ConfigContext.Provider value={mockConfigContextValue as any}>
               <FiatContext.Provider value={mockFiatContextValue as any}>
@@ -165,7 +171,7 @@ describe('Fiat-account BIP21 send consistency', () => {
                 </OptionsContext.Provider>
               </FiatContext.Provider>
             </ConfigContext.Provider>
-          </AspContext.Provider>
+          </OperatorContext.Provider>
         </NavigationContext.Provider>
       )
     }
@@ -207,8 +213,11 @@ describe('Fiat-account BIP21 send consistency', () => {
 
     render(
       <NavigationContext.Provider value={mockNavigationContextValue}>
-        <AspContext.Provider
-          value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'mutinynet' } }}
+        <OperatorContext.Provider
+          value={{
+            ...mockOperatorContextValue,
+            operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'mutinynet' },
+          }}
         >
           <ConfigContext.Provider value={mockConfigContextValue as any}>
             <FiatContext.Provider value={mockFiatContextValue as any}>
@@ -242,7 +251,7 @@ describe('Fiat-account BIP21 send consistency', () => {
               </FlowContext.Provider>
             </FiatContext.Provider>
           </ConfigContext.Provider>
-        </AspContext.Provider>
+        </OperatorContext.Provider>
       </NavigationContext.Provider>,
     )
 
@@ -264,8 +273,11 @@ describe('Fiat-account BIP21 send consistency', () => {
       latest = sendInfo
       return (
         <NavigationContext.Provider value={mockNavigationContextValue}>
-          <AspContext.Provider
-            value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'mutinynet' } }}
+          <OperatorContext.Provider
+            value={{
+              ...mockOperatorContextValue,
+              operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'mutinynet' },
+            }}
           >
             <ConfigContext.Provider value={mockConfigContextValue as any}>
               <FiatContext.Provider value={mockFiatContextValue as any}>
@@ -291,7 +303,7 @@ describe('Fiat-account BIP21 send consistency', () => {
                 </OptionsContext.Provider>
               </FiatContext.Provider>
             </ConfigContext.Provider>
-          </AspContext.Provider>
+          </OperatorContext.Provider>
         </NavigationContext.Provider>
       )
     }

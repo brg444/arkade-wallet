@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App, { appReloader } from '../App'
-import { AspContext } from '../providers/asp'
+import { OperatorContext } from '../providers/operator'
 import { ConfigContext } from '../providers/config'
 import { FiatContext } from '../providers/fiat'
 import { FlowContext } from '../providers/flow'
@@ -9,7 +9,7 @@ import { NavigationContext, Pages } from '../providers/navigation'
 import { OptionsContext } from '../providers/options'
 import { WalletContext, type WalletAuthState } from '../providers/wallet'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -61,15 +61,17 @@ function renderApp({
   storedHome?: boolean
   fiatReady?: boolean
   loadError?: string | null
-  asp?: Partial<typeof mockAspContextValue.aspInfo>
+  asp?: Partial<typeof mockOperatorContextValue.operatorInfo>
   wallet?: { nextRollover: number; pubkey?: string }
 }) {
   const navigate = vi.fn()
 
   const tree = (current: Pages) => (
     <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate, screen: current }}>
-      <AspContext.Provider
-        value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, ...asp } } as any}
+      <OperatorContext.Provider
+        value={
+          { ...mockOperatorContextValue, operatorInfo: { ...mockOperatorContextValue.operatorInfo, ...asp } } as any
+        }
       >
         <ConfigContext.Provider value={{ ...mockConfigContextValue, configLoaded: true } as any}>
           <FlowContext.Provider value={{ ...mockFlowContextValue, ...flow } as any}>
@@ -98,7 +100,7 @@ function renderApp({
             </OptionsContext.Provider>
           </FlowContext.Provider>
         </ConfigContext.Provider>
-      </AspContext.Provider>
+      </OperatorContext.Provider>
     </NavigationContext.Provider>
   )
   const { rerender } = render(tree(screenOverride))
@@ -218,7 +220,7 @@ describe('App startup routing', () => {
       flow: { initInfo: { mnemonic: words, passkeyPrf: true } },
     })
 
-    expect(await screen.findByText('Connecting to server')).toBeInTheDocument()
+    expect(await screen.findByText('Connecting to operator')).toBeInTheDocument()
   })
 
   it('keeps the connect screen up for an ordinary wallet whose pubkey has just landed', async () => {
@@ -230,7 +232,7 @@ describe('App startup routing', () => {
       flow: { initInfo: { mnemonic: words, password: defaultPassword } },
     })
 
-    expect(await screen.findByText('Connecting to server')).toBeInTheDocument()
+    expect(await screen.findByText('Connecting to operator')).toBeInTheDocument()
   })
 
   it('holds a pending app intent until a passkey setup finishes', async () => {
@@ -390,10 +392,10 @@ describe('Home from what it showed last time', () => {
   })
 
   it('gives way to an unreachable server', async () => {
-    const { navigate } = renderApp({ ...returning, authState: 'authenticated', asp: { unreachable: true } })
+    renderApp({ ...returning, authState: 'authenticated', asp: { unreachable: true } })
 
     await noHome()
-    expect(navigate).toHaveBeenCalledWith(Pages.Unavailable)
+    expect(await screen.findByText('Operator unreachable')).toBeInTheDocument()
   })
 
   it('gives way to a first load that failed', async () => {

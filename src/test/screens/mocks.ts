@@ -1,20 +1,20 @@
-import { emptyAspInfo } from '../../lib/asp'
+import { emptyOperatorInfo } from '../../lib/operator'
 import { Pages } from '../../providers/navigation'
 import type { AppIntentState } from '../../lib/appIntent'
 import type { UsdcScanPrefill } from '../../lib/usdc/recipient'
 import { emptyInitInfo, emptyNoteInfo, emptyRecvInfo, emptySendInfo } from '../../providers/flow'
-import { AspInfo } from '../../providers/asp'
+import { OperatorInfo } from '../../providers/operator'
 import { SingleKey, IVtxoManager } from '@arkade-os/sdk'
 import { Currencies, SettingsOptions, Themes, Unit } from '../../lib/types'
 import { AssetIconApprovalManager } from '../../lib/assetIconApproval'
 
-const mockAspInfo: AspInfo = {
-  ...emptyAspInfo,
+const mockOperatorInfo: OperatorInfo = {
+  ...emptyOperatorInfo,
   boardingExitDelay: BigInt(1024),
   checkpointTapscript: '',
   dust: BigInt(333),
   network: 'regtest',
-  url: 'http://asp.local',
+  url: 'http://operator.local',
   signerPubkey: 'mock_signer_pubkey',
   forfeitAddress: 'mock_forfeit_address',
   sessionDuration: BigInt(1024 * 60 * 17), // 17 minutes
@@ -48,19 +48,20 @@ export const mockIssuanceTxInfo = {
   type: 'sent',
 }
 
-export const mockAspContextValue = {
-  aspInfo: mockAspInfo,
+export const mockOperatorContextValue = {
+  operatorInfo: mockOperatorInfo,
   calcBestMarketHour: () => undefined,
   calcNextMarketHour: () => undefined,
-  setAspInfo: () => {},
+  setOperatorInfo: () => {},
 }
 
 export const mockConfigContextValue = {
   config: {
     announcementsSeen: [],
     apps: { assets: { enabled: true } },
-    aspUrl: 'http://asp.local',
+    operatorUrl: 'http://operator.local',
     dismissedBanners: [],
+    executor: true,
     delegate: import.meta.env.VITE_DELEGATE_ENABLED !== 'false',
     currency: Currencies.EUR,
     importedAssets: [],
@@ -147,6 +148,9 @@ export const mockWalletContextValue = {
   iconApprovalManager: new AssetIconApprovalManager(),
   isVerifiedAsset: () => false,
   dataReady: false,
+  executorSettled: () => Promise.resolve({ status: 'no-executor' as const }),
+  executorSettledCount: 0,
+  executorStatus: 'no-executor' as const,
   loadError: null,
   dismissLoadError: () => {},
   setAssetSwaps: () => {},
@@ -189,8 +193,8 @@ export const mockLimitsContextValue = {
 
 export const mockSvcWallet = {
   identity: SingleKey.fromRandomBytes(),
-  getArkadeInfo: () => Promise.resolve({}),
-  getArkadeReader: () => Promise.resolve({}),
+  getOperatorInfo: () => Promise.resolve({}),
+  getOutputIndexer: () => Promise.resolve({}),
   getAddress: () => '',
   getBoardingAddress: () => Promise.resolve(''),
   getBalance: () => Promise.resolve({}),

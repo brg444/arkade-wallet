@@ -5,8 +5,8 @@ import NewPassword from '../../../components/NewPassword'
 import { WalletContext } from '../../../providers/wallet'
 import { mockSvcWallet, mockWalletContextValue } from '../mocks'
 
-vi.mock('../../../lib/asp', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../lib/asp')>()),
+vi.mock('../../../lib/operator', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../lib/operator')>()),
   getReceivingAddresses: vi.fn().mockResolvedValue({
     offchainAddr: 'ark1qdfxconsenttestaddress00000000000000000',
     boardingAddr: 'bc1qboarding',

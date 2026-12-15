@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import createFetchMock from 'vitest-fetch-mock'
 import WalletSwap from '../../../screens/Wallet/Swap/Index'
 import { ToastProvider } from '../../../components/Toast'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { AssetsContext } from '../../../providers/assets'
 import { SwapsContext } from '../../../providers/swaps'
 import { ConfigContext } from '../../../providers/config'
@@ -15,7 +15,7 @@ import { WalletContext } from '../../../providers/wallet'
 import type { WalletAssetSwap as AssetSwap } from '../../../lib/swapRepository'
 import { Currencies, Unit } from '../../../lib/types'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -88,8 +88,13 @@ function renderSwap({
   if (!('availableAssetBalances' in wallet)) walletValue.availableAssetBalances = walletValue.assetBalances
 
   const view = render(
-    <AspContext.Provider
-      value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'mutinynet' } } as any}
+    <OperatorContext.Provider
+      value={
+        {
+          ...mockOperatorContextValue,
+          operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'mutinynet' },
+        } as any
+      }
     >
       <AssetsContext.Provider value={{ isRegistered: () => true }}>
         <NavigationContext.Provider
@@ -136,7 +141,7 @@ function renderSwap({
           </ConfigContext.Provider>
         </NavigationContext.Provider>
       </AssetsContext.Provider>
-    </AspContext.Provider>,
+    </OperatorContext.Provider>,
   )
 
   return { ...view, goBack, navigate }

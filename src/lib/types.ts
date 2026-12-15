@@ -12,8 +12,10 @@ export type Config = {
       enabled: boolean
     }
   }
-  aspUrl: string
+  operatorUrl: string
   currency: Currencies
+  /** Board deposits and renew them through the network's Executor while the wallet is offline. */
+  executor: boolean
   delegate: boolean
   importedAssets: string[]
   language?: Language
@@ -88,7 +90,7 @@ export enum SettingsOptions {
   Notes = 'notes',
   Password = 'change password',
   Reset = 'reset wallet',
-  Server = 'server',
+  Operator = 'operator',
   Solvers = 'solvers',
   Support = 'support',
   Theme = 'theme',
@@ -247,6 +249,7 @@ export type Wallet = {
   thresholdMs?: number
   lockedByBiometrics?: boolean
   network?: NetworkName | ''
+  operatorUrl?: string
   nextRollover: number
   passkeyId?: string
   /** Words derived from the passkey's PRF on each unlock; nothing secret is stored. */

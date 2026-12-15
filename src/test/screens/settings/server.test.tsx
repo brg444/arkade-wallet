@@ -1,19 +1,19 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import Server from '../../../screens/Settings/Server'
-import { AspContext } from '../../../providers/asp'
+import Server from '../../../screens/Settings/Operator'
+import { OperatorContext } from '../../../providers/operator'
 import { BackupContext } from '../../../providers/backup'
 import { ConfigContext } from '../../../providers/config'
 import { WalletContext } from '../../../providers/wallet'
-import { emptyAspInfo, type AspInfo } from '../../../lib/asp'
+import { emptyOperatorInfo, type OperatorInfo } from '../../../lib/operator'
 import type { Config } from '../../../lib/types'
-import { mockAspContextValue, mockConfigContextValue, mockSvcWallet, mockWalletContextValue } from '../mocks'
+import { mockOperatorContextValue, mockConfigContextValue, mockSvcWallet, mockWalletContextValue } from '../mocks'
 
-const getAspInfoMock = vi.fn<(url: string) => Promise<AspInfo>>()
+const getOperatorInfoMock = vi.fn<(url: string) => Promise<OperatorInfo>>()
 
-vi.mock('../../../lib/asp', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../lib/asp')>()),
-  getAspInfo: (url: string) => getAspInfoMock(url),
+vi.mock('../../../lib/operator', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../lib/operator')>()),
+  getOperatorInfo: (url: string) => getOperatorInfoMock(url),
 }))
 
 function deferred<T>() {
@@ -27,7 +27,7 @@ function deferred<T>() {
 describe('Settings > Server probe race protection', () => {
   beforeEach(() => {
     vi.useFakeTimers()
-    getAspInfoMock.mockReset()
+    getOperatorInfoMock.mockReset()
   })
 
   afterEach(() => {
@@ -45,16 +45,21 @@ describe('Settings > Server probe race protection', () => {
       overrides?.backupConfig ?? vi.fn<(c: Config, force?: boolean) => Promise<void>>().mockResolvedValue(undefined)
 
     render(
-      <AspContext.Provider
+      <OperatorContext.Provider
         value={{
-          ...mockAspContextValue,
-          aspInfo: { ...emptyAspInfo, network: 'mutinynet', url: 'https://mutinynet.arkade.sh', unreachable: false },
+          ...mockOperatorContextValue,
+          operatorInfo: {
+            ...emptyOperatorInfo,
+            network: 'mutinynet',
+            url: 'https://mutinynet.arkade.sh',
+            unreachable: false,
+          },
         }}
       >
         <ConfigContext.Provider
           value={{
             ...mockConfigContextValue,
-            config: { ...mockConfigContextValue.config, aspUrl: 'https://mutinynet.arkade.sh' },
+            config: { ...mockConfigContextValue.config, operatorUrl: 'https://mutinynet.arkade.sh' },
             updateConfig,
           }}
         >
@@ -82,19 +87,19 @@ describe('Settings > Server probe race protection', () => {
             </WalletContext.Provider>
           </BackupContext.Provider>
         </ConfigContext.Provider>
-      </AspContext.Provider>,
+      </OperatorContext.Provider>,
     )
 
     return { resetWallet, updateConfig, backupConfig }
   }
 
   it('debounces keystrokes and ignores a late probe response from an earlier prefix domain', async () => {
-    const prefixProbe = deferred<AspInfo>()
-    const finalProbe = deferred<AspInfo>()
-    getAspInfoMock.mockImplementation((url) => {
+    const prefixProbe = deferred<OperatorInfo>()
+    const finalProbe = deferred<OperatorInfo>()
+    getOperatorInfoMock.mockImplementation((url) => {
       if (url === 'arkade.co') return prefixProbe.promise
       if (url === 'arkade.computer') return finalProbe.promise
-      return Promise.resolve({ ...emptyAspInfo, unreachable: true, url })
+      return Promise.resolve({ ...emptyOperatorInfo, unreachable: true, url })
     })
 
     const { resetWallet, updateConfig } = renderServer()
@@ -106,27 +111,27 @@ describe('Settings > Server probe race protection', () => {
     await act(async () => {
       vi.advanceTimersByTime(450)
     })
-    expect(getAspInfoMock).toHaveBeenCalledTimes(1)
-    expect(getAspInfoMock).toHaveBeenCalledWith('arkade.co')
+    expect(getOperatorInfoMock).toHaveBeenCalledTimes(1)
+    expect(getOperatorInfoMock).toHaveBeenCalledWith('arkade.co')
 
     // User finishes typing the intended server before arkade.co answers.
     fireEvent.change(input, { target: { value: 'arkade.computer' } })
     await act(async () => {
       vi.advanceTimersByTime(450)
     })
-    expect(getAspInfoMock).toHaveBeenCalledWith('arkade.computer')
+    expect(getOperatorInfoMock).toHaveBeenCalledWith('arkade.computer')
 
     // Intended server resolves as unreachable first.
     await act(async () => {
-      finalProbe.resolve({ ...emptyAspInfo, unreachable: true, url: 'arkade.computer' })
+      finalProbe.resolve({ ...emptyOperatorInfo, unreachable: true, url: 'arkade.computer' })
       await Promise.resolve()
     })
-    expect(screen.getByRole('button', { name: 'Connect to server' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Connect to operator' })).toBeDisabled()
 
     // Late hostile response from prefix domain must be ignored and never enable Connect.
     await act(async () => {
       prefixProbe.resolve({
-        ...emptyAspInfo,
+        ...emptyOperatorInfo,
         unreachable: false,
         url: 'arkade.co',
         network: 'bitcoin',
@@ -135,15 +140,15 @@ describe('Settings > Server probe race protection', () => {
       await Promise.resolve()
     })
 
-    expect(screen.getByRole('button', { name: 'Connect to server' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Connect to operator' })).toBeDisabled()
     expect(screen.queryByText(/arkade\.co/)).not.toBeInTheDocument()
     expect(resetWallet).not.toHaveBeenCalled()
     expect(updateConfig).not.toHaveBeenCalled()
   })
 
   it('shows resolved URL, network, and truncated signer key before enabling Connect', async () => {
-    getAspInfoMock.mockResolvedValue({
-      ...emptyAspInfo,
+    getOperatorInfoMock.mockResolvedValue({
+      ...emptyOperatorInfo,
       unreachable: false,
       url: 'https://signet.arkade.sh',
       network: 'signet',
@@ -157,7 +162,7 @@ describe('Settings > Server probe race protection', () => {
       await Promise.resolve()
     })
 
-    expect(screen.getByText(/Server found · https:\/\/signet\.arkade\.sh · signet · 02112233/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Connect to server' })).toBeEnabled()
+    expect(screen.getByText(/Operator found · https:\/\/signet\.arkade\.sh · signet · 02112233/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Connect to operator' })).toBeEnabled()
   })
 })

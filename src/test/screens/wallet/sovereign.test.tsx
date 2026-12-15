@@ -7,7 +7,7 @@ import { SovereignFundingUncertain, expiryFor, type FirmQuote, type SurfacePoint
 import { getSovereignConfig } from '../../../lib/sovereign/config'
 import { getEarnProtectTab, setEarnProtectTab } from '../../../lib/sovereign/tab'
 import type { WalletSovereignPosition } from '../../../lib/sovereign/storage'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { Language } from '../../../lib/types'
 import { ConfigContext } from '../../../providers/config'
 import { LanguageProvider } from '../../../providers/language'
@@ -17,7 +17,7 @@ import { WalletContext } from '../../../providers/wallet'
 import Sovereign from '../../../screens/Wallet/Sovereign/Index'
 import { contractStatus, isEarnPosition, positionTitle, sovereignRow } from '../../../screens/Wallet/Sovereign/rows'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockNavigationContextValue,
   mockOptionsContextValue,
@@ -160,8 +160,11 @@ function quoteFor(overrides: Partial<FirmQuote> = {}) {
 function renderWithProviders(ui: JSX.Element, walletOverrides: Record<string, unknown> = {}) {
   return render(
     <NavigationContext.Provider value={mockNavigationContextValue}>
-      <AspContext.Provider
-        value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+      <OperatorContext.Provider
+        value={{
+          ...mockOperatorContextValue,
+          operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'bitcoin' },
+        }}
       >
         <ConfigContext.Provider value={mockConfigContextValue as any}>
           <OptionsContext.Provider value={mockOptionsContextValue as any}>
@@ -177,7 +180,7 @@ function renderWithProviders(ui: JSX.Element, walletOverrides: Record<string, un
             </WalletContext.Provider>
           </OptionsContext.Provider>
         </ConfigContext.Provider>
-      </AspContext.Provider>
+      </OperatorContext.Provider>
     </NavigationContext.Provider>,
   )
 }
@@ -205,8 +208,11 @@ describe('Earn and Protect', () => {
   it('stays in English when the wallet is set to another language', () => {
     render(
       <NavigationContext.Provider value={mockNavigationContextValue}>
-        <AspContext.Provider
-          value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+        <OperatorContext.Provider
+          value={{
+            ...mockOperatorContextValue,
+            operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'bitcoin' },
+          }}
         >
           <ConfigContext.Provider
             value={
@@ -226,7 +232,7 @@ describe('Earn and Protect', () => {
               </OptionsContext.Provider>
             </LanguageProvider>
           </ConfigContext.Provider>
-        </AspContext.Provider>
+        </OperatorContext.Provider>
       </NavigationContext.Provider>,
     )
     expect(screen.getByTestId('sovereign-estimate')).toHaveTextContent(/BTC/)
@@ -238,13 +244,16 @@ describe('Earn and Protect', () => {
     const navigate = vi.fn()
     const shell = () => (
       <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate }}>
-        <AspContext.Provider
-          value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+        <OperatorContext.Provider
+          value={{
+            ...mockOperatorContextValue,
+            operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'bitcoin' },
+          }}
         >
           <OptionsContext.Provider value={mockOptionsContextValue as any}>
             <DesktopWalletShell logoVisible page={Pages.Wallet} />
           </OptionsContext.Provider>
-        </AspContext.Provider>
+        </OperatorContext.Provider>
       </NavigationContext.Provider>
     )
     const { unmount } = render(shell())

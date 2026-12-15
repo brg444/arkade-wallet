@@ -4,7 +4,7 @@
  *
  * Security invariants enforced here:
  * 1. Before funding, the Arkade VHTLC address is reconstructed locally from the
- *    wallet's own preimage hash, refund pubkey, and trusted `aspInfo` server
+ *    wallet's own preimage hash, refund pubkey, and trusted `operatorInfo` server
  *    pubkey, with bounded refund locktime and unilateral delays.
  * 2. Before funding (and again before claiming), Arbitrum HTLC/Coordinator
  *    contracts, BTC lock token, destination address, claim key, and hash lock
@@ -209,7 +209,7 @@ const assertAllowedLockToken = (tokenAddress: string): `0x${string}` => {
 
 /**
  * Reconstructs the Arkade VHTLC address locally from the wallet's own preimage
- * hash, refund pubkey, and trusted `aspInfo` server pubkey, and enforces bounds
+ * hash, refund pubkey, and trusted `operatorInfo` server pubkey, and enforces bounds
  * on the refund locktime and unilateral exit delays before any sats leave.
  */
 export const verifyToUsdcVhtlc = ({

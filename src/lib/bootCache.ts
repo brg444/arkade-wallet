@@ -1,5 +1,5 @@
 import type { WalletBalance } from '@arkade-os/sdk'
-import type { AspInfo } from './asp'
+import type { OperatorInfo } from './operator'
 import type { FiatPrices } from './fiat'
 import type { Tx } from './types'
 import { getStorageItem, setStorageItemSafely } from './storage'
@@ -53,20 +53,20 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
  * worth keeping, and `build` marks who wrote it: a snapshot is read back only by the code that
  * saved it, so a field an update added or reshaped is never missing from what a screen is handed.
  */
-export const saveAspInfoSnapshot = (info: AspInfo, build: string): void => {
+export const saveAspInfoSnapshot = (info: OperatorInfo, build: string): void => {
   if (info.unreachable || !info.url || !info.network || !info.signerPubkey || !build) return
   setStorageItemSafely(ASP_INFO_KEY, encode({ build, info }), 'Failed to save server info snapshot')
 }
 
 /** Whether two server answers say the same thing, so a live answer can keep the cached object. */
-export const sameAspInfo = (a: AspInfo, b: AspInfo): boolean => encode(a) === encode(b)
+export const sameAspInfo = (a: OperatorInfo, b: OperatorInfo): boolean => encode(a) === encode(b)
 
 // The session times are bigints and are added to one another; a number among them would throw.
 const isScheduledSession = (value: unknown): boolean =>
   isRecord(value) &&
   ['nextStartTime', 'nextEndTime', 'duration', 'period'].every((field) => typeof value[field] === 'bigint')
 
-const isAspInfoSnapshot = (info: unknown, url: string): info is AspInfo => {
+const isAspInfoSnapshot = (info: unknown, url: string): info is OperatorInfo => {
   if (!isRecord(info)) return false
   if (info.url !== url || info.unreachable !== false) return false
   if (typeof info.network !== 'string' || !info.network) return false
@@ -77,8 +77,8 @@ const isAspInfoSnapshot = (info: unknown, url: string): info is AspInfo => {
 }
 
 /** The server's last answer for `url`, if this build saved one. */
-export const readAspInfoSnapshot = (url: string, build: string): AspInfo | undefined =>
-  getStorageItem<AspInfo | undefined>(ASP_INFO_KEY, undefined, (text) => {
+export const readAspInfoSnapshot = (url: string, build: string): OperatorInfo | undefined =>
+  getStorageItem<OperatorInfo | undefined>(ASP_INFO_KEY, undefined, (text) => {
     const stored = decode(text)
     if (!isRecord(stored) || stored.build !== build || !isAspInfoSnapshot(stored.info, url)) return undefined
     return stored.info

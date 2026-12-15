@@ -1,5 +1,5 @@
 import { ArkAddress, type ExtendedVirtualCoin, type IWallet } from '@arkade-os/sdk'
-import { sendOffChain } from '../asp'
+import { sendOffChain } from '../operator'
 import {
   DUST_SATS,
   PAIR,

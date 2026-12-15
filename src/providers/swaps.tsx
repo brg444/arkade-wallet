@@ -58,8 +58,15 @@ import {
   type Swap,
   type SwapClient,
 } from '@arkade-os/swap'
-import { isRfqMarket, sideLimits, type DiscoveredMarket, type OfferPlan, type Side } from '@arkade-os/solver-discovery'
-import { AspContext } from './asp'
+import {
+  isRfqMarket,
+  marketCorridor,
+  sideLimits,
+  type DiscoveredMarket,
+  type OfferPlan,
+} from '@arkade-os/solver-discovery'
+import { OperatorContext } from './operator'
+import { ConfigContext } from './config'
 import { WalletContext } from './wallet'
 import { discoverMarkets, watchSwapMarkets } from '../lib/swapMarkets'
 import { getSolverCardsVersion, subscribeSolverCards } from '../lib/solverCards'
@@ -80,7 +87,7 @@ import {
 import { saveQuoteSnapshot, type AssetSwapQuoteSnapshot, type WalletAssetSwap } from '../lib/swapRepository'
 import { displayAssetOf, offerSwaps } from '../lib/swapRecords'
 import { verifiedDesignatedCurrency } from '../lib/accountAssets'
-import { getEmulatorPubkeyForNetwork } from '../lib/constants'
+import { getEmulatorPubkeyForNetwork, getExecutorUrlForNetwork } from '../lib/constants'
 import { consoleError } from '../lib/logs'
 import { extractError } from '../lib/error'
 import { prettyNumber } from '../lib/format'
@@ -239,8 +246,18 @@ const ENDED: Partial<Record<Outcome, 'received' | 'returned' | 'lost'>> = {
 }
 
 export const SwapsProvider = ({ children }: { children: ReactNode }) => {
-  const { aspInfo } = useContext(AspContext)
-  const { dataReady, svcWallet, reloadWallet, setAssetSwaps, isVerifiedAsset } = useContext(WalletContext)
+  const { operatorInfo } = useContext(OperatorContext)
+  const { config } = useContext(ConfigContext)
+  const executorUrl = useMemo(
+    () =>
+      config.executor && operatorInfo.network
+        ? getExecutorUrlForNetwork(operatorInfo.network as NetworkName)
+        : undefined,
+    [config.executor, operatorInfo.network],
+  )
+  const { dataReady, svcWallet, reloadWallet, setAssetSwaps, isVerifiedAsset, revalidatingOperator } =
+    useContext(WalletContext)
+  const operatorUnavailable = operatorInfo.unreachable || revalidatingOperator
 
   const [markets, setMarkets] = useState<DiscoveredMarket[]>([])
   const [emulatorPubkey, setEmulatorPubkey] = useState<Uint8Array>()
@@ -296,6 +313,12 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
    * holding it would only grow the map.
    */
   const issued = useRef(new Map<string, Quote>())
+  useEffect(
+    () => () => {
+      issued.current.clear()
+    },
+    [operatorInfo.network, svcWallet],
+  )
 
   /** Re-read the client's records. Cheap, and the only way a record written
    * outside a React update reaches the list. */
@@ -349,8 +372,8 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   }
 
   const runDiscovery = (useCache = true) => {
-    if (!aspInfo.network) return
-    const network = aspInfo.network as NetworkName
+    if (!operatorInfo.network) return
+    const network = operatorInfo.network as NetworkName
     discoverMarkets(network, useCache)
       .then(setAllMarkets)
       .catch((err) => consoleError(err, 'solver discovery failed'))
@@ -360,12 +383,12 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     setEmulatorPubkey(undefined)
     setAllMarkets([])
-    if (!aspInfo.network) return
-    const network = aspInfo.network as NetworkName
+    if (!operatorInfo.network) return
+    const network = operatorInfo.network as NetworkName
     setEmulatorPubkey(getEmulatorPubkeyForNetwork(network))
     return watchSwapMarkets(network, setAllMarkets)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aspInfo.network])
+  }, [operatorInfo.network])
 
   // Pinned cards are a market source living outside React, and the markets
   // cache is keyed on network and registry, not on them: the watch would keep
@@ -387,7 +410,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     if (display === BTC_ASSET_ID) return 'sats'
     // Outranks the card's ticker, as every other surface reads it. Verified
     // only, or a lookalike mint could claim the currency.
-    const designated = verifiedDesignatedCurrency(aspInfo.network, display, isVerifiedAsset)
+    const designated = verifiedDesignatedCurrency(operatorInfo.network, display, isVerifiedAsset)
     if (designated) return designated
     for (const market of allMarketsRef.current) {
       if (market.quote_asset.id === display) return market.quote_asset.ticker
@@ -475,8 +498,8 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   // ------------------------------------------------------------ the client
 
   useEffect(() => {
-    if (!svcWallet || !aspInfo.url || !aspInfo.network) return
-    const network = aspInfo.network as NetworkName
+    if (!svcWallet || !operatorInfo.url || !operatorInfo.network) return
+    const network = operatorInfo.network as NetworkName
     let stopped = false
     // The lock is released by RETURNING from the callback, never by aborting:
     // per the spec a signal drops a lock request only while it is still
@@ -508,7 +531,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       restoredRef.current = false
 
       const started = (async () => {
-        const client = makeSwapClient(svcWallet, network)
+        const client = makeSwapClient(svcWallet, network, executorUrl)
         client.onUpdate(({ swap, outcome }) => {
           const replay = !restoredRef.current
           applyRef.current({ swap, outcome, replay })
@@ -583,7 +606,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     // and its cache writes overwrite the entry the market read above serves
     // from. Rebuilding is the same stop and restore an unlock goes through.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [svcWallet, aspInfo.url, aspInfo.network, cardsVersion])
+  }, [svcWallet, operatorInfo.url, operatorInfo.network, cardsVersion, executorUrl])
 
   /**
    * The client, for the tab that holds it.
@@ -629,6 +652,9 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     here?: () => Promise<T>,
     options?: { rerunOnPromote?: boolean },
   ): Promise<T> => {
+    if (operatorUnavailable && op !== 'cancelSwap' && op !== 'recoverSwap') {
+      throw new Error('Operator unreachable')
+    }
     const locally = () => (here ? here() : (runHere(op, args) as Promise<T>))
     if (!navigator.locks) return locally()
     if (!held.current && granted.current) {
@@ -701,7 +727,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
 
   const quoteExchangeHere = async (plan: OfferPlan): Promise<Quote> => {
     if (!emulatorPubkey) throw new Error('swap service unavailable')
-    const network = aspInfo.network as NetworkName
+    const network = operatorInfo.network as NetworkName
     const issuer = held.current
     const client = await driving()
     const give = assetIdFor(network, plan.deposit.asset.id)
@@ -820,16 +846,15 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
    * directions are the two sides of one market: quote (Lightning) is the send
    * leg, base (arkade) the receive leg.
    */
-  const assertWithinBounds = (sats: number, side: Side) => {
-    const market = allMarketsRef.current.find(isLightningMarket)
-    // No card, or a disabled side: leave it to the client, which answers
-    // "no route" rather than an invented range.
-    const bounds = market && sideLimits(market, side)
-    if (!bounds) return
-    const [min, max] = [Number(bounds.min), Number(bounds.max)]
-    if (sats < min || sats > max) {
-      throw new Error(`Amount outside solver bounds (${prettyNumber(min)}-${prettyNumber(max)} sats)`)
-    }
+  const assertWithinBounds = (sats: number, payout: 'bolt11' | 'arkade') => {
+    const bounds = allMarketsRef.current.filter(isLightningMarket).flatMap((market) => {
+      const side = marketCorridor(market, 'base') === payout ? 'base' : 'quote'
+      const limits = sideLimits(market, side)
+      return limits ? [limits] : []
+    })
+    if (!bounds.length || bounds.some(({ min, max }) => BigInt(sats) >= min && BigInt(sats) <= max)) return
+    const ranges = bounds.map(({ min, max }) => `${prettyNumber(Number(min))}-${prettyNumber(Number(max))}`).join(', ')
+    throw new Error(`Amount outside solver bounds (${ranges} sats)`)
   }
 
   /**
@@ -841,7 +866,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
    */
   const quotePay = (destination: string): Promise<Quote> => {
     if (destination.toLowerCase().startsWith('ln')) {
-      assertWithinBounds(toInvoiceFacts(destination, aspInfo.network as NetworkName).amountSats, 'quote')
+      assertWithinBounds(toInvoiceFacts(destination, operatorInfo.network as NetworkName).amountSats, 'bolt11')
     }
     return runOnDriver('quotePay', [destination])
   }
@@ -854,7 +879,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
     // override — and they are what the bounds check reads the amount from,
     // which is why an invoice is decoded here and nowhere else.
     if (destination.toLowerCase().startsWith('ln')) {
-      assertWithinBounds(toInvoiceFacts(destination, aspInfo.network as NetworkName).amountSats, 'quote')
+      assertWithinBounds(toInvoiceFacts(destination, operatorInfo.network as NetworkName).amountSats, 'bolt11')
     }
     const quote = await client.quote({ to: destination })
     remember(quote)
@@ -887,12 +912,12 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   }
 
   const receiveLightning = (amountSats: number): Promise<AcceptedLnReceive> => {
-    assertWithinBounds(amountSats, 'base')
+    assertWithinBounds(amountSats, 'arkade')
     return runOnDriver('receiveLightning', [amountSats])
   }
 
   const lightningReceiveMaxFee = (amountSats: number): { amount: bigint; asset: AssetId } | undefined => {
-    const network = aspInfo.network
+    const network = operatorInfo.network
     if (!isNetworkRef(network)) return undefined
     const market = allMarketsRef.current.find(isLightningMarket)
     const advertisedBps =
@@ -912,7 +937,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
 
   const receiveLightningHere = async (amountSats: number): Promise<AcceptedLnReceive> => {
     const client = await driving()
-    assertWithinBounds(amountSats, 'base')
+    assertWithinBounds(amountSats, 'arkade')
     const maxFee = lightningReceiveMaxFee(amountSats)
     // `receive` pins the TAKE leg: the trader is credited `amount` and the
     // payer is shown `amount + fee`, which is what `give` carries below.
@@ -956,12 +981,12 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       return createSendRouter({ wallet: svcWallet!, client, ...deps })
     }
     const client = await driving()
-    const claimFeeRateSatVb = await claimFeeRate(onchainClaimEndpoint(aspInfo.network as NetworkName))
+    const claimFeeRateSatVb = await claimFeeRate(onchainClaimEndpoint(operatorInfo.network as NetworkName))
     return createSendRouter({
       wallet: svcWallet!,
       client,
       claimFeeRateSatVb,
-      dust: () => Number(aspInfo.dust),
+      dust: () => Number(operatorInfo.dust),
       ...deps,
     })
   }
@@ -969,7 +994,7 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
   const outcomeOf = useCallback((id: string) => outcomes.get(id), [outcomes])
   const errorOf = useCallback((id: string) => errors.get(id), [errors])
 
-  const swapAvailable = markets.length > 0 && Boolean(emulatorPubkey)
+  const swapAvailable = !operatorUnavailable && markets.length > 0 && Boolean(emulatorPubkey)
   const value = useMemo(
     () => ({
       markets,
@@ -996,9 +1021,10 @@ export const SwapsProvider = ({ children }: { children: ReactNode }) => {
       swaps,
       svcWallet,
       emulatorPubkey,
-      aspInfo.url,
-      aspInfo.network,
-      aspInfo.dust,
+      operatorUnavailable,
+      operatorInfo.url,
+      operatorInfo.network,
+      operatorInfo.dust,
       outcomeOf,
       errorOf,
     ],

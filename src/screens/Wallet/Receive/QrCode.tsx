@@ -18,7 +18,7 @@ import LoadingLogo from '../../../components/LoadingLogo'
 import { encodeBip21, encodeBip21Asset } from '../../../lib/bip21'
 import { unitsToAtomic } from '../../../lib/assets'
 import ErrorMessage from '../../../components/Error'
-import { getReceivingAddresses } from '../../../lib/asp'
+import { getDisplayAddresses } from '../../../lib/operator'
 import { readReceiveAddressesSnapshot, saveReceiveAddressesSnapshot } from '../../../lib/bootCache'
 import { extractError } from '../../../lib/error'
 import InputAmount from '../../../components/InputAmount'
@@ -46,7 +46,7 @@ import { EASE_OUT_QUINT } from '../../../lib/animations'
 import { walletAssetPresentationForId } from '../../../lib/accountAssets'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { AssetsContext } from '../../../providers/assets'
 import { useSwapRail } from '../../../lib/receive/swapRail'
 import SwapRailStatus from './SwapRail'
@@ -68,14 +68,15 @@ const railLogo = (rail: LnurlTokenRail, ring: string) => (
 )
 
 export default function ReceiveQRCode() {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { isRegistered } = useContext(AssetsContext)
   const { config, useFiat } = useContext(ConfigContext)
   const { fromFiat, toFiat } = useContext(FiatContext)
   const { navigate } = useContext(NavigationContext)
   const { recvInfo, setRecvInfo } = useContext(FlowContext)
   const { notifyPaymentReceived } = useContext(NotificationsContext)
-  const { assetMetadataCache, authState, svcWallet, wallet } = useContext(WalletContext)
+  const { assetMetadataCache, authState, executorSettled, executorSettledCount, svcWallet, wallet } =
+    useContext(WalletContext)
   const { utxoTxsAllowed, vtxoTxsAllowed } = useContext(LimitsContext)
   const { t } = useTranslation()
 
@@ -103,10 +104,10 @@ export default function ReceiveQRCode() {
   const { boardingAddr, offchainAddr, satoshis, assetId, addressError } = recvInfo
   const cachedAddresses = useMemo(
     () =>
-      authState !== 'locked' && wallet.pubkey && aspInfo.url
-        ? readReceiveAddressesSnapshot(wallet.pubkey, aspInfo.url)
+      authState !== 'locked' && wallet.pubkey && operatorInfo.url
+        ? readReceiveAddressesSnapshot(wallet.pubkey, operatorInfo.url)
         : undefined,
-    [authState, wallet.pubkey, aspInfo.url],
+    [authState, wallet.pubkey, operatorInfo.url],
   )
   const effectiveOffchainAddr = offchainAddr || cachedAddresses?.offchainAddr || ''
   const effectiveBoardingAddr = boardingAddr || cachedAddresses?.boardingAddr || ''
@@ -127,23 +128,23 @@ export default function ReceiveQRCode() {
   const desktop = useIsDesktop()
   const [bip21Uri, setBip21Uri] = useState('')
 
-  // Fetch addresses on mount (or once svcWallet finishes booting during Syncing)
+  // Fetch addresses on mount (or once svcWallet finishes booting / Executor settles)
   useEffect(() => {
-    if (boardingAddr && offchainAddr) {
+    if (boardingAddr && offchainAddr && executorSettledCount === 0) {
       setAddressesLoaded(true)
       return
     }
     if (!svcWallet) return
     let cancelled = false
-    getReceivingAddresses(svcWallet)
-      .then(({ offchainAddr: nextOffchain, boardingAddr: nextBoarding }) => {
+    getDisplayAddresses(svcWallet, { settled: executorSettled })
+      .then(({ displayOffchainAddr: nextOffchain, boardingAddr: nextBoarding }) => {
         if (cancelled) return
         if (!nextOffchain) throw 'Unable to get offchain address'
         if (!nextBoarding) throw 'Unable to get boarding address'
-        if (wallet.pubkey && aspInfo.url) {
+        if (wallet.pubkey && operatorInfo.url) {
           saveReceiveAddressesSnapshot({
             pubkey: wallet.pubkey,
-            aspUrl: aspInfo.url,
+            aspUrl: operatorInfo.url,
             offchainAddr: nextOffchain,
             boardingAddr: nextBoarding,
             savedAt: Date.now(),
@@ -167,7 +168,7 @@ export default function ReceiveQRCode() {
     return () => {
       cancelled = true
     }
-  }, [svcWallet])
+  }, [svcWallet, executorSettled, executorSettledCount])
 
   // A pending Receive-screen claim must not leave a swap invoice taking the QR's lightning= from the LNURL.
   const lnurlConfigured = Boolean(configuredLnurlServer())
@@ -431,7 +432,7 @@ export default function ReceiveQRCode() {
   }
 
   const assetPresentation = walletAssetPresentationForId(
-    aspInfo.network,
+    operatorInfo.network,
     assetId,
     isRegistered,
     assetMeta?.metadata,

@@ -1,7 +1,7 @@
 import { ArkAddress, toXOnlySignerHex } from '@arkade-os/sdk'
 import type { LivelinePoint } from 'liveline'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { AspContext } from '../providers/asp'
+import { OperatorContext } from '../providers/operator'
 import { WalletContext } from '../providers/wallet'
 import { consoleError } from '../lib/logs'
 import { getPredictConfig, VAULT_EXPIRY_LAG, type PredictConfig, type PredictKind } from '../lib/predict/constants'
@@ -52,12 +52,12 @@ export interface UsePredictResult {
 }
 
 export function usePredict(): UsePredictResult {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { balance, reloadWallet, svcWallet, txs, wallet } = useContext(WalletContext)
 
   const config = useMemo(
-    () => getPredictConfig(aspInfo.network, aspInfo.url || undefined),
-    [aspInfo.network, aspInfo.url],
+    () => getPredictConfig(operatorInfo.network, operatorInfo.url || undefined),
+    [operatorInfo.network, operatorInfo.url],
   )
 
   const engine = useMemo(

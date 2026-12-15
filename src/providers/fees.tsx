@@ -1,7 +1,7 @@
 import { ReactNode, createContext, useCallback, useContext, useMemo } from 'react'
 import type { IntentFeeConfig } from '@arkade-os/sdk'
 import { Vtxo } from '../lib/types'
-import { AspContext } from './asp'
+import { OperatorContext } from './operator'
 
 interface FeesContextProps {
   calcOffchainInputFee: (vtxo: Vtxo) => number
@@ -21,9 +21,9 @@ export const FeesContext = createContext<FeesContextProps>({
 })
 
 export const FeesProvider = ({ children }: { children: ReactNode }) => {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
 
-  const feeConfig = aspInfo.fees?.intentFee
+  const feeConfig = operatorInfo.fees?.intentFee
 
   /**
    * Calculates the offchain input fee for a given vtxo.

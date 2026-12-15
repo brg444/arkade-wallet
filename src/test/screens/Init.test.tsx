@@ -1,12 +1,17 @@
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Init from '../../screens/Init/Init'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import { FlowContext } from '../../providers/flow'
 import { NavigationContext, Pages } from '../../providers/navigation'
 import { WalletContext } from '../../providers/wallet'
 import { DevModeProvider } from '../../providers/devMode'
-import { mockAspContextValue, mockFlowContextValue, mockNavigationContextValue, mockWalletContextValue } from './mocks'
+import {
+  mockOperatorContextValue,
+  mockFlowContextValue,
+  mockNavigationContextValue,
+  mockWalletContextValue,
+} from './mocks'
 import { createPasskeyWallet, loginWithPasskey, PasskeyNotConfirmed, type PasskeyWallet } from '../../lib/passkey'
 import { translations } from '@/lib/i18n'
 
@@ -20,13 +25,13 @@ const tr = translations.en
 
 function withContexts(children: React.ReactNode) {
   return (
-    <AspContext.Provider value={mockAspContextValue as any}>
+    <OperatorContext.Provider value={mockOperatorContextValue as any}>
       <NavigationContext.Provider value={mockNavigationContextValue as any}>
         <FlowContext.Provider value={mockFlowContextValue as any}>
           <WalletContext.Provider value={mockWalletContextValue as any}>{children}</WalletContext.Provider>
         </FlowContext.Provider>
       </NavigationContext.Provider>
-    </AspContext.Provider>
+    </OperatorContext.Provider>
   )
 }
 
@@ -64,10 +69,10 @@ describe('Init screen — the two ways in', () => {
     localStorage.clear()
   })
 
-  const renderInit = (asp = mockAspContextValue, navigate = vi.fn()) => {
+  const renderInit = (asp = mockOperatorContextValue, navigate = vi.fn()) => {
     render(
       <DevModeProvider>
-        <AspContext.Provider value={asp as any}>
+        <OperatorContext.Provider value={asp as any}>
           <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate } as any}>
             <FlowContext.Provider value={mockFlowContextValue as any}>
               <WalletContext.Provider value={mockWalletContextValue as any}>
@@ -75,7 +80,7 @@ describe('Init screen — the two ways in', () => {
               </WalletContext.Provider>
             </FlowContext.Provider>
           </NavigationContext.Provider>
-        </AspContext.Provider>
+        </OperatorContext.Provider>
       </DevModeProvider>,
     )
     return navigate
@@ -108,13 +113,13 @@ describe('Init screen — the two ways in', () => {
 
   it('holds both choices and says why while the Arkade server cannot be reached', () => {
     const navigate = renderInit({
-      ...mockAspContextValue,
-      aspInfo: { ...mockAspContextValue.aspInfo, unreachable: true },
-    } as typeof mockAspContextValue)
+      ...mockOperatorContextValue,
+      operatorInfo: { ...mockOperatorContextValue.operatorInfo, unreachable: true },
+    } as typeof mockOperatorContextValue)
 
     expect(screen.getByTestId('onboarding-create')).toBeDisabled()
     expect(screen.getByTestId('onboarding-restore')).toBeDisabled()
-    expect(screen.getByRole('alert')).toHaveTextContent('Arkade server unreachable')
+    expect(screen.getByRole('alert')).toHaveTextContent('Operator unreachable')
     fireEvent.click(screen.getByTestId('onboarding-create'))
     expect(navigate).not.toHaveBeenCalled()
   })
@@ -124,13 +129,13 @@ describe('Init screen — passkey wallets', () => {
   const words = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
   const originalCredentials = Object.getOwnPropertyDescriptor(navigator, 'credentials')
 
-  function renderWithSpies(asp = mockAspContextValue) {
+  function renderWithSpies(asp = mockOperatorContextValue) {
     const navigate = vi.fn()
     const setInitInfo = vi.fn()
     const updateWallet = vi.fn()
     const { unmount } = render(
       <DevModeProvider>
-        <AspContext.Provider value={asp as any}>
+        <OperatorContext.Provider value={asp as any}>
           <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate } as any}>
             <FlowContext.Provider value={{ ...mockFlowContextValue, setInitInfo } as any}>
               <WalletContext.Provider value={{ ...mockWalletContextValue, updateWallet } as any}>
@@ -138,7 +143,7 @@ describe('Init screen — passkey wallets', () => {
               </WalletContext.Provider>
             </FlowContext.Provider>
           </NavigationContext.Provider>
-        </AspContext.Provider>
+        </OperatorContext.Provider>
       </DevModeProvider>,
     )
     return { navigate, setInitInfo, updateWallet, unmount }
@@ -205,8 +210,8 @@ describe('Init screen — passkey wallets', () => {
 
   it('disables passkey choices and Other options while the Arkade server is unreachable', () => {
     renderWithSpies({
-      ...mockAspContextValue,
-      aspInfo: { ...mockAspContextValue.aspInfo, unreachable: true },
+      ...mockOperatorContextValue,
+      operatorInfo: { ...mockOperatorContextValue.operatorInfo, unreachable: true },
     })
     expect(screen.getByTestId('onboarding-passkey-create')).toBeDisabled()
     expect(screen.getByTestId('onboarding-passkey-login')).toBeDisabled()

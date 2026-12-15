@@ -14,7 +14,7 @@ import { extractError } from '../../lib/error'
 import { consoleError } from '../../lib/logs'
 import Shadow from '../../components/Shadow'
 import { defaultPassword, isMainnet } from '../../lib/constants'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import { ConfigContext } from '../../providers/config'
 import Toggle from '../../components/Toggle'
 import ErrorMessage from '../../components/Error'
@@ -35,7 +35,7 @@ import InputPassword from '../../components/InputPassword'
 import { useTranslation } from '../../providers/language'
 
 export default function Backup() {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { wallet } = useContext(WalletContext)
   const { config, updateConfig } = useContext(ConfigContext)
   const { backupConfig, fullBackup } = useContext(BackupContext)
@@ -83,7 +83,7 @@ export default function Backup() {
 
   const showPrivateKey = async () => {
     if (!secret && wallet.passkeyPrf) {
-      const words = await passkeyMnemonic(wallet, isMainnet(wallet.network || aspInfo.network)).catch((err) => {
+      const words = await passkeyMnemonic(wallet, isMainnet(wallet.network || operatorInfo.network)).catch((err) => {
         if (!(err instanceof PasskeyCancelled)) setError(t('unlock.passkeyFailed'))
       })
       if (!words) return

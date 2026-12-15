@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Backup from '../../../screens/Settings/Backup'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { BackupContext } from '../../../providers/backup'
 import { ConfigContext } from '../../../providers/config'
 import { WalletContext } from '../../../providers/wallet'
@@ -9,7 +9,7 @@ import { ToastProvider } from '../../../components/Toast'
 import { getMnemonic } from '../../../lib/mnemonic'
 import { MNEMONIC_STORAGE_KEY } from '../../../lib/storageKeys'
 import { defaultPassword } from '../../../lib/constants'
-import { mockAspContextValue, mockConfigContextValue, mockWalletContextValue } from '../mocks'
+import { mockOperatorContextValue, mockConfigContextValue, mockWalletContextValue } from '../mocks'
 
 if (!window.PointerEvent) {
   Object.defineProperty(window, 'PointerEvent', {
@@ -36,7 +36,7 @@ const renderBackup = (
 ) =>
   render(
     <ToastProvider>
-      <AspContext.Provider value={mockAspContextValue as any}>
+      <OperatorContext.Provider value={mockOperatorContextValue as any}>
         <ConfigContext.Provider value={{ ...mockConfigContextValue, ...overrides?.config } as any}>
           <BackupContext.Provider
             value={
@@ -59,7 +59,7 @@ const renderBackup = (
             </WalletContext.Provider>
           </BackupContext.Provider>
         </ConfigContext.Provider>
-      </AspContext.Provider>
+      </OperatorContext.Provider>
     </ToastProvider>,
   )
 

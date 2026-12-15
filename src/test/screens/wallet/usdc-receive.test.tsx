@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import Usdc from '../../../screens/Wallet/Usdc/Index'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
 import { FlowContext } from '../../../providers/flow'
@@ -10,7 +10,7 @@ import { NavigationContext } from '../../../providers/navigation'
 import { UsdcContext } from '../../../providers/usdc'
 import { WalletContext, type WalletAuthState } from '../../../providers/wallet'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -38,7 +38,7 @@ const renderUsdc = ({
   render(
     <LanguageProvider>
       <NavigationContext.Provider value={mockNavigationContextValue}>
-        <AspContext.Provider value={mockAspContextValue}>
+        <OperatorContext.Provider value={mockOperatorContextValue}>
           <ConfigContext.Provider value={mockConfigContextValue as never}>
             <FiatContext.Provider value={mockFiatContextValue as never}>
               <FlowContext.Provider value={{ ...mockFlowContextValue, usdcEntry }}>
@@ -62,7 +62,7 @@ const renderUsdc = ({
               </FlowContext.Provider>
             </FiatContext.Provider>
           </ConfigContext.Provider>
-        </AspContext.Provider>
+        </OperatorContext.Provider>
       </NavigationContext.Provider>
     </LanguageProvider>,
   )

@@ -20,7 +20,7 @@ import createFetchMock from 'vitest-fetch-mock'
 import { emptySendInfo, FlowContext, type SendInfo } from '../../../providers/flow'
 import { LimitsContext } from '../../../providers/limits'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -30,7 +30,7 @@ import {
   mockSvcWallet,
   mockWalletContextValue,
 } from '../mocks'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { WalletContext } from '../../../providers/wallet'
 import { NavigationContext } from '../../../providers/navigation'
 import SendForm from '../../../screens/Wallet/Send/Form'
@@ -54,7 +54,7 @@ function StatefulForm({ balance, swapsContext = {} }: { balance: number; swapsCo
   current = sendInfo
   return (
     <NavigationContext.Provider value={mockNavigationContextValue}>
-      <AspContext.Provider value={mockAspContextValue}>
+      <OperatorContext.Provider value={mockOperatorContextValue}>
         <ConfigContext.Provider value={mockConfigContextValue as any}>
           <FiatContext.Provider value={mockFiatContextValue as any}>
             <OptionsContext.Provider value={mockOptionsContextValue as any}>
@@ -72,7 +72,7 @@ function StatefulForm({ balance, swapsContext = {} }: { balance: number; swapsCo
             </OptionsContext.Provider>
           </FiatContext.Provider>
         </ConfigContext.Provider>
-      </AspContext.Provider>
+      </OperatorContext.Provider>
     </NavigationContext.Provider>
   )
 }

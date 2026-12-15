@@ -8,6 +8,7 @@ export type WalletAccountTicker = 'BTC' | 'USD' | 'CHF' | 'BRL' | 'CNY' | 'EUR' 
 export const MUTINYNET_DEPIX_ASSET_ID = '47004bf4a5fbdb2221f708030528de68ea28f5980044e546b7bb5a352457d1f30000'
 export const MUTINYNET_USDT_ASSET_ID = 'f121ac9b7656797cc68d1e8fecacfbaa2069ec1461edf0bf2f3c37404cb9791a0000'
 export const MAINNET_DEPIX_ASSET_ID = '0abcbc23c60028511880807dfe42aa16de88bd56df210a0b9135262d5d3959510000'
+export const MAINNET_USDT_ASSET_ID = 'd4e095d6e9003607655a65936057a4db37e9cf2b3003d522ea121df5793f76a00000'
 
 /**
  * Optional wallet-pinned Mutinynet USD asset ID (e.g. `USDT-W` via `VITE_NCL_USD_ASSET_ID`).
@@ -25,6 +26,7 @@ export const pinnedMutinynetUsdAssetId = (): string | undefined => {
 const DESIGNATED_ACCOUNT_ASSETS: Record<string, Partial<Record<string, Currencies>>> = {
   bitcoin: {
     [MAINNET_DEPIX_ASSET_ID]: Currencies.BRL,
+    [MAINNET_USDT_ASSET_ID]: Currencies.USD,
   },
   mutinynet: {
     [MUTINYNET_DEPIX_ASSET_ID]: Currencies.BRL,
@@ -82,6 +84,11 @@ export function designatedAccountCurrency(network: string | undefined, assetId: 
     if (pinnedUsd && assetId.toLowerCase() === pinnedUsd) return Currencies.USD
   }
   return undefined
+}
+
+/** Account assets for this network. Receivable even with a zero balance. */
+export function designatedAccountAssetIds(network: string | undefined): string[] {
+  return Object.keys(network ? (DESIGNATED_ACCOUNT_ASSETS[network] ?? {}) : {})
 }
 
 /** A designated currency only applies once its asset id is verified —

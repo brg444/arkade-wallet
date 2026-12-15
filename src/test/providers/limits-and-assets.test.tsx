@@ -2,12 +2,12 @@ import { useContext } from 'react'
 import { render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readAssetRegistrySnapshot, saveAssetRegistrySnapshot } from '../../lib/bootCache'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import { AssetsContext, AssetsProvider } from '../../providers/assets'
 import { LimitsContext, LimitsProvider } from '../../providers/limits'
 import { WalletContext } from '../../providers/wallet'
-import { emptyAspInfo } from '../../lib/asp'
-import { mockAspContextValue, mockSvcWallet, mockWalletContextValue } from '../screens/mocks'
+import { emptyOperatorInfo } from '../../lib/operator'
+import { mockOperatorContextValue, mockSvcWallet, mockWalletContextValue } from '../screens/mocks'
 
 function LimitsProbe() {
   const { utxoTxsAllowed, vtxoTxsAllowed, amountIsAboveMaxLimit } = useContext(LimitsContext)
@@ -26,12 +26,17 @@ function AssetsProbe({ assetId }: { assetId: string }) {
 }
 
 describe('LimitsProvider', () => {
-  it('treats operator limit 0n as disabled rather than unlimited and reacts to live aspInfo updates', () => {
+  it('treats operator limit 0n as disabled rather than unlimited and reacts to live operatorInfo updates', () => {
     const { rerender } = render(
-      <AspContext.Provider
+      <OperatorContext.Provider
         value={{
-          ...mockAspContextValue,
-          aspInfo: { ...emptyAspInfo, network: 'mutinynet', utxoMaxAmount: BigInt(0), vtxoMaxAmount: BigInt(1000) },
+          ...mockOperatorContextValue,
+          operatorInfo: {
+            ...emptyOperatorInfo,
+            network: 'mutinynet',
+            utxoMaxAmount: BigInt(0),
+            vtxoMaxAmount: BigInt(1000),
+          },
         }}
       >
         <WalletContext.Provider value={{ ...mockWalletContextValue, svcWallet: mockSvcWallet as never }}>
@@ -39,7 +44,7 @@ describe('LimitsProvider', () => {
             <LimitsProbe />
           </LimitsProvider>
         </WalletContext.Provider>
-      </AspContext.Provider>,
+      </OperatorContext.Provider>,
     )
 
     expect(screen.getByTestId('utxo-allowed')).toHaveTextContent('false')
@@ -47,10 +52,15 @@ describe('LimitsProvider', () => {
 
     // Live getInfo updates limits on the same network (superseding cached boot snapshot).
     rerender(
-      <AspContext.Provider
+      <OperatorContext.Provider
         value={{
-          ...mockAspContextValue,
-          aspInfo: { ...emptyAspInfo, network: 'mutinynet', utxoMaxAmount: BigInt(1000), vtxoMaxAmount: BigInt(0) },
+          ...mockOperatorContextValue,
+          operatorInfo: {
+            ...emptyOperatorInfo,
+            network: 'mutinynet',
+            utxoMaxAmount: BigInt(1000),
+            vtxoMaxAmount: BigInt(0),
+          },
         }}
       >
         <WalletContext.Provider value={{ ...mockWalletContextValue, svcWallet: mockSvcWallet as never }}>
@@ -58,19 +68,24 @@ describe('LimitsProvider', () => {
             <LimitsProbe />
           </LimitsProvider>
         </WalletContext.Provider>
-      </AspContext.Provider>,
+      </OperatorContext.Provider>,
     )
 
     expect(screen.getByTestId('utxo-allowed')).toHaveTextContent('true')
     expect(screen.getByTestId('vtxo-allowed')).toHaveTextContent('false')
   })
 
-  it('applies aspInfo limits even before svcWallet finishes booting', () => {
+  it('applies operatorInfo limits even before svcWallet finishes booting', () => {
     render(
-      <AspContext.Provider
+      <OperatorContext.Provider
         value={{
-          ...mockAspContextValue,
-          aspInfo: { ...emptyAspInfo, network: 'mutinynet', utxoMaxAmount: BigInt(0), vtxoMaxAmount: BigInt(1000) },
+          ...mockOperatorContextValue,
+          operatorInfo: {
+            ...emptyOperatorInfo,
+            network: 'mutinynet',
+            utxoMaxAmount: BigInt(0),
+            vtxoMaxAmount: BigInt(1000),
+          },
         }}
       >
         <WalletContext.Provider value={{ ...mockWalletContextValue, svcWallet: undefined }}>
@@ -78,7 +93,7 @@ describe('LimitsProvider', () => {
             <LimitsProbe />
           </LimitsProvider>
         </WalletContext.Provider>
-      </AspContext.Provider>,
+      </OperatorContext.Provider>,
     )
 
     expect(screen.getByTestId('utxo-allowed')).toHaveTextContent('false')
@@ -104,16 +119,16 @@ describe('AssetsProvider', () => {
     }) as unknown as typeof fetch
 
     render(
-      <AspContext.Provider
+      <OperatorContext.Provider
         value={{
-          ...mockAspContextValue,
-          aspInfo: { ...emptyAspInfo, network: 'mutinynet' },
+          ...mockOperatorContextValue,
+          operatorInfo: { ...emptyOperatorInfo, network: 'mutinynet' },
         }}
       >
         <AssetsProvider>
           <AssetsProbe assetId={'a'.repeat(68)} />
         </AssetsProvider>
-      </AspContext.Provider>,
+      </OperatorContext.Provider>,
     )
 
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled())
@@ -128,16 +143,16 @@ describe('AssetsProvider', () => {
     }) as unknown as typeof fetch
 
     render(
-      <AspContext.Provider
+      <OperatorContext.Provider
         value={{
-          ...mockAspContextValue,
-          aspInfo: { ...emptyAspInfo, network: 'mutinynet' },
+          ...mockOperatorContextValue,
+          operatorInfo: { ...emptyOperatorInfo, network: 'mutinynet' },
         }}
       >
         <AssetsProvider>
           <AssetsProbe assetId={validId} />
         </AssetsProvider>
-      </AspContext.Provider>,
+      </OperatorContext.Provider>,
     )
 
     await waitFor(() => expect(screen.getByTestId('registered')).toHaveTextContent('true'))
@@ -158,16 +173,16 @@ describe('AssetsProvider', () => {
     ) as unknown as typeof fetch
 
     const { rerender } = render(
-      <AspContext.Provider
+      <OperatorContext.Provider
         value={{
-          ...mockAspContextValue,
-          aspInfo: { ...emptyAspInfo, network: 'mutinynet' },
+          ...mockOperatorContextValue,
+          operatorInfo: { ...emptyOperatorInfo, network: 'mutinynet' },
         }}
       >
         <AssetsProvider>
           <AssetsProbe assetId={cachedId} />
         </AssetsProvider>
-      </AspContext.Provider>,
+      </OperatorContext.Provider>,
     )
 
     // Registered immediately on frame 1 from the boot cache, before fetch resolves.
@@ -178,16 +193,16 @@ describe('AssetsProvider', () => {
     expect(readAssetRegistrySnapshot('mutinynet')).toEqual([liveId])
 
     rerender(
-      <AspContext.Provider
+      <OperatorContext.Provider
         value={{
-          ...mockAspContextValue,
-          aspInfo: { ...emptyAspInfo, network: 'mutinynet' },
+          ...mockOperatorContextValue,
+          operatorInfo: { ...emptyOperatorInfo, network: 'mutinynet' },
         }}
       >
         <AssetsProvider>
           <AssetsProbe assetId={liveId} />
         </AssetsProvider>
-      </AspContext.Provider>,
+      </OperatorContext.Provider>,
     )
     expect(screen.getByTestId('registered')).toHaveTextContent('true')
   })

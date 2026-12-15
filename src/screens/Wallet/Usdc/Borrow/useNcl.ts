@@ -1,7 +1,7 @@
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '../../../../components/Toast'
-import { getReceivingAddresses } from '../../../../lib/asp'
+import { getReceivingAddresses } from '../../../../lib/operator'
 import { consoleError } from '../../../../lib/logs'
 import { Currencies } from '../../../../lib/types'
 import { nclAvailable, nclConfig, normalizeSovereignNetwork } from '../../../../lib/borrow/config'
@@ -40,7 +40,7 @@ import {
   type NclPositionRecord,
 } from '../../../../lib/borrow/types'
 import { loadUsdcSwaps, removeUnfundedUsdcSwap, saveUsdcSwap, type UsdcSwapRecord } from '../../../../lib/usdc/swaps'
-import { AspContext } from '../../../../providers/asp'
+import { OperatorContext } from '../../../../providers/operator'
 import { FiatContext } from '../../../../providers/fiat'
 import { UsdcContext } from '../../../../providers/usdc'
 import { WalletContext } from '../../../../providers/wallet'
@@ -63,7 +63,7 @@ export interface PendingNclFirmOpen {
 }
 
 export function useNcl(onOpened?: (id: string) => void) {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { toFiatAmount } = useContext(FiatContext)
   const { svcWallet } = useContext(WalletContext)
   const {
@@ -74,9 +74,9 @@ export function useNcl(onOpened?: (id: string) => void) {
     recordSwap,
   } = useContext(UsdcContext)
 
-  const network = normalizeSovereignNetwork(aspInfo.network)
+  const network = normalizeSovereignNetwork(operatorInfo.network)
   const cfg = useMemo(() => nclConfig(network), [network])
-  const serverKeyHex = aspInfo.signerPubkey?.trim().toLowerCase() ?? ''
+  const serverKeyHex = operatorInfo.signerPubkey?.trim().toLowerCase() ?? ''
   const pinnedEmulatorKeyHex = cfg.emulatorPubkey ?? ''
   const walletSpotUsd = toFiatAmount(100_000_000, Currencies.USD)
   const walletSpotCents = Number.isFinite(walletSpotUsd) && walletSpotUsd > 0 ? Math.round(walletSpotUsd * 100) : 0
@@ -107,10 +107,10 @@ export function useNcl(onOpened?: (id: string) => void) {
 
   const forgetPendingSwap = useCallback(
     async (swapId: string | null) => {
-      if (!swapId || !usdcSession || !aspInfo.url) return
+      if (!swapId || !usdcSession || !operatorInfo.url) return
       try {
         const satoraMod = await import('../../../../lib/usdc/satora')
-        const client = await satoraMod.satoraClient(usdcSession, aspInfo.url)
+        const client = await satoraMod.satoraClient(usdcSession, operatorInfo.url)
         await satoraMod.forgetUnfundedSwap(client, swapId)
       } catch {
         // Best-effort cleanup of unfunded Satora swap.
@@ -118,7 +118,7 @@ export function useNcl(onOpened?: (id: string) => void) {
         removeUnfundedUsdcSwap(swapId)
       }
     },
-    [usdcSession, aspInfo.url],
+    [usdcSession, operatorInfo.url],
   )
 
   const clearFirmOpen = useCallback(() => {
@@ -150,7 +150,7 @@ export function useNcl(onOpened?: (id: string) => void) {
       if (next.length > 0) {
         setSelectedSeriesId((prev) => (next.some((e) => e.series.seriesId === prev) ? prev : next[0]!.series.seriesId))
       }
-      if (svcWallet && aspInfo.url) {
+      if (svcWallet && operatorInfo.url) {
         const { offchainAddr } = await getReceivingAddresses(svcWallet)
         if (offchainAddr) {
           const userPkScriptHex = arkAddressToPkScriptHex(offchainAddr)
@@ -188,7 +188,7 @@ export function useNcl(onOpened?: (id: string) => void) {
             scanCatalog = withExpired.entries
           }
           const scanned = await scanUserNclLongBalances({
-            arkServerUrl: aspInfo.url,
+            arkServerUrl: operatorInfo.url,
             userPkScriptHex,
             catalog: scanCatalog,
             wallet: svcWallet,
@@ -234,7 +234,7 @@ export function useNcl(onOpened?: (id: string) => void) {
     serverKeyHex,
     pinnedEmulatorKeyHex,
     svcWallet,
-    aspInfo.url,
+    operatorInfo.url,
     recordNclPosition,
   ])
 
@@ -324,7 +324,7 @@ export function useNcl(onOpened?: (id: string) => void) {
       preview.seriesId !== selectedEntry.series.seriesId ||
       preview.loanAmountCents !== parsedLoanCents ||
       !svcWallet ||
-      !aspInfo.url ||
+      !operatorInfo.url ||
       !network ||
       firmLoading ||
       busy
@@ -342,7 +342,7 @@ export function useNcl(onOpened?: (id: string) => void) {
       if (payoutRail === 'usd' && (!cfg.pinnedUsdAssetId || !selectedEntry.usdAssetId)) {
         throw new Error('Pinned USD asset is not configured for Rail B payouts')
       }
-      const audit = await auditNclSeriesLive({ arkServerUrl: aspInfo.url, series: selectedEntry.series })
+      const audit = await auditNclSeriesLive({ arkServerUrl: operatorInfo.url, series: selectedEntry.series })
       if (!audit.ok) {
         throw new Error(`Series audit failed: ${audit.errors[0] ?? 'unverified control lanes'}`)
       }
@@ -379,7 +379,7 @@ export function useNcl(onOpened?: (id: string) => void) {
         }
         const fundingCoins = await selectWalletFundingCoins(svcWallet)
         const satoraMod = await import('../../../../lib/usdc/satora')
-        const client = await satoraMod.satoraClient(usdcSession, aspInfo.url)
+        const client = await satoraMod.satoraClient(usdcSession, operatorInfo.url)
         const satoraQuote = await satoraMod.quoteToUsdc(client, preview.payoutAmount)
         if (satoraQuote.maxSats > BigInt(0) && preview.payoutAmount > satoraQuote.maxSats) {
           throw new Error('This amount exceeds Satora’s current per-swap limit. Try a smaller amount.')
@@ -480,7 +480,7 @@ export function useNcl(onOpened?: (id: string) => void) {
     parsedLoanCents,
     preview,
     svcWallet,
-    aspInfo.url,
+    operatorInfo.url,
     network,
     firmLoading,
     busy,
@@ -673,12 +673,12 @@ export function useNcl(onOpened?: (id: string) => void) {
 
   const redeemAtMaturity = useCallback(
     async (pos: NclPositionRecord) => {
-      if (!svcWallet || !aspInfo.url || !cfg.emulatorUrl || busy) return
+      if (!svcWallet || !operatorInfo.url || !cfg.emulatorUrl || busy) return
       setBusy(true)
       setActionError('')
       try {
         const res = await redeemNclLongAtMaturity({
-          arkServerUrl: aspInfo.url,
+          arkServerUrl: operatorInfo.url,
           emulatorUrl: cfg.emulatorUrl,
           svcWallet,
           position: pos,
@@ -700,17 +700,17 @@ export function useNcl(onOpened?: (id: string) => void) {
         setBusy(false)
       }
     },
-    [svcWallet, aspInfo.url, cfg.emulatorUrl, cfg.oracleUrls, busy, recordNclPosition, refreshCatalog],
+    [svcWallet, operatorInfo.url, cfg.emulatorUrl, cfg.oracleUrls, busy, recordNclPosition, refreshCatalog],
   )
 
   const cancelExpiredIntent = useCallback(
     async (pos: NclPositionRecord, target: 'open' | 'exit') => {
-      if (!aspInfo.url || !cfg.emulatorUrl || busy) return
+      if (!operatorInfo.url || !cfg.emulatorUrl || busy) return
       setBusy(true)
       setActionError('')
       try {
         const res = await cancelNclIntentAfterDeadline({
-          arkServerUrl: aspInfo.url,
+          arkServerUrl: operatorInfo.url,
           emulatorUrl: cfg.emulatorUrl,
           position: pos,
           target,
@@ -769,18 +769,18 @@ export function useNcl(onOpened?: (id: string) => void) {
         setBusy(false)
       }
     },
-    [aspInfo.url, cfg.emulatorUrl, busy, forgetPendingSwap, recordNclPosition, refreshCatalog],
+    [operatorInfo.url, cfg.emulatorUrl, busy, forgetPendingSwap, recordNclPosition, refreshCatalog],
   )
 
   const checkLoanStatus = useCallback(
     async (pos: NclPositionRecord) => {
-      if (!aspInfo.url || busy) return
+      if (!operatorInfo.url || busy) return
       setBusy(true)
       setActionError('')
       try {
         const updated = await reconcileLiveNclPosition({
           position: pos,
-          arkServerUrl: aspInfo.url,
+          arkServerUrl: operatorInfo.url,
           markSwapFunded: (swapId, fillTxid) => {
             const existing = loadUsdcSwaps().find((s) => s.id === swapId)
             if (!existing || existing.funded) return
@@ -804,7 +804,7 @@ export function useNcl(onOpened?: (id: string) => void) {
         setBusy(false)
       }
     },
-    [aspInfo.url, busy, recordNclPosition, recordSwap, refreshCatalog],
+    [operatorInfo.url, busy, recordNclPosition, recordSwap, refreshCatalog],
   )
 
   return {

@@ -1,5 +1,5 @@
 import { useContext, useState, useEffect, useRef } from 'react'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import Padded from '../../components/Padded'
 import Content from '../../components/Content'
 import Header from './Header'
@@ -64,7 +64,7 @@ function Button({ onClick, text }: { onClick?: () => void; text: string }) {
 }
 
 function Editor({ card, toClose, onChange }: { card?: Card; toClose?: () => void; onChange?: () => void }) {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { t } = useTranslation()
 
   const [error, setError] = useState<string>('')
@@ -91,7 +91,7 @@ function Editor({ card, toClose, onChange }: { card?: Card; toClose?: () => void
       return
     }
     const input: LocalCardInput = {
-      network: aspInfo.network as Network,
+      network: operatorInfo.network as Network,
       label: card.name,
       card,
     }
@@ -381,7 +381,7 @@ function CardLine({ input, onChange }: { input: LocalCardInput; onChange: () => 
 }
 
 export default function Solvers() {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { backupSolverCards } = useContext(BackupContext)
   const { t } = useTranslation()
 
@@ -400,15 +400,15 @@ export default function Solvers() {
 
   // fetch local cards whenever the network changes
   useEffect(() => {
-    if (!aspInfo.network) return
-    setLocalCards(getCardsForNetwork(aspInfo.network as Network))
-  }, [aspInfo.network])
+    if (!operatorInfo.network) return
+    setLocalCards(getCardsForNetwork(operatorInfo.network as Network))
+  }, [operatorInfo.network])
 
   const handleChange = () => {
-    setLocalCards(getCardsForNetwork(aspInfo.network as Network))
+    setLocalCards(getCardsForNetwork(operatorInfo.network as Network))
   }
 
-  const bundledCards = BUNDLED_CARDS.filter((c) => (c.network ?? 'bitcoin') === aspInfo.network)
+  const bundledCards = BUNDLED_CARDS.filter((c) => (c.network ?? 'bitcoin') === operatorInfo.network)
 
   const storedCount = localCards?.length ?? 0
   const title =

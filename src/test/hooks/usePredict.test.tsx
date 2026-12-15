@@ -8,9 +8,9 @@ import {
   type PredictPosition,
   type PredictPositionPhase,
 } from '../../lib/predict/storage'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import { WalletContext } from '../../providers/wallet'
-import { mockAspContextValue, mockWalletContextValue } from '../screens/mocks'
+import { mockOperatorContextValue, mockWalletContextValue } from '../screens/mocks'
 
 const mocks = vi.hoisted(() => ({
   cancelPosition: vi.fn(),
@@ -96,10 +96,10 @@ function createWrapper() {
   const svcWallet = { getAddress: vi.fn(async () => HOLDER_ADDRESS) }
   return function Wrapper({ children }: { children: ReactNode }) {
     return (
-      <AspContext.Provider
+      <OperatorContext.Provider
         value={{
-          ...mockAspContextValue,
-          aspInfo: { ...mockAspContextValue.aspInfo, network: 'regtest', url: '' },
+          ...mockOperatorContextValue,
+          operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'regtest', url: '' },
         }}
       >
         <WalletContext.Provider
@@ -111,7 +111,7 @@ function createWrapper() {
         >
           {children}
         </WalletContext.Provider>
-      </AspContext.Provider>
+      </OperatorContext.Provider>
     )
   }
 }

@@ -1,7 +1,7 @@
 import { act, render } from '@testing-library/react'
 import { useContext } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import { UsdcContext, UsdcProvider } from '../../providers/usdc'
 import { WalletContext } from '../../providers/wallet'
 import {
@@ -21,7 +21,7 @@ import {
   type UsdcSwapRecord,
 } from '../../lib/usdc/swaps'
 import { executeSatoraSwap } from '../../lib/usdc/route'
-import { mockAspContextValue, mockWalletContextValue } from '../screens/mocks'
+import { mockOperatorContextValue, mockWalletContextValue } from '../screens/mocks'
 
 const testMnemonic = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
 
@@ -40,8 +40,8 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../../lib/mnemonic', () => ({ hasMnemonic: () => mocks.hasMnemonic() }))
-vi.mock('../../lib/asp', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../lib/asp')>()),
+vi.mock('../../lib/operator', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/operator')>()),
   getReceivingAddresses: () => mocks.getReceivingAddresses(),
 }))
 vi.mock('../../lib/usdc/chain', () => ({
@@ -69,10 +69,10 @@ const renderProvider = (
   contextOverrides: Partial<React.ContextType<typeof WalletContext>> = {},
 ) =>
   render(
-    <AspContext.Provider
+    <OperatorContext.Provider
       value={{
-        ...mockAspContextValue,
-        aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin', url: 'https://ark.example' },
+        ...mockOperatorContextValue,
+        operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'bitcoin', url: 'https://ark.example' },
       }}
     >
       <WalletContext.Provider
@@ -87,7 +87,7 @@ const renderProvider = (
           <Capture />
         </UsdcProvider>
       </WalletContext.Provider>
-    </AspContext.Provider>,
+    </OperatorContext.Provider>,
   )
 
 const record = (overrides: Partial<UsdcSwapRecord> = {}): UsdcSwapRecord => ({

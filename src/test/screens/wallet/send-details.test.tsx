@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import SendDetails from '../../../screens/Wallet/Send/Details'
 import { MUTINYNET_USDT_ASSET_ID } from '../../../lib/accountAssets'
 import { Currencies } from '../../../lib/types'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
 import { FlowContext, type SendInfo } from '../../../providers/flow'
@@ -12,7 +12,7 @@ import { LimitsContext } from '../../../providers/limits'
 import { NavigationContext } from '../../../providers/navigation'
 import { WalletContext } from '../../../providers/wallet'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -42,10 +42,10 @@ describe('Send details amount hierarchy', () => {
                 currency === Currencies.EUR ? satoshis * 0.000875 : currency === Currencies.USD ? satoshis / 1_000 : 0,
             }}
           >
-            <AspContext.Provider
+            <OperatorContext.Provider
               value={{
-                ...mockAspContextValue,
-                aspInfo: { ...mockAspContextValue.aspInfo, network: 'mutinynet' },
+                ...mockOperatorContextValue,
+                operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'mutinynet' },
               }}
             >
               <FlowContext.Provider value={{ ...mockFlowContextValue, sendInfo }}>
@@ -72,7 +72,7 @@ describe('Send details amount hierarchy', () => {
                   </LimitsContext.Provider>
                 </WalletContext.Provider>
               </FlowContext.Provider>
-            </AspContext.Provider>
+            </OperatorContext.Provider>
           </FiatContext.Provider>
         </ConfigContext.Provider>
       </NavigationContext.Provider>,
@@ -126,7 +126,7 @@ describe('Send details refresh', () => {
       <NavigationContext.Provider value={mockNavigationContextValue}>
         <ConfigContext.Provider value={mockConfigContextValue}>
           <FiatContext.Provider value={mockFiatContextValue}>
-            <AspContext.Provider value={mockAspContextValue}>
+            <OperatorContext.Provider value={mockOperatorContextValue}>
               <FlowContext.Provider
                 value={{ ...mockFlowContextValue, sendInfo: { arkAddress: 'tark1destination', satoshis: 1_000 } }}
               >
@@ -143,7 +143,7 @@ describe('Send details refresh', () => {
                   </LimitsContext.Provider>
                 </WalletContext.Provider>
               </FlowContext.Provider>
-            </AspContext.Provider>
+            </OperatorContext.Provider>
           </FiatContext.Provider>
         </ConfigContext.Provider>
       </NavigationContext.Provider>,
@@ -216,7 +216,7 @@ describe('Send details, a payment that outlives the screen', () => {
           value={{ ...mockConfigContextValue, config: { ...mockConfigContextValue.config, showBalance } }}
         >
           <FiatContext.Provider value={mockFiatContextValue}>
-            <AspContext.Provider value={mockAspContextValue}>
+            <OperatorContext.Provider value={mockOperatorContextValue}>
               <FlowContext.Provider
                 value={{
                   ...mockFlowContextValue,
@@ -237,7 +237,7 @@ describe('Send details, a payment that outlives the screen', () => {
                   </LimitsContext.Provider>
                 </WalletContext.Provider>
               </FlowContext.Provider>
-            </AspContext.Provider>
+            </OperatorContext.Provider>
           </FiatContext.Provider>
         </ConfigContext.Provider>
       </NavigationContext.Provider>,
@@ -347,7 +347,7 @@ describe('Send details, a payment that outlives the screen', () => {
       <NavigationContext.Provider value={mockNavigationContextValue}>
         <ConfigContext.Provider value={mockConfigContextValue}>
           <FiatContext.Provider value={mockFiatContextValue}>
-            <AspContext.Provider value={mockAspContextValue}>
+            <OperatorContext.Provider value={mockOperatorContextValue}>
               <FeesContext.Provider
                 value={{
                   calcOnchainOutputFee: () => 500,
@@ -397,7 +397,7 @@ describe('Send details, a payment that outlives the screen', () => {
                   </FlowContext.Provider>
                 </SwapsContext.Provider>
               </FeesContext.Provider>
-            </AspContext.Provider>
+            </OperatorContext.Provider>
           </FiatContext.Provider>
         </ConfigContext.Provider>
       </NavigationContext.Provider>,

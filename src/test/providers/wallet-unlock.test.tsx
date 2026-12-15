@@ -4,13 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hex } from '@scure/base'
 import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { WalletContext, WalletProvider } from '../../providers/wallet'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import { BackupContext } from '../../providers/backup'
 import { ConfigContext } from '../../providers/config'
 import { setPrivateKey } from '../../lib/privateKey'
 import { setMnemonic } from '../../lib/mnemonic'
 import { clearUsdcSession, getUsdcSession } from '../../lib/usdc/keys'
-import { mockAspContextValue, mockConfigContextValue } from '../screens/mocks'
+import { mockOperatorContextValue, mockConfigContextValue } from '../screens/mocks'
 
 const KEY = new Uint8Array(32).fill(1)
 const PUBKEY = hex.encode(secp256k1.getPublicKey(KEY))
@@ -69,13 +69,13 @@ beforeEach(async () => {
   localStorage.setItem('wallet', JSON.stringify({ nextRollover: 0, pubkey: PUBKEY }))
   await setPrivateKey(KEY, 'right')
   render(
-    <AspContext.Provider value={mockAspContextValue}>
+    <OperatorContext.Provider value={mockOperatorContextValue}>
       <ConfigContext.Provider value={mockConfigContextValue}>
         <WalletProvider>
           <Capture />
         </WalletProvider>
       </ConfigContext.Provider>
-    </AspContext.Provider>,
+    </OperatorContext.Provider>,
   )
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -106,15 +106,18 @@ describe('unlocking', () => {
     vi.stubEnv('VITE_USDC_ENABLED', 'true')
     await setMnemonic(mnemonic, 'right')
     render(
-      <AspContext.Provider
-        value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+      <OperatorContext.Provider
+        value={{
+          ...mockOperatorContextValue,
+          operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'bitcoin' },
+        }}
       >
         <ConfigContext.Provider value={mockConfigContextValue}>
           <WalletProvider>
             <Capture />
           </WalletProvider>
         </ConfigContext.Provider>
-      </AspContext.Provider>,
+      </OperatorContext.Provider>,
     )
 
     try {
@@ -140,8 +143,11 @@ describe('unlocking', () => {
     await setMnemonic(mnemonic, 'right')
 
     render(
-      <AspContext.Provider
-        value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+      <OperatorContext.Provider
+        value={{
+          ...mockOperatorContextValue,
+          operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'bitcoin' },
+        }}
       >
         <ConfigContext.Provider value={mockConfigContextValue}>
           <BackupContext.Provider
@@ -160,7 +166,7 @@ describe('unlocking', () => {
             </WalletProvider>
           </BackupContext.Provider>
         </ConfigContext.Provider>
-      </AspContext.Provider>,
+      </OperatorContext.Provider>,
     )
 
     try {
@@ -195,15 +201,18 @@ describe('unlocking', () => {
     )
 
     render(
-      <AspContext.Provider
-        value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+      <OperatorContext.Provider
+        value={{
+          ...mockOperatorContextValue,
+          operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'bitcoin' },
+        }}
       >
         <ConfigContext.Provider value={mockConfigContextValue}>
           <WalletProvider>
             <Capture />
           </WalletProvider>
         </ConfigContext.Provider>
-      </AspContext.Provider>,
+      </OperatorContext.Provider>,
     )
 
     try {
@@ -237,13 +246,13 @@ describe('unlocking', () => {
     )
 
     render(
-      <AspContext.Provider value={mockAspContextValue}>
+      <OperatorContext.Provider value={mockOperatorContextValue}>
         <ConfigContext.Provider value={mockConfigContextValue}>
           <WalletProvider>
             <Capture />
           </WalletProvider>
         </ConfigContext.Provider>
-      </AspContext.Provider>,
+      </OperatorContext.Provider>,
     )
 
     await act(async () => {

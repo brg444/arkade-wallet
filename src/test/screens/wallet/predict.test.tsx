@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openContractOnArrival, takeRequestedContract } from '../../../components/Contract'
 import DesktopWalletShell from '../../../components/DesktopWalletShell'
 import { usePredict } from '../../../hooks/usePredict'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { ConfigContext } from '../../../providers/config'
 import { NavigationContext, Pages } from '../../../providers/navigation'
 import { OptionsContext } from '../../../providers/options'
@@ -17,7 +17,7 @@ import { predictRow, predictStatus } from '../../../screens/Wallet/Predict/rows'
 import { PredictFundingUncertain, type PredictQuote } from '../../../lib/predict/engine'
 import { writePredictPositions, type PredictPosition } from '../../../lib/predict/storage'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockNavigationContextValue,
   mockOptionsContextValue,
@@ -142,8 +142,11 @@ function renderPredict(
   }
   return render(
     <NavigationContext.Provider value={mockNavigationContextValue}>
-      <AspContext.Provider
-        value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+      <OperatorContext.Provider
+        value={{
+          ...mockOperatorContextValue,
+          operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'bitcoin' },
+        }}
       >
         <ConfigContext.Provider value={mockConfigContextValue as any}>
           <OptionsContext.Provider value={mockOptionsContextValue as any}>
@@ -161,7 +164,7 @@ function renderPredict(
             </WalletContext.Provider>
           </OptionsContext.Provider>
         </ConfigContext.Provider>
-      </AspContext.Provider>
+      </OperatorContext.Provider>
     </NavigationContext.Provider>,
   )
 }
@@ -188,13 +191,16 @@ describe('Predict', () => {
     const navigate = vi.fn()
     render(
       <NavigationContext.Provider value={{ ...mockNavigationContextValue, navigate }}>
-        <AspContext.Provider
-          value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+        <OperatorContext.Provider
+          value={{
+            ...mockOperatorContextValue,
+            operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'bitcoin' },
+          }}
         >
           <OptionsContext.Provider value={mockOptionsContextValue as any}>
             <DesktopWalletShell logoVisible page={Pages.Wallet} />
           </OptionsContext.Provider>
-        </AspContext.Provider>
+        </OperatorContext.Provider>
       </NavigationContext.Provider>,
     )
     fireEvent.click(screen.getByTestId('desktop-nav-predict'))
@@ -367,8 +373,11 @@ describe('Predict', () => {
       return null
     }
     render(
-      <AspContext.Provider
-        value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'bitcoin' } }}
+      <OperatorContext.Provider
+        value={{
+          ...mockOperatorContextValue,
+          operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'bitcoin' },
+        }}
       >
         <WalletContext.Provider
           value={{
@@ -382,7 +391,7 @@ describe('Predict', () => {
         >
           <Capture />
         </WalletContext.Provider>
-      </AspContext.Provider>,
+      </OperatorContext.Provider>,
     )
 
     await waitFor(() => expect(captured?.holderAddress).toBeTruthy())

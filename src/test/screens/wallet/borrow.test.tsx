@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { NclCatalogEntry, NclPreviewQuoteSummary } from '../../../lib/borrow/live'
 import type { VerifiedNclExitQuote, VerifiedNclOpenQuote } from '../../../lib/borrow/ncl'
 import type { NclPositionRecord } from '../../../lib/borrow/types'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
 import { LanguageProvider } from '../../../providers/language'
@@ -14,7 +14,7 @@ import { WalletContext } from '../../../providers/wallet'
 import UsdcAdvance from '../../../screens/Wallet/Usdc/Advance'
 import { openContractOnArrival } from '../../../components/Contract'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockNavigationContextValue,
@@ -181,8 +181,11 @@ const renderBorrow = (options: FakeOptions = {}) => {
   return render(
     <LanguageProvider>
       <NavigationContext.Provider value={mockNavigationContextValue}>
-        <AspContext.Provider
-          value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'mutinynet' } }}
+        <OperatorContext.Provider
+          value={{
+            ...mockOperatorContextValue,
+            operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'mutinynet' },
+          }}
         >
           <ConfigContext.Provider value={mockConfigContextValue as never}>
             <FiatContext.Provider value={{ ...mockFiatContextValue, toFiatAmount: (sats) => (sats / 1e8) * 46_458 }}>
@@ -211,7 +214,7 @@ const renderBorrow = (options: FakeOptions = {}) => {
               </WalletContext.Provider>
             </FiatContext.Provider>
           </ConfigContext.Provider>
-        </AspContext.Provider>
+        </OperatorContext.Provider>
       </NavigationContext.Provider>
     </LanguageProvider>,
   )

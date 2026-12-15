@@ -67,7 +67,7 @@ import {
   type SurfacePoint,
   type WatchRow,
 } from '@arkade-os/sovereign-client'
-import { sendOffChain } from '../asp'
+import { sendOffChain } from '../operator'
 import type { SovereignWalletConfig } from './config'
 import {
   readSovereignPositions,

@@ -4,15 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hex } from '@scure/base'
 import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { WalletContext, WalletProvider } from '../../providers/wallet'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import { ConfigContext } from '../../providers/config'
 import { HOME_SNAPSHOT_SHAPE, readHomeSnapshot, saveHomeSnapshot, type HomeSnapshot } from '../../lib/bootCache'
 import type { Tx } from '../../lib/types'
-import { mockAspContextValue, mockConfigContextValue } from '../screens/mocks'
+import { mockOperatorContextValue, mockConfigContextValue } from '../screens/mocks'
 
 const KEY = new Uint8Array(32).fill(1)
 const PUBKEY = hex.encode(secp256k1.getPublicKey(KEY))
-const SERVER = mockConfigContextValue.config.aspUrl
+const SERVER = mockConfigContextValue.config.operatorUrl
 
 const mocks = vi.hoisted(() => ({
   service: {
@@ -80,13 +80,13 @@ function Capture() {
 
 const mount = (config = mockConfigContextValue) =>
   render(
-    <AspContext.Provider value={mockAspContextValue}>
+    <OperatorContext.Provider value={mockOperatorContextValue}>
       <ConfigContext.Provider value={config}>
         <WalletProvider>
           <Capture />
         </WalletProvider>
       </ConfigContext.Provider>
-    </AspContext.Provider>,
+    </OperatorContext.Provider>,
   )
 
 /** A returning wallet: its record and what Home showed last are both in storage before anything mounts. */

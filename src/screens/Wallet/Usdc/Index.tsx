@@ -8,7 +8,7 @@ import { PrivacyAmount } from '../../../components/PrivacyAmount'
 import TokenLogo from '../../../components/TokenLogo'
 import { usePortfolioFiat, type PortfolioSource } from '../../../hooks/usePortfolioFiat'
 import { prettyFiatAmount } from '../../../lib/format'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { ConfigContext } from '../../../providers/config'
 import { FiatContext } from '../../../providers/fiat'
 import Glyph from '../../../icons/Glyph'
@@ -30,7 +30,7 @@ import UsdcSend from './Send'
 export type UsdcView = 'overview' | 'receive' | 'send'
 
 export default function Usdc() {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
   const { session, address, balance, nclPositions = [], refresh } = useContext(UsdcContext)
   const { authState, initialized } = useContext(WalletContext)
   const { config } = useContext(ConfigContext)
@@ -90,7 +90,7 @@ export default function Usdc() {
 
   if (view === 'send') return <UsdcSend back={back} />
 
-  const advanceNetwork = normalizeSovereignNetwork(aspInfo.network)
+  const advanceNetwork = normalizeSovereignNetwork(operatorInfo.network)
   const showAdvanceAction = nclAvailable(advanceNetwork) || nclPositions.length > 0
 
   // sends go out from the account's own USDC; dollars held on Arkade send

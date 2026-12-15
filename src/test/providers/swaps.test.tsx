@@ -2,10 +2,10 @@ import { useContext, useState } from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Quote, Swap } from '@arkade-os/swap'
-import { AspContext } from '../../providers/asp'
+import { OperatorContext } from '../../providers/operator'
 import { WalletContext } from '../../providers/wallet'
 import { SwapsContext, SwapsProvider } from '../../providers/swaps'
-import { mockAspContextValue, mockWalletContextValue } from '../screens/mocks'
+import { mockOperatorContextValue, mockWalletContextValue } from '../screens/mocks'
 import { saveSolverCards } from '../../lib/solverCards'
 
 const mocks = vi.hoisted(() => ({
@@ -102,7 +102,7 @@ function Harness() {
 
 const renderProvider = (wallet = {}, children = <Harness />) =>
   render(
-    <AspContext.Provider value={mockAspContextValue}>
+    <OperatorContext.Provider value={mockOperatorContextValue}>
       <WalletContext.Provider
         value={
           {
@@ -116,7 +116,7 @@ const renderProvider = (wallet = {}, children = <Harness />) =>
       >
         <SwapsProvider>{children}</SwapsProvider>
       </WalletContext.Provider>
-    </AspContext.Provider>,
+    </OperatorContext.Provider>,
   )
 
 beforeEach(() => {

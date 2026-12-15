@@ -5,7 +5,7 @@ import { useState, type ReactNode } from 'react'
 import { encodeLnurl } from '@arkade-os/lnurl-client/arkade'
 import { FlowContext } from '../../../providers/flow'
 import { LimitsContext } from '../../../providers/limits'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { WalletContext } from '../../../providers/wallet'
 import { backLayers, NavigationContext } from '../../../providers/navigation'
 import { ConfigContext } from '../../../providers/config'
@@ -15,7 +15,7 @@ import { SwapsContext } from '../../../providers/swaps'
 import { ToastProvider } from '../../../components/Toast'
 import ReceiveQRCode from '../../../screens/Wallet/Receive/QrCode'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -97,7 +97,7 @@ function ReceiveFlow({ children, satoshis, recv }: { children: ReactNode; satosh
 const receiveTree = (satoshis = 0, config: Partial<Config> = {}, recv: object = {}, statefulFlow = false) => (
   <ToastProvider>
     <NavigationContext.Provider value={mockNavigationContextValue}>
-      <AspContext.Provider value={mockAspContextValue as never}>
+      <OperatorContext.Provider value={mockOperatorContextValue as never}>
         <ConfigContext.Provider
           value={{ ...mockConfigContextValue, config: { ...mockConfigContextValue.config, ...config } } as never}
         >
@@ -137,7 +137,7 @@ const receiveTree = (satoshis = 0, config: Partial<Config> = {}, recv: object = 
             </NotificationsContext.Provider>
           </FiatContext.Provider>
         </ConfigContext.Provider>
-      </AspContext.Provider>
+      </OperatorContext.Provider>
     </NavigationContext.Provider>
   </ToastProvider>
 )

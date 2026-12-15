@@ -2,7 +2,7 @@ import { ReactNode, createContext, useCallback, useContext, useEffect, useMemo, 
 import { pinnedMutinynetUsdAssetId } from '../lib/accountAssets'
 import { readAssetRegistrySnapshot, saveAssetRegistrySnapshot } from '../lib/bootCache'
 import { consoleError } from '../lib/logs'
-import { AspContext } from './asp'
+import { OperatorContext } from './operator'
 
 const repo = 'https://raw.githubusercontent.com/ArkLabsHQ/asset-registry/master'
 const MAX_ASSET_REGISTRY_ENTRIES = 10_000
@@ -31,18 +31,18 @@ export const AssetsContext = createContext<AssetsContextProps>({
 })
 
 export const AssetsProvider = ({ children }: { children: ReactNode }) => {
-  const { aspInfo } = useContext(AspContext)
+  const { operatorInfo } = useContext(OperatorContext)
 
   const [assetRegistry, setAssetRegistry] = useState<Set<string> | undefined>(() => {
-    const cached = readAssetRegistrySnapshot(aspInfo.network)
+    const cached = readAssetRegistrySnapshot(operatorInfo.network)
     return cached ? new Set(cached.slice(0, MAX_ASSET_REGISTRY_ENTRIES)) : undefined
   })
 
   useEffect(() => {
-    const cached = readAssetRegistrySnapshot(aspInfo.network)
+    const cached = readAssetRegistrySnapshot(operatorInfo.network)
     setAssetRegistry(cached ? new Set(cached.slice(0, MAX_ASSET_REGISTRY_ENTRIES)) : undefined)
-    if (!aspInfo.network) return
-    const url = getRegistryUrl(aspInfo.network)
+    if (!operatorInfo.network) return
+    const url = getRegistryUrl(operatorInfo.network)
     if (!url) return
     let cancelled = false
     fetch(url)
@@ -56,7 +56,7 @@ export const AssetsProvider = ({ children }: { children: ReactNode }) => {
           throw new Error('Invalid asset registry response')
         }
         const capped = data.slice(0, MAX_ASSET_REGISTRY_ENTRIES)
-        saveAssetRegistrySnapshot(aspInfo.network, capped)
+        saveAssetRegistrySnapshot(operatorInfo.network, capped)
         setAssetRegistry((current) => {
           if (current && current.size === capped.length && capped.every((id) => current.has(id))) {
             return current
@@ -68,18 +68,18 @@ export const AssetsProvider = ({ children }: { children: ReactNode }) => {
     return () => {
       cancelled = true
     }
-  }, [aspInfo.network])
+  }, [operatorInfo.network])
 
   const isRegistered = useCallback(
     (assetId: string): boolean => {
       if (assetRegistry?.has(assetId)) return true
-      if (aspInfo.network === 'mutinynet') {
+      if (operatorInfo.network === 'mutinynet') {
         const pinnedUsd = pinnedMutinynetUsdAssetId()
         if (pinnedUsd && assetId.toLowerCase() === pinnedUsd) return true
       }
       return false
     },
-    [aspInfo.network, assetRegistry],
+    [operatorInfo.network, assetRegistry],
   )
 
   const value = useMemo(() => ({ isRegistered }), [isRegistered])

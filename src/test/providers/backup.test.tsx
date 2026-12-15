@@ -24,7 +24,7 @@ vi.mock('@/lib/nostr', () => ({
   },
 }))
 
-let localConfig: Config = { ...mockConfigContextValue.config, aspUrl: 'https://local.server' }
+let localConfig: Config = { ...mockConfigContextValue.config, operatorUrl: 'https://local.server' }
 
 let counter = 0
 const makeEvent = (data: unknown, created_at: number, receivedAt: number, id = `event-${counter++}`): BackupEvent => ({
@@ -63,7 +63,7 @@ describe('BackupProvider restore', () => {
     mocks.events = []
     mocks.save.mockReset()
     localStorage.clear()
-    localConfig = { ...mockConfigContextValue.config, aspUrl: 'https://local.server' }
+    localConfig = { ...mockConfigContextValue.config, operatorUrl: 'https://local.server' }
   })
 
   it('backs up existing solver cards when enabling Nostr backups before fullBackup', async () => {
@@ -105,10 +105,10 @@ describe('BackupProvider restore', () => {
     expect(mocks.save).toHaveBeenNthCalledWith(2, JSON.stringify({ solverCards: cards }))
   })
 
-  it('keeps the local server and applies the rest of the restored config', async () => {
+  it('keeps the local operator and applies the rest of the restored config', async () => {
     const updateConfig = vi.fn()
     mocks.events = [
-      makeEvent({ config: { ...localConfig, aspUrl: 'https://other.server', showBalance: false } }, 100, 100),
+      makeEvent({ config: { ...localConfig, operatorUrl: 'https://other.server', showBalance: false } }, 100, 100),
     ]
 
     renderProvider(updateConfig)
@@ -116,7 +116,7 @@ describe('BackupProvider restore', () => {
 
     await waitFor(() => expect(updateConfig).toHaveBeenCalledTimes(1))
     expect(updateConfig.mock.calls[0][0]).toMatchObject({
-      aspUrl: 'https://local.server',
+      operatorUrl: 'https://local.server',
       showBalance: false,
       delegate: true,
     })

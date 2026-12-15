@@ -5,7 +5,7 @@ import createFetchMock from 'vitest-fetch-mock'
 import type { Quote } from '@arkade-os/swap'
 import WalletSwap from '../../../screens/Wallet/Swap/Index'
 import { ToastProvider } from '../../../components/Toast'
-import { AspContext } from '../../../providers/asp'
+import { OperatorContext } from '../../../providers/operator'
 import { AssetsContext } from '../../../providers/assets'
 import { SwapFundingUncertain, SwapsContext } from '../../../providers/swaps'
 import { ConfigContext } from '../../../providers/config'
@@ -15,7 +15,7 @@ import { NavigationContext, Pages } from '../../../providers/navigation'
 import { WalletContext } from '../../../providers/wallet'
 import { Currencies, Unit } from '../../../lib/types'
 import {
-  mockAspContextValue,
+  mockOperatorContextValue,
   mockConfigContextValue,
   mockFiatContextValue,
   mockFlowContextValue,
@@ -85,8 +85,13 @@ function renderSwap({
   if (!('availableAssetBalances' in wallet)) walletValue.availableAssetBalances = walletValue.assetBalances
 
   const view = render(
-    <AspContext.Provider
-      value={{ ...mockAspContextValue, aspInfo: { ...mockAspContextValue.aspInfo, network: 'mutinynet' } } as never}
+    <OperatorContext.Provider
+      value={
+        {
+          ...mockOperatorContextValue,
+          operatorInfo: { ...mockOperatorContextValue.operatorInfo, network: 'mutinynet' },
+        } as never
+      }
     >
       <AssetsContext.Provider value={{ isRegistered: (id: string) => id === USDT_ID }}>
         <NavigationContext.Provider
@@ -127,7 +132,7 @@ function renderSwap({
           </ConfigContext.Provider>
         </NavigationContext.Provider>
       </AssetsContext.Provider>
-    </AspContext.Provider>,
+    </OperatorContext.Provider>,
   )
 
   return { ...view, goBack, navigate }
